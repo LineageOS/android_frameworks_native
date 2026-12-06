@@ -30,6 +30,10 @@ void dumpVal(std::string& out, const char* name, half4 value) {
                   static_cast<float>(value.g), static_cast<float>(value.b));
 }
 
+void dumpVal(std::string& out, const char* name, const UnboundedSupportFloatRect& rect) {
+    android::base::StringAppendF(&out, "%s=%s ", name, rect.toString().c_str());
+}
+
 } // namespace
 
 std::string GenericLayerMetadataEntry::dumpAsString() const {
@@ -48,12 +52,16 @@ std::string GenericLayerMetadataEntry::dumpAsString() const {
 
 LayerFECompositionState::~LayerFECompositionState() = default;
 
+Region LayerFECompositionState::getOpaqueRegion() const {
+    return isOpaque ? Region(Rect(geomLayerBounds)) : Region();
+}
+
 void LayerFECompositionState::dump(std::string& out) const {
     out.append("      ");
     dumpVal(out, "isSecure", isSecure);
     dumpVal(out, "geomUsesSourceCrop", geomUsesSourceCrop);
     dumpVal(out, "geomBufferUsesDisplayInverseTransform", geomBufferUsesDisplayInverseTransform);
-    dumpVal(out, "geomLayerTransform", geomLayerTransform);
+    dumpVal(out, "geomLayerTransform", geomLayerTransform.get());
 
     out.append("\n      ");
     dumpVal(out, "geomBufferSize", geomBufferSize);
@@ -63,9 +71,13 @@ void LayerFECompositionState::dump(std::string& out) const {
 
     out.append("\n      ");
     dumpVal(out, "transparentRegionHint", transparentRegionHint);
+    dumpVal(out, "opaqueRegion", getOpaqueRegion());
 
     out.append("      ");
     dumpVal(out, "geomLayerBounds", geomLayerBounds);
+
+    out.append("      ");
+    dumpVal(out, "geomLayerCrop", geomLayerCrop);
 
     out.append("      ");
     dumpVal(out, "shadowLength", shadowSettings.length);
@@ -79,7 +91,7 @@ void LayerFECompositionState::dump(std::string& out) const {
     out.append("\n      ");
     dumpVal(out, "blend", toString(blendMode), blendMode);
     dumpVal(out, "alpha", alpha);
-    dumpVal(out, "backgroundBlurRadius", backgroundBlurRadius);
+    dumpVal(out, "backgroundBlurRadius", backgroundBlurRadius.get());
     if (stretchEffect.hasEffect()) {
         dumpVal(out, "stretchEffect", stretchEffect);
     }
@@ -91,12 +103,13 @@ void LayerFECompositionState::dump(std::string& out) const {
             base::StringAppendF(&out,
                                 "{radius=%du, cornerRadii=[%f, %f, %f, %f, %f, %f, %f, %f], "
                                 "alpha=%f, rect=[%d, "
-                                "%d, %d, %d]",
+                                "%d, %d, %d], pathDataSize=%zu}",
                                 region.blurRadius, region.cornerRadiusTLX, region.cornerRadiusTLY,
                                 region.cornerRadiusTRX, region.cornerRadiusTRY,
                                 region.cornerRadiusBLX, region.cornerRadiusBLY,
                                 region.cornerRadiusBRX, region.cornerRadiusBRY, region.alpha,
-                                region.left, region.top, region.right, region.bottom);
+                                region.left, region.top, region.right, region.bottom,
+                                region.pathData.size());
         }
         out.append("\n      }\n      ");
     }
@@ -121,20 +134,20 @@ void LayerFECompositionState::dump(std::string& out) const {
     dumpVal(out, "sideband stream", sidebandStream.get());
 
     out.append("\n      ");
-    dumpVal(out, "color", color);
+    dumpVal(out, "color", color.get());
 
     out.append("\n      ");
     dumpVal(out, "isOpaque", isOpaque);
-    dumpVal(out, "hasProtectedContent", hasProtectedContent);
+    dumpVal(out, "hasProtectedContent", hasProtectedContent.get());
     dumpVal(out, "isColorspaceAgnostic", isColorspaceAgnostic);
-    dumpVal(out, "dataspace", toString(dataspace), dataspace);
+    dumpVal(out, "dataspace", toString(dataspace.get()), dataspace.get());
     dumpVal(out, "hdr metadata types", hdrMetadata.validTypes);
     dumpVal(out, "dimming enabled", dimmingEnabled);
     if (currentHdrSdrRatio > 1.01f || desiredHdrSdrRatio > 1.01f) {
         dumpVal(out, "current hdr/sdr ratio", currentHdrSdrRatio);
         dumpVal(out, "desired hdr/sdr ratio", desiredHdrSdrRatio);
     }
-    dumpVal(out, "colorTransform", colorTransform);
+    dumpVal(out, "colorTransform", colorTransform.get());
     dumpVal(out, "caching hint", toString(cachingHint));
     if (pictureProfileHandle) {
         dumpVal(out, "pictureProfile", toString(pictureProfileHandle));

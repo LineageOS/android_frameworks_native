@@ -55,6 +55,7 @@ std::shared_ptr<VirtualDisplayThread> VirtualDisplayThread::create() {
 
 void VirtualDisplayThread::init() {
     mThread = std::thread([self = shared_from_this()]() { vdThreadMain(std::move(self)); });
+    mThread.detach();
 }
 
 void VirtualDisplayThread::destroy() {

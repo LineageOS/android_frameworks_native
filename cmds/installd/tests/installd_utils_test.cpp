@@ -17,6 +17,9 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
+#include <sys/vfs.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <android-base/logging.h>
@@ -290,54 +293,6 @@ TEST_F(UtilsTest, IsValidApkPath_ThreeSubdirFail) {
             << badasec8 << " should be rejcted as an invalid path";
 }
 
-TEST_F(UtilsTest, CheckSystemApp_Dir1) {
-    const char *sysapp1 = TEST_SYSTEM_DIR1 "Voice.apk";
-    EXPECT_EQ(0, validate_system_app_path(sysapp1))
-            << sysapp1 << " should be allowed as a system path";
-}
-
-TEST_F(UtilsTest, CheckSystemApp_Dir2) {
-    const char *sysapp2 = TEST_SYSTEM_DIR2 "com.example.myapp.apk";
-    EXPECT_EQ(0, validate_system_app_path(sysapp2))
-            << sysapp2 << " should be allowed as a system path";
-}
-
-TEST_F(UtilsTest, CheckSystemApp_EscapeFail) {
-    const char *badapp1 = TEST_SYSTEM_DIR1 "../com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp1))
-            << badapp1 << " should be rejected not a system path";
-}
-
-TEST_F(UtilsTest, CheckSystemApp_DoubleEscapeFail) {
-    const char *badapp2 = TEST_SYSTEM_DIR2 "/../../com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp2))
-            << badapp2 << " should be rejected not a system path";
-}
-
-TEST_F(UtilsTest, CheckSystemApp_BadPathEscapeFail) {
-    const char *badapp3 = TEST_APP_DIR "/../../com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp3))
-            << badapp3 << " should be rejected not a system path";
-}
-
-TEST_F(UtilsTest, CheckSystemApp_Subdir) {
-    const char *sysapp = TEST_SYSTEM_DIR1 "com.example/com.example.apk";
-    EXPECT_EQ(0, validate_system_app_path(sysapp))
-            << sysapp << " should be allowed as a system path";
-
-    const char *badapp = TEST_SYSTEM_DIR1 "com.example/subdir/com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp))
-            << badapp << " should be rejected not a system path";
-
-    const char *badapp1 = TEST_SYSTEM_DIR1 "com.example/subdir/../com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp1))
-            << badapp1 << " should be rejected not a system path";
-
-    const char *badapp2 = TEST_SYSTEM_DIR1 "com.example1/../com.example2/com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp2))
-            << badapp2 << " should be rejected not a system path";
-}
-
 TEST_F(UtilsTest, CreateDataPath) {
     EXPECT_EQ("/data", create_data_path(nullptr));
     EXPECT_EQ("/mnt/expand/57f8f4bc-abf4-655f-bf67-946fc0f9f25b",
@@ -419,140 +374,6 @@ TEST_F(UtilsTest, CreateDataRefProfilePath) {
 TEST_F(UtilsTest, CreateDataRefProfilePackagePath) {
     EXPECT_EQ("/data/misc/profiles/ref/com.example",
         create_primary_reference_profile_package_dir_path("com.example"));
-}
-
-TEST_F(UtilsTest, CreatePrimaryCurrentProfile) {
-    std::string expected_base =
-        create_primary_current_profile_package_dir_path(0, "com.example") + "/primary.prof";
-    EXPECT_EQ(expected_base,
-            create_current_profile_path(/*user*/0, "com.example", "primary.prof",
-                    /*is_secondary*/false));
-
-    std::string expected_split =
-        create_primary_current_profile_package_dir_path(0, "com.example") + "/split.prof";
-    EXPECT_EQ(expected_split,
-            create_current_profile_path(/*user*/0, "com.example", "split.prof",
-                    /*is_secondary*/false));
-}
-
-TEST_F(UtilsTest, CreatePrimaryReferenceProfile) {
-    std::string expected_base =
-        create_primary_reference_profile_package_dir_path("com.example") + "/primary.prof";
-    EXPECT_EQ(expected_base,
-            create_reference_profile_path("com.example", "primary.prof", /*is_secondary*/false));
-
-    std::string expected_split =
-        create_primary_reference_profile_package_dir_path("com.example") + "/split.prof";
-    EXPECT_EQ(expected_split,
-            create_reference_profile_path("com.example", "split.prof", /*is_secondary*/false));
-}
-
-TEST_F(UtilsTest, CreateProfileSnapshot) {
-    std::string expected_base =
-        create_primary_reference_profile_package_dir_path("com.example") + "/primary.prof.snapshot";
-    EXPECT_EQ(expected_base, create_snapshot_profile_path("com.example", "primary.prof"));
-
-    std::string expected_split =
-        create_primary_reference_profile_package_dir_path("com.example") + "/split.prof.snapshot";
-    EXPECT_EQ(expected_split, create_snapshot_profile_path("com.example", "split.prof"));
-}
-
-TEST_F(UtilsTest, CreateSecondaryCurrentProfile) {
-    EXPECT_EQ("/data/user/0/com.example/oat/secondary.dex.cur.prof",
-            create_current_profile_path(/*user*/0, "com.example",
-                    "/data/user/0/com.example/secondary.dex", /*is_secondary*/true));
-}
-
-TEST_F(UtilsTest, CreateSecondaryReferenceProfile) {
-    EXPECT_EQ("/data/user/0/com.example/oat/secondary.dex.prof",
-            create_reference_profile_path("com.example",
-                    "/data/user/0/com.example/secondary.dex", /*is_secondary*/true));
-}
-
-static void pass_secondary_dex_validation(const std::string& package_name,
-        const std::string& dex_path, int uid, int storage_flag) {
-    EXPECT_TRUE(validate_secondary_dex_path(package_name, dex_path, /*volume_uuid*/ nullptr, uid,
-            storage_flag))
-            << dex_path << " should be allowed as a valid secondary dex path";
-}
-
-static void fail_secondary_dex_validation(const std::string& package_name,
-        const std::string& dex_path, int uid, int storage_flag) {
-    EXPECT_FALSE(validate_secondary_dex_path(package_name, dex_path, /*volume_uuid*/ nullptr, uid,
-            storage_flag))
-            << dex_path << " should not be allowed as a valid secondary dex path";
-}
-
-TEST_F(UtilsTest, ValidateSecondaryDexFilesPath) {
-    std::string package_name = "com.test.app";
-    std::string app_dir_ce_user_0 = "/data/data/" + package_name;
-    std::string app_dir_ce_user_0_link = "/data/user/0/" + package_name;
-    std::string app_dir_ce_user_10 = "/data/user/10/" + package_name;
-
-    std::string app_dir_de_user_0 = "/data/user_de/0/" + package_name;
-    std::string app_dir_de_user_10 = "/data/user_de/10/" + package_name;
-
-    EXPECT_EQ(app_dir_ce_user_0,
-            create_data_user_ce_package_path(nullptr, 0, package_name.c_str()));
-    EXPECT_EQ(app_dir_ce_user_10,
-            create_data_user_ce_package_path(nullptr, 10, package_name.c_str()));
-
-    EXPECT_EQ(app_dir_de_user_0,
-            create_data_user_de_package_path(nullptr, 0, package_name.c_str()));
-    EXPECT_EQ(app_dir_de_user_10,
-            create_data_user_de_package_path(nullptr, 10, package_name.c_str()));
-
-    uid_t app_uid_for_user_0 = multiuser_get_uid(/*user_id*/0, /*app_id*/ 1234);
-    uid_t app_uid_for_user_10 = multiuser_get_uid(/*user_id*/10, /*app_id*/ 1234);
-
-    // Standard path for user 0 on CE storage.
-    pass_secondary_dex_validation(
-        package_name, app_dir_ce_user_0 + "/ce0.dex", app_uid_for_user_0, FLAG_STORAGE_CE);
-    pass_secondary_dex_validation(
-        package_name, app_dir_ce_user_0_link + "/ce0.dex", app_uid_for_user_0, FLAG_STORAGE_CE);
-    // Standard path for user 10 on CE storage.
-    pass_secondary_dex_validation(
-        package_name, app_dir_ce_user_10 + "/ce10.dex", app_uid_for_user_10, FLAG_STORAGE_CE);
-
-    // Standard path for user 0 on DE storage.
-    pass_secondary_dex_validation(
-        package_name, app_dir_de_user_0 + "/de0.dex", app_uid_for_user_0, FLAG_STORAGE_DE);
-    // Standard path for user 10 on DE storage.
-    pass_secondary_dex_validation(
-        package_name, app_dir_de_user_10 + "/de0.dex", app_uid_for_user_10, FLAG_STORAGE_DE);
-
-    // Dex path for user 0 accessed from user 10.
-    fail_secondary_dex_validation(
-        package_name, app_dir_ce_user_0 + "/path0_from10.dex",
-        app_uid_for_user_10, FLAG_STORAGE_CE);
-
-    // Dex path for CE storage accessed with DE.
-    fail_secondary_dex_validation(
-        package_name, app_dir_ce_user_0 + "/ce_from_de.dex", app_uid_for_user_0, FLAG_STORAGE_DE);
-
-    // Dex path for DE storage accessed with CE.
-    fail_secondary_dex_validation(
-        package_name, app_dir_de_user_0 + "/de_from_ce.dex", app_uid_for_user_0, FLAG_STORAGE_CE);
-
-    // Location which does not start with '/'.
-    fail_secondary_dex_validation(
-        package_name, "without_slash.dex", app_uid_for_user_10, FLAG_STORAGE_DE);
-
-    // The dex file is not in the specified package directory.
-    fail_secondary_dex_validation(
-        "another.package", app_dir_ce_user_0 + "/for_another_package.dex",
-        app_uid_for_user_0, FLAG_STORAGE_DE);
-
-    // The dex path contains indirect directories.
-    fail_secondary_dex_validation(
-        package_name, app_dir_ce_user_0 + "/1/../foo.dex", app_uid_for_user_0, FLAG_STORAGE_CE);
-    fail_secondary_dex_validation(
-        package_name, app_dir_ce_user_0 + "/1/./foo.dex", app_uid_for_user_0, FLAG_STORAGE_CE);
-
-    // Super long path.
-    std::string too_long = create_too_long_path("too_long_");
-    fail_secondary_dex_validation(
-        package_name, app_dir_ce_user_10 + "/" + too_long, app_uid_for_user_10, FLAG_STORAGE_CE);
 }
 
 TEST_F(UtilsTest, ValidateApkPath) {
@@ -749,32 +570,6 @@ TEST_F(UtilsTest, TestSdkSandboxDataPaths) {
               create_data_misc_sdk_sandbox_sdk_path(nullptr, false, 10, "com.foo", "bar@random"));
 }
 
-TEST_F(UtilsTest, WaitChild) {
-    pid_t pid = fork();
-    if (pid == 0) {
-        /* child */
-        // Do nothing.
-        _exit(0);
-    }
-    /* parent */
-    int return_code = wait_child_with_timeout(pid, /*timeout_ms=*/100);
-    EXPECT_TRUE(WIFEXITED(return_code));
-    EXPECT_EQ(WEXITSTATUS(return_code), 0);
-}
-
-TEST_F(UtilsTest, WaitChildTimeout) {
-    pid_t pid = fork();
-    if (pid == 0) {
-        /* child */
-        sleep(1);
-        _exit(0);
-    }
-    /* parent */
-    int return_code = wait_child_with_timeout(pid, /*timeout_ms=*/1);
-    EXPECT_FALSE(WIFEXITED(return_code));
-    EXPECT_EQ(WTERMSIG(return_code), SIGKILL);
-}
-
 TEST_F(UtilsTest, GetProjectId) {
     EXPECT_EQ(PROJECT_ID_APP_START, get_project_id(AID_APP_START, PROJECT_ID_APP_START));
     EXPECT_EQ(PROJECT_ID_APP_CACHE_START,
@@ -788,18 +583,270 @@ TEST_F(UtilsTest, GetPccProjectId) {
               get_pcc_project_id(AID_PCC_COMPONENT_PROCESS_START, PROJECT_ID_PCC_CACHE_START));
 }
 
-TEST_F(UtilsTest, RemoveFileAtFd) {
-    std::string filename = "/data/local/tmp/tempfile-XXXXXX";
-    int fd = mkstemp(filename.data());
+TEST_F(UtilsTest, TestDeleteDirContents_SymlinkBlocked) {
+    // Ensure clean state before starting
+    delete_dir_contents_and_dir("/data/local/tmp/test_dir", true /* ignore_if_missing */);
+    delete_dir_contents_and_dir("/data/local/tmp/target_dir", true /* ignore_if_missing */);
+
+    auto deleter = [&]() {
+        delete_dir_contents_and_dir("/data/local/tmp/test_dir", true /* ignore_if_missing */);
+        delete_dir_contents_and_dir("/data/local/tmp/target_dir", true /* ignore_if_missing */);
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // Create a target directory and a dummy file in it
+    ASSERT_EQ(0, mkdir("/data/local/tmp/target_dir", 0700));
+    int fd = open("/data/local/tmp/target_dir/safe_file", O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC,
+                  0600);
     ASSERT_GE(fd, 0);
-    ASSERT_EQ(access(filename.c_str(), F_OK), 0);
-
-    std::string actual_filename;
-    remove_file_at_fd(fd, &actual_filename);
-    EXPECT_NE(access(filename.c_str(), F_OK), 0);
-    EXPECT_EQ(filename, actual_filename);
-
     close(fd);
+
+    // Create the directory containing the symlink
+    ASSERT_EQ(0, mkdir("/data/local/tmp/test_dir", 0700));
+    ASSERT_EQ(0, symlink("/data/local/tmp/target_dir", "/data/local/tmp/test_dir/symlink_dir"));
+
+    // Call delete_dir_contents on the symlink. It should fail due to O_NOFOLLOW.
+    int res = delete_dir_contents("/data/local/tmp/test_dir/symlink_dir", 1, nullptr);
+
+    // It should return -ELOOP or -ENOTDIR
+    EXPECT_TRUE(res == -ELOOP || res == -ENOTDIR);
+
+    // Verify the target file was NOT deleted
+    struct stat st;
+    EXPECT_EQ(0, stat("/data/local/tmp/target_dir/safe_file", &st));
+}
+
+TEST_F(UtilsTest, CalculateTreeSize_SymlinkNotFollowed) {
+    std::string test_dir = "/data/local/tmp/test_calc_size_symlink";
+    std::string target_dir = "/data/local/tmp/test_calc_size_target";
+
+    // Clean up first
+    delete_dir_contents_and_dir(test_dir, true);
+    delete_dir_contents_and_dir(target_dir, true);
+
+    auto deleter = [&]() {
+        delete_dir_contents_and_dir(test_dir, true);
+        delete_dir_contents_and_dir(target_dir, true);
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // Create target dir and a large-ish file inside it
+    ASSERT_EQ(0, mkdir(target_dir.c_str(), 0700));
+    std::string target_file = target_dir + "/large_file.txt";
+    int fd = open(target_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    ASSERT_GE(fd, 0);
+
+    // Write 10KB of data
+    std::string data(10240, 'a');
+    ASSERT_EQ(static_cast<ssize_t>(data.size()), write(fd, data.data(), data.size()));
+    close(fd);
+
+    // Create test dir
+    ASSERT_EQ(0, mkdir(test_dir.c_str(), 0700));
+
+    // Create a symlink inside test dir pointing to target dir
+    std::string symlink_path = test_dir + "/symlink_subdir";
+    ASSERT_EQ(0, symlink(target_dir.c_str(), symlink_path.c_str()));
+
+    // Measure size of target dir directly (should be at least 10KB)
+    int64_t target_size = 0;
+    ASSERT_EQ(0, calculate_tree_size(target_dir, &target_size));
+    EXPECT_GE(target_size, 10240);
+
+    // Measure size of test dir (should NOT follow the symlink, so size should be very small, e.g. <
+    // 8192)
+    int64_t test_size = 0;
+    ASSERT_EQ(0, calculate_tree_size(test_dir, &test_size));
+    EXPECT_LT(test_size, 8192);
+}
+
+TEST_F(UtilsTest, PrepareAppCacheDir_SymlinkNotFollowed) {
+    std::string test_dir = "/data/local/tmp/test_prepare_cache";
+    std::string target_file = "/data/local/tmp/test_prepare_target.txt";
+
+    // Clean up first
+    delete_dir_contents_and_dir(test_dir, true);
+    unlink(target_file.c_str());
+
+    auto deleter = [&]() {
+        delete_dir_contents_and_dir(test_dir, true);
+        unlink(target_file.c_str());
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // Create target file with restrictive permissions (0000)
+    int fd = open(target_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0000);
+    ASSERT_GE(fd, 0);
+    close(fd);
+
+    // Verify initial permissions of target file are indeed 0000
+    struct stat st_target;
+    ASSERT_EQ(0, stat(target_file.c_str(), &st_target));
+    ASSERT_EQ(0, st_target.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO));
+
+    // Create test dir (the cache dir to prepare)
+    uid_t uid = getuid();
+    gid_t gid = getgid();
+    std::string parent = "/data/local/tmp";
+    std::string name = "test_prepare_cache";
+
+    // Create the directory first with wrong mode (0777) so prepare_app_cache_dir triggers the
+    // update walk
+    ASSERT_EQ(0, mkdir(test_dir.c_str(), 0777));
+
+    // Create symlink inside test_dir pointing to target_file
+    std::string symlink_path = test_dir + "/symlink_file";
+    ASSERT_EQ(0, symlink(target_file.c_str(), symlink_path.c_str()));
+
+    // Run prepare_app_cache_dir. It should walk the directory to fix permissions,
+    // but it should NOT follow the symlink to target_file.
+    ASSERT_EQ(0, prepare_app_cache_dir(parent, name.c_str(), 0700, uid, gid));
+
+    // Verify that target_file's permissions are STILL 0000 (not changed to 0700)
+    ASSERT_EQ(0, stat(target_file.c_str(), &st_target));
+    EXPECT_EQ(0, st_target.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO))
+            << "Target file permissions were modified! Symlink was followed.";
+}
+
+TEST_F(UtilsTest, CalculateTreeSize_XDev) {
+    std::string test_dir = "/data/local/tmp/test_calc_size_xdev";
+    std::string mount_point = test_dir + "/mount_point";
+
+    // Clean up first
+    umount2(mount_point.c_str(), MNT_FORCE); // Just in case it was left mounted
+    delete_dir_contents_and_dir(test_dir, true);
+
+    auto deleter = [&]() {
+        umount2(mount_point.c_str(), MNT_FORCE);
+        delete_dir_contents_and_dir(test_dir, true);
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // Create test dir and the mount point subdirectory
+    ASSERT_EQ(0, mkdir(test_dir.c_str(), 0700));
+    ASSERT_EQ(0, mkdir(mount_point.c_str(), 0700));
+
+    // Mount a tmpfs on the mount point. This creates a different filesystem (device boundary).
+    ASSERT_EQ(0, mount("tmpfs", mount_point.c_str(), "tmpfs", 0, nullptr))
+            << "Failed to mount tmpfs. Test must run as root.";
+
+    // Create a file inside the mounted tmpfs (different device)
+    std::string file_in_mount = mount_point + "/file_in_tmpfs.txt";
+    int fd = open(file_in_mount.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    ASSERT_GE(fd, 0);
+    std::string data(10240, 'a'); // 10KB
+    ASSERT_EQ(static_cast<ssize_t>(data.size()), write(fd, data.data(), data.size()));
+    close(fd);
+
+    // Create a file in the base directory (same device as root)
+    std::string file_in_base = test_dir + "/file_in_base.txt";
+    fd = open(file_in_base.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    ASSERT_GE(fd, 0);
+    ASSERT_EQ(static_cast<ssize_t>(data.size()), write(fd, data.data(), data.size()));
+    close(fd);
+
+    // Measure size of test dir.
+    // It should count file_in_base.txt (10KB), but should NOT descend into mount_point
+    // and therefore should NOT count file_in_tmpfs.txt (another 10KB).
+    int64_t size = 0;
+    ASSERT_EQ(0, calculate_tree_size(test_dir, &size));
+
+    // We expect the size to be roughly 10KB (from file_in_base.txt) + directory overhead,
+    // but strictly less than 20KB (which would happen if we descended into tmpfs).
+    EXPECT_GE(size, 10240);
+    EXPECT_LT(size, 20480);
+}
+
+TEST_F(UtilsTest, PrepareAppCacheDir_XDev) {
+    std::string test_dir = "/data/local/tmp/test_prepare_xdev";
+    std::string mount_point = test_dir + "/mount_point";
+    std::string file_in_mount = mount_point + "/file_in_tmpfs.txt";
+
+    // Clean up first
+    umount2(mount_point.c_str(), MNT_FORCE);
+    delete_dir_contents_and_dir(test_dir, true);
+
+    auto deleter = [&]() {
+        umount2(mount_point.c_str(), MNT_FORCE);
+        delete_dir_contents_and_dir(test_dir, true);
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // Create test dir (cache dir) with wrong mode to force fixup walk
+    uid_t uid = getuid();
+    gid_t gid = getgid();
+    std::string parent = "/data/local/tmp";
+    std::string name = "test_prepare_xdev";
+
+    ASSERT_EQ(0, mkdir(test_dir.c_str(), 0777));
+    ASSERT_EQ(0, mkdir(mount_point.c_str(), 0777));
+
+    // Mount tmpfs on the mount point
+    ASSERT_EQ(0, mount("tmpfs", mount_point.c_str(), "tmpfs", 0, nullptr))
+            << "Failed to mount tmpfs. Test must run as root.";
+
+    // Create a file in the mount with restrictive permissions (0000)
+    int fd = open(file_in_mount.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0000);
+    ASSERT_GE(fd, 0);
+    close(fd);
+
+    struct stat st_file;
+    ASSERT_EQ(0, stat(file_in_mount.c_str(), &st_file));
+    ASSERT_EQ(0, st_file.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO));
+
+    // Run prepare_app_cache_dir. It should fix test_dir and mount_point (the directory itself),
+    // but should NOT descend into mount_point to fix file_in_mount!
+    ASSERT_EQ(0, prepare_app_cache_dir(parent, name.c_str(), 0700, uid, gid));
+
+    // Verify that the file inside the mount point STILL has 0000 permissions (not changed to 0700)
+    ASSERT_EQ(0, stat(file_in_mount.c_str(), &st_file));
+    EXPECT_EQ(0, st_file.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO))
+            << "File inside the mount was modified! XDEV boundary was violated.";
+}
+
+TEST_F(UtilsTest, TestIsTmpfs) {
+    // Invalid path should return false
+    EXPECT_FALSE(is_tmpfs("/path/does/not/exist"));
+
+    // /data/local/tmp is typically ext4/f2fs, not tmpfs
+    EXPECT_FALSE(is_tmpfs("/data/local/tmp"));
+
+    // /proc is procfs, not tmpfs
+    EXPECT_FALSE(is_tmpfs("/proc"));
+
+    // /dev is usually tmpfs on Android. We check if it is indeed tmpfs
+    // in this environment before asserting, to avoid test flakiness in weird environments.
+    struct statfs st;
+    // 0x01021994 is TMPFS_MAGIC from <linux/magic.h>
+    if (statfs("/dev", &st) == 0 && st.f_type == 0x01021994) {
+        EXPECT_TRUE(is_tmpfs("/dev"));
+    }
+}
+
+TEST_F(UtilsTest, RestoreconInProgress_Lifecycle) {
+    std::string testPath = "/data/local/tmp/test_restorecon_in_progress";
+    unlink(testPath.c_str());
+    rmdir(testPath.c_str());
+    ASSERT_EQ(0, mkdir(testPath.c_str(), 0700));
+    auto guard = android::base::make_scope_guard([&]() { rmdir(testPath.c_str()); });
+
+    EXPECT_FALSE(getRestoreconInProgress(testPath));
+
+    {
+        RestoreconInProgress fence(testPath);
+        bool inProgress = false;
+        if (getxattr(testPath.c_str(), kXattrRestoreconInProgress, &inProgress,
+                     sizeof(inProgress)) != static_cast<ssize_t>(sizeof(inProgress))) {
+            if (errno == ENOTSUP || errno == EPERM || errno == EACCES) {
+                GTEST_SKIP() << "Filesystem or permissions do not support trusted.* xattrs";
+            } else {
+                FAIL() << "Unexpected getxattr failure: " << strerror(errno);
+            }
+        } else {
+            EXPECT_TRUE(getRestoreconInProgress(testPath));
+        }
+    }
+    EXPECT_FALSE(getRestoreconInProgress(testPath));
 }
 
 }  // namespace installd

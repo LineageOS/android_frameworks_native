@@ -72,6 +72,8 @@ public:
     static constexpr PhysicalDisplayId kDisplayId1 = PhysicalDisplayId::fromPort(255u);
     static constexpr PhysicalDisplayId kDisplayId2 = PhysicalDisplayId::fromPort(254u);
     static constexpr PhysicalDisplayId kDisplayId3 = PhysicalDisplayId::fromPort(253u);
+    static constexpr GpuVirtualDisplayId kVirtualDisplayId1 = GpuVirtualDisplayId(123u);
+    static constexpr GpuVirtualDisplayId kVirtualDisplayId2 = GpuVirtualDisplayId(456u);
 
 protected:
     class MockEventThreadConnection : public android::EventThreadConnection {
@@ -145,7 +147,7 @@ SchedulerTest::SchedulerTest() {
     mFlinger.resetScheduler(mScheduler);
 }
 
-using VsyncIds = std::vector<std::pair<PhysicalDisplayId, VsyncId>>;
+using VsyncIds = std::vector<std::pair<DisplayId, VsyncId>>;
 
 struct FakeMultiDisplayCompositor final : ICompositor {
     explicit FakeMultiDisplayCompositor(TestableScheduler& scheduler) : scheduler(scheduler) {}
@@ -153,8 +155,8 @@ struct FakeMultiDisplayCompositor final : ICompositor {
     TestableScheduler& scheduler;
 
     struct {
-        PhysicalDisplayId commit;
-        PhysicalDisplayId composite;
+        DisplayId commit;
+        DisplayId composite;
     } pacesetterIds;
 
     struct {
@@ -170,19 +172,19 @@ struct FakeMultiDisplayCompositor final : ICompositor {
         FenceTimePtr fenceTime;
         VsyncId vsyncId;
     };
-    std::unordered_map<PhysicalDisplayId, PresentationFence> lastPresentationFences;
+    std::unordered_map<DisplayId, PresentationFence> lastPresentationFences;
     FenceToFenceTimeMap fenceMap;
 
     void configure() override {}
 
-    bool commit(PhysicalDisplayId pacesetterId, const scheduler::FrameTargets& targets) override {
-        pacesetterIds.commit = pacesetterId;
+    bool commit(DisplayIdVariant pacesetterId, const scheduler::FrameTargets& targets) override {
+        pacesetterIds.commit = PhysicalDisplayId::fromValue(asDisplayId(pacesetterId).value);
 
         vsyncIds.commit.clear();
         vsyncIds.composite.clear();
 
         for (const auto& [id, target] : targets) {
-            vsyncIds.commit.emplace_back(id, target->vsyncId());
+            vsyncIds.commit.emplace_back(asDisplayId(id), target->vsyncId());
         }
 
         if (changePacesetter) {
@@ -193,19 +195,20 @@ struct FakeMultiDisplayCompositor final : ICompositor {
         return committed;
     }
 
-    CompositeResultsPerDisplay composite(PhysicalDisplayId pacesetterId,
+    CompositeResultsPerDisplay composite(DisplayIdVariant pacesetterId,
                                          const scheduler::FrameTargeters& targeters) override {
-        pacesetterIds.composite = pacesetterId;
+        pacesetterIds.composite = PhysicalDisplayId::fromValue(asDisplayId(pacesetterId).value);
 
         CompositeResultsPerDisplay results;
 
         for (const auto& [id, targeter] : targeters) {
-            vsyncIds.composite.emplace_back(id, targeter->target().vsyncId());
+            vsyncIds.composite.emplace_back(asDisplayId(id), targeter->target().vsyncId());
             results.try_emplace(id,
                                 CompositeResult{.compositionCoverage = CompositionCoverage::Hwc});
 
             auto [fence, fenceTime] = fenceMap.makePendingFenceForTest();
-            lastPresentationFences[id] = {fence, fenceTime, targeter->target().vsyncId()};
+            lastPresentationFences[asDisplayId(id)] =
+                    PresentationFence{fence, fenceTime, targeter->target().vsyncId()};
             scheduler.setPresentFenceForFrameTargeter(targeter, fence, fenceTime);
         }
 
@@ -263,7 +266,6 @@ TEST_F(SchedulerTest, chooseRefreshRateForContentIsNoopWhenModeSwitchingIsNotSup
 
     mScheduler->recordLayerHistory(layer->getSequence(), layerProps, 0, 0,
                                    LayerHistory::LayerUpdateType::Buffer);
-    ASSERT_EQ(0u, mScheduler->getNumActiveLayers());
 
     constexpr hal::PowerMode kPowerModeOn = hal::PowerMode::ON;
     FTL_FAKE_GUARD(kMainThreadContext, mScheduler->setDisplayPowerMode(kDisplayId1, kPowerModeOn));
@@ -335,6 +337,45 @@ TEST_F(SchedulerTest, emitModeChangeEvent) {
             .Times(1);
 
     mScheduler->touchTimerCallback(TimerState::Reset);
+}
+
+TEST_F(SchedulerTest, onDisplayModeChangedCorrectDisplayId) {
+    const auto selectorPtr1 = mScheduler->refreshRateSelector();
+    const auto selectorPtr2 =
+            std::make_shared<RefreshRateSelector>(kDisplay2Modes, kDisplay2Mode60->getId());
+    mScheduler->registerDisplay(kDisplayId2, ui::DisplayConnectionType::Internal, selectorPtr2);
+
+    // kDisplayId1 is the pacesetter.
+    ASSERT_EQ(std::make_optional<DisplayIdVariant>(kDisplayId1), mScheduler->pacesetterDisplayId());
+
+    const auto display1SupportedFrameRates = selectorPtr1->getSupportedFrameRates();
+    const auto display2SupportedFrameRates = selectorPtr2->getSupportedFrameRates();
+
+    {
+        // Case 1: Flag is OFF.
+        SET_FLAG_FOR_TEST(flags::bugfix_on_display_mode_changed_display_id, false);
+
+        // Expect kDisplayId1 (pacesetter) even though we call for kDisplayId2.
+        EXPECT_CALL(*mEventThread,
+                    onModeAndFrameRateOverridesChanged(kDisplayId1, kDisplay2Mode60_60, _,
+                                                       display1SupportedFrameRates, _))
+                .Times(1);
+
+        mScheduler->onDisplayModeChanged(kDisplayId2, kDisplay2Mode60_60, true);
+    }
+
+    {
+        // Case 2: Flag is ON.
+        SET_FLAG_FOR_TEST(flags::bugfix_on_display_mode_changed_display_id, true);
+
+        // Expect kDisplayId2.
+        EXPECT_CALL(*mEventThread,
+                    onModeAndFrameRateOverridesChanged(kDisplayId2, kDisplay2Mode60_60, _,
+                                                       display2SupportedFrameRates, _))
+                .Times(1);
+
+        mScheduler->onDisplayModeChanged(kDisplayId2, kDisplay2Mode60_60, true);
+    }
 }
 
 TEST_F(SchedulerTest, emitModeAndFrameRateOverrideChangeEvent) {
@@ -425,7 +466,7 @@ TEST_F(SchedulerTest, chooseRefreshRateForContentSelectsMaxRefreshRate) {
     const sp<MockLayer> layer = sp<MockLayer>::make(mFlinger.flinger());
     scheduler::LayerProps layerProps = {
             .visible = true,
-            .bounds = {0, 0, 0, 0},
+            .bounds = {0, 0, 1, 1},
             .transform = {},
             .setFrameRateVote = {},
             .frameRateSelectionPriority = Layer::PRIORITY_UNSET,
@@ -448,6 +489,45 @@ TEST_F(SchedulerTest, chooseRefreshRateForContentSelectsMaxRefreshRate) {
 
     // No-op if layer requirements have not changed.
     EXPECT_CALL(mSchedulerCallback, requestDisplayModes(_)).Times(0);
+    mScheduler->chooseRefreshRateForContent(/*LayerHierarchy*/ nullptr,
+                                            /*updateAttachedChoreographer*/ false);
+}
+
+TEST_F(SchedulerTest, chooseRefreshRateForContentFiltersEmptyBoundsLayers) {
+    auto selector = std::make_shared<RefreshRateSelector>(kDisplay1Modes, kDisplay1Mode60->getId());
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal, selector);
+
+    constexpr hal::PowerMode kPowerModeOn = hal::PowerMode::ON;
+    FTL_FAKE_GUARD(kMainThreadContext, mScheduler->setDisplayPowerMode(kDisplayId1, kPowerModeOn));
+
+    const ui::Size kDisplaySize = ui::Size(1000, 1000);
+    mScheduler->onPacesetterDisplaySizeChanged(kDisplaySize);
+
+    // Manually inject a requirement that votes for 60Hz.
+    // This updates the policy state so that the scheduler thinks it is handling a 60Hz layer.
+    auto layer = kLayer;
+    layer.vote = RefreshRateSelector::LayerVoteType::ExplicitExact;
+    layer.desiredRefreshRate = 60_Hz;
+    mScheduler->setContentRequirements({layer});
+
+    // Layer with empty bounds.
+    const sp<MockLayer> emptyBoundsLayer = sp<MockLayer>::make(mFlinger.flinger());
+    scheduler::LayerProps emptyBoundsLayerProps = {
+            .visible = true,
+            .bounds = {0, 0, 0, 0},
+            .transform = {},
+            .setFrameRateVote = {1_Hz, FrameRateCompatibility::Default},
+            .frameRateSelectionPriority = Layer::PRIORITY_UNSET,
+            .isSmallDirty = false,
+            .isFrontBuffered = false,
+            .refreshRateSelector = selector.get(),
+    };
+    mScheduler->recordLayerHistory(emptyBoundsLayer->getSequence(), emptyBoundsLayerProps, 0,
+                                   systemTime(), LayerHistory::LayerUpdateType::Buffer);
+
+    // The empty bounds layer should be filtered out early. Resulting summary should be empty.
+    // Fallback for empty summary is Descending (Max) rate = 120Hz.
+    EXPECT_CALL(mSchedulerCallback, requestDisplayModes(Is120Hz())).Times(1);
     mScheduler->chooseRefreshRateForContent(/*LayerHierarchy*/ nullptr,
                                             /*updateAttachedChoreographer*/ false);
 }
@@ -478,7 +558,9 @@ TEST_F(SchedulerTest, chooseRefreshRateForContentFollowerModeChangeRequest) {
                    mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON));
     mScheduler->onDisplayModeChanged(kDisplayId2, kDisplay2Mode60_60, true);
 
-    ASSERT_EQ(mScheduler->getPacesetterDisplayId(), kDisplayId1);
+    auto pacesetterOpt = mScheduler->pacesetterDisplayId();
+    ASSERT_TRUE(pacesetterOpt.has_value());
+    EXPECT_EQ(*pacesetterOpt, DisplayIdVariant(kDisplayId1));
     ASSERT_EQ(mScheduler->getPreferredDisplayMode(), kDisplay1Mode120_120);
 
     // Add a layer requesting 120Hz on the follower display.
@@ -531,7 +613,9 @@ TEST_F(SchedulerTest, chooseRefreshRateForContentFollowerModeChangeRequestPacese
                    mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON));
     mScheduler->onDisplayModeChanged(kDisplayId2, kDisplay2Mode60_60, true);
 
-    ASSERT_EQ(mScheduler->getPacesetterDisplayId(), kDisplayId1);
+    auto pacesetterOpt = mScheduler->pacesetterDisplayId();
+    ASSERT_TRUE(pacesetterOpt.has_value());
+    EXPECT_EQ(*pacesetterOpt, DisplayIdVariant(kDisplayId1));
     ASSERT_EQ(mScheduler->getPreferredDisplayMode(), kDisplay1Mode120_120);
 
     // Add a layer requesting 120Hz on the follower display.
@@ -566,7 +650,7 @@ TEST_F(SchedulerTest, chooseDisplayModes) {
 
     mScheduler->setContentRequirements({kLayer, kLayer});
     GlobalSignals globalSignals = {.idle = true};
-    mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
+    mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
     using DisplayModeChoice = TestableScheduler::DisplayModeChoice;
 
@@ -578,7 +662,7 @@ TEST_F(SchedulerTest, chooseDisplayModes) {
     EXPECT_EQ(choice->get(), DisplayModeChoice({60_Hz, kDisplay1Mode60}, globalSignals));
 
     globalSignals = {.idle = false};
-    mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
+    mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
     modeChoices = mScheduler->chooseDisplayModes();
     ASSERT_EQ(1u, modeChoices.size());
@@ -589,7 +673,7 @@ TEST_F(SchedulerTest, chooseDisplayModes) {
 
     globalSignals = {.touch = true};
     mScheduler->replaceTouchTimer(10);
-    mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
+    mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
     modeChoices = mScheduler->chooseDisplayModes();
     ASSERT_EQ(1u, modeChoices.size());
@@ -671,38 +755,33 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
             FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined();
     {
         const GlobalSignals globalSignals = {.idle = true};
-        const GlobalSignals display2GlobalSignals = GlobalSignals{};
-        const FrameRateMode display2Mode = follower_arbitrary_refresh_rate
-                ? FrameRateMode{120_Hz, kDisplay2Mode120}
-                : FrameRateMode{60_Hz, kDisplay2Mode60};
         expectedChoices =
-                ftl::init::map<const PhysicalDisplayId&,
-                               DisplayModeChoice>(kDisplayId1,
+                ftl::init::map<DisplayIdVariant,
+                               DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
                                                   FrameRateMode{60_Hz, kDisplay1Mode60},
-                                                  globalSignals)(kDisplayId2, display2Mode,
-                                                                 display2GlobalSignals);
+                                                  globalSignals)(DisplayIdVariant(kDisplayId2),
+                                                                 FrameRateMode{60_Hz,
+                                                                               kDisplay2Mode60},
+                                                                 globalSignals);
 
         mScheduler->setContentRequirements({kLayer, kLayer});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, display2GlobalSignals);
+        mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
         const auto actualChoices = mScheduler->chooseDisplayModes();
         EXPECT_EQ(expectedChoices, actualChoices);
     }
     {
         const GlobalSignals globalSignals = {.idle = false};
-        const GlobalSignals display2GlobalSignals = GlobalSignals{};
         expectedChoices =
-                ftl::init::map<const PhysicalDisplayId&,
-                               DisplayModeChoice>(kDisplayId1,
+                ftl::init::map<DisplayIdVariant,
+                               DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
                                                   FrameRateMode{120_Hz, kDisplay1Mode120},
-                                                  globalSignals)(kDisplayId2,
+                                                  globalSignals)(DisplayIdVariant(kDisplayId2),
                                                                  FrameRateMode{120_Hz,
                                                                                kDisplay2Mode120},
-                                                                 display2GlobalSignals);
+                                                                 globalSignals);
 
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, display2GlobalSignals);
+        mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
         const auto actualChoices = mScheduler->chooseDisplayModes();
         EXPECT_EQ(expectedChoices, actualChoices);
@@ -713,13 +792,13 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
                 follower_arbitrary_refresh_rate ? globalSignals : GlobalSignals{};
 
         mScheduler->replaceTouchTimer(10);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
+        mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
         expectedChoices =
-                ftl::init::map<const PhysicalDisplayId&,
-                               DisplayModeChoice>(kDisplayId1,
+                ftl::init::map<DisplayIdVariant,
+                               DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
                                                   FrameRateMode{120_Hz, kDisplay1Mode120},
-                                                  globalSignals)(kDisplayId2,
+                                                  globalSignals)(DisplayIdVariant(kDisplayId2),
                                                                  FrameRateMode{120_Hz,
                                                                                kDisplay2Mode120},
                                                                  display2GlobalSignals);
@@ -738,14 +817,15 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
 
         const GlobalSignals globalSignals = {.touch = true};
         mScheduler->replaceTouchTimer(10);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId3, globalSignals);
+        mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
-        expectedChoices = ftl::init::map<const PhysicalDisplayId&, DisplayModeChoice>(
-                kDisplayId1, FrameRateMode{120_Hz, kDisplay1Mode120},
-                globalSignals)(kDisplayId2, FrameRateMode{120_Hz, kDisplay2Mode120},
+        expectedChoices = ftl::init::map<DisplayIdVariant, DisplayModeChoice>(
+                DisplayIdVariant(kDisplayId1), FrameRateMode{120_Hz, kDisplay1Mode120},
+                globalSignals)(DisplayIdVariant(kDisplayId2),
+                               FrameRateMode{120_Hz, kDisplay2Mode120},
                                follower_arbitrary_refresh_rate
                                        ? globalSignals
-                                       : GlobalSignals{})(kDisplayId3,
+                                       : GlobalSignals{})(DisplayIdVariant(kDisplayId3),
                                                           FrameRateMode{60_Hz, kDisplay3Mode60},
                                                           follower_arbitrary_refresh_rate
                                                                   ? globalSignals
@@ -761,7 +841,7 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
         const GlobalSignals followerSignals =
                 follower_arbitrary_refresh_rate ? globalSignals : GlobalSignals{};
         mScheduler->replaceTouchTimer(10);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId3, globalSignals);
+        mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
         const FrameRateMode display1Mode = follower_arbitrary_refresh_rate
                 ? FrameRateMode{120_Hz, kDisplay1Mode120}
@@ -770,98 +850,13 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
                 ? FrameRateMode{120_Hz, kDisplay2Mode120}
                 : FrameRateMode{60_Hz, kDisplay2Mode60};
         expectedChoices = ftl::init::map<
-                const PhysicalDisplayId&,
-                DisplayModeChoice>(kDisplayId1, display1Mode,
-                                   followerSignals)(kDisplayId2, display2Mode,
-                                                    followerSignals)(kDisplayId3,
+                DisplayIdVariant,
+                DisplayModeChoice>(DisplayIdVariant(kDisplayId1), display1Mode,
+                                   followerSignals)(DisplayIdVariant(kDisplayId2), display2Mode,
+                                                    followerSignals)(DisplayIdVariant(kDisplayId3),
                                                                      FrameRateMode{60_Hz,
                                                                                    kDisplay3Mode60},
                                                                      globalSignals);
-
-        const auto actualChoices = mScheduler->chooseDisplayModes();
-        EXPECT_EQ(expectedChoices, actualChoices);
-    }
-}
-
-TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplaysArbitraryFollowersIdle) {
-    SET_FLAG_FOR_TEST(flags::follower_arbitrary_refresh_rate_selection, true);
-    SET_FLAG_FOR_TEST(flags::follower_arbitrary_refresh_rate_selection_platform, true);
-
-    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
-                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
-                                                                      kDisplay1Mode60->getId()));
-    mScheduler->registerDisplay(kDisplayId2, ui::DisplayConnectionType::Internal,
-                                std::make_shared<RefreshRateSelector>(kDisplay2Modes,
-                                                                      kDisplay2Mode60->getId()));
-
-    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
-    mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON);
-
-    using DisplayModeChoice = TestableScheduler::DisplayModeChoice;
-    TestableScheduler::DisplayModeChoiceMap expectedChoices;
-
-    {
-        const GlobalSignals globalSignals = {.idle = true};
-        expectedChoices =
-                ftl::init::map<const PhysicalDisplayId&,
-                               DisplayModeChoice>(kDisplayId1,
-                                                  FrameRateMode{60_Hz, kDisplay1Mode60},
-                                                  globalSignals)(kDisplayId2,
-                                                                 FrameRateMode{60_Hz,
-                                                                               kDisplay2Mode60},
-                                                                 globalSignals);
-
-        mScheduler->setContentRequirements({kLayer, kLayer});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, globalSignals);
-
-        const auto actualChoices = mScheduler->chooseDisplayModes();
-        EXPECT_EQ(expectedChoices, actualChoices);
-    }
-    {
-        expectedChoices = ftl::init::map<
-                const PhysicalDisplayId&,
-                DisplayModeChoice>(kDisplayId1, FrameRateMode{60_Hz, kDisplay1Mode60},
-                                   GlobalSignals{.idle = true})(kDisplayId2,
-                                                                FrameRateMode{120_Hz,
-                                                                              kDisplay2Mode120},
-                                                                GlobalSignals{.idle = false});
-
-        mScheduler->setContentRequirements({kLayer, kLayer});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, {.idle = true});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, {.idle = false});
-
-        const auto actualChoices = mScheduler->chooseDisplayModes();
-        EXPECT_EQ(expectedChoices, actualChoices);
-    }
-    {
-        expectedChoices = ftl::init::map<
-                const PhysicalDisplayId&,
-                DisplayModeChoice>(kDisplayId1, FrameRateMode{120_Hz, kDisplay1Mode120},
-                                   GlobalSignals{.idle = false})(kDisplayId2,
-                                                                 FrameRateMode{60_Hz,
-                                                                               kDisplay2Mode60},
-                                                                 GlobalSignals{.idle = true});
-
-        mScheduler->setContentRequirements({kLayer, kLayer});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, {.idle = false});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, {.idle = true});
-
-        const auto actualChoices = mScheduler->chooseDisplayModes();
-        EXPECT_EQ(expectedChoices, actualChoices);
-    }
-    {
-        expectedChoices = ftl::init::map<
-                const PhysicalDisplayId&,
-                DisplayModeChoice>(kDisplayId1, FrameRateMode{120_Hz, kDisplay1Mode120},
-                                   GlobalSignals{.idle = false})(kDisplayId2,
-                                                                 FrameRateMode{120_Hz,
-                                                                               kDisplay2Mode120},
-                                                                 GlobalSignals{.idle = false});
-
-        mScheduler->setContentRequirements({kLayer, kLayer});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, {.idle = false});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, {.idle = false});
 
         const auto actualChoices = mScheduler->chooseDisplayModes();
         EXPECT_EQ(expectedChoices, actualChoices);
@@ -886,35 +881,36 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplaysArbitraryFollowersPowerM
 
     {
         expectedChoices = ftl::init::map<
-                const PhysicalDisplayId&,
-                DisplayModeChoice>(kDisplayId1, FrameRateMode{120_Hz, kDisplay1Mode120},
+                DisplayIdVariant,
+                DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
+                                   FrameRateMode{120_Hz, kDisplay1Mode120},
                                    GlobalSignals{.powerOnImminent =
-                                                         true})(kDisplayId2,
+                                                         true})(DisplayIdVariant(kDisplayId2),
                                                                 FrameRateMode{60_Hz,
                                                                               kDisplay2Mode60},
                                                                 GlobalSignals{.idle = true});
 
         mScheduler->setContentRequirements({kLayer, kLayer});
         mScheduler->setPowerTimerPolicy(kDisplayId1, TestableScheduler::TimerState::Reset);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, {.idle = true});
+        mScheduler->setTouchStateAndIdleTimerPolicy({.idle = true});
 
         const auto actualChoices = mScheduler->chooseDisplayModes();
         EXPECT_EQ(expectedChoices, actualChoices);
     }
     {
         expectedChoices = ftl::init::map<
-                const PhysicalDisplayId&,
-                DisplayModeChoice>(kDisplayId1, FrameRateMode{60_Hz, kDisplay1Mode60},
+                DisplayIdVariant,
+                DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
+                                   FrameRateMode{60_Hz, kDisplay1Mode60},
                                    GlobalSignals{
-                                           .idle = true})(kDisplayId2,
+                                           .idle = true})(DisplayIdVariant(kDisplayId2),
                                                           FrameRateMode{120_Hz, kDisplay2Mode120},
                                                           GlobalSignals{.powerOnImminent = true});
 
         mScheduler->setContentRequirements({kLayer, kLayer});
         mScheduler->setPowerTimerPolicy(kDisplayId1, TestableScheduler::TimerState::Expired);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, {.idle = true});
+        mScheduler->setTouchStateAndIdleTimerPolicy({.idle = true});
 
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, {.idle = false});
         mScheduler->setPowerTimerPolicy(kDisplayId2, TestableScheduler::TimerState::Reset);
 
         const auto actualChoices = mScheduler->chooseDisplayModes();
@@ -934,15 +930,15 @@ TEST_F(SchedulerTest, forcePacesetterDisplay) FTL_FAKE_GUARD(kMainThreadContext)
     mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON);
 
     // The front internal display (display 1) should be the pacesetter.
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
 
     // Force set display 2 as pacesetter.
     EXPECT_TRUE(mScheduler->forcePacesetterDisplay(kDisplayId2));
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId2);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId2));
 
     // Try to set display 1 as pacesetter without forcing, check that it failed.
     EXPECT_FALSE(mScheduler->designatePacesetterDisplay());
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId2);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId2));
 }
 
 TEST_F(SchedulerTest, resetForcedPacesetterDisplay) FTL_FAKE_GUARD(kMainThreadContext) {
@@ -957,19 +953,19 @@ TEST_F(SchedulerTest, resetForcedPacesetterDisplay) FTL_FAKE_GUARD(kMainThreadCo
     mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON);
 
     // The front internal display (display 1) should be the pacesetter.
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
 
     // Since no display was forced a pacesetter, resetForcedPacesetterDisplay() should be a no-op.
     EXPECT_FALSE(mScheduler->resetForcedPacesetterDisplay());
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
 
     // Force set display 2 as pacesetter.
     EXPECT_TRUE(mScheduler->forcePacesetterDisplay(kDisplayId2));
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId2);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId2));
 
     // The forced pacesetter display should be reset to display 1.
     EXPECT_TRUE(mScheduler->resetForcedPacesetterDisplay());
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
 }
 
 TEST_F(SchedulerTest, onFrameSignalMultipleDisplays) {
@@ -1363,7 +1359,7 @@ TEST_F(SchedulerTest, onFrameSignalMultipleDisplaysSkipFollowerCompositionOnMiss
 }
 
 TEST_F(SchedulerTest, isVsyncValid) {
-    // Setup a mock VSyncTracker to intercept calls.
+    SET_FLAG_FOR_TEST(flags::bugfix_vsync_predictor_phase_mismatch, true);
     auto mockVsyncTracker = std::make_shared<android::mock::VSyncTracker>();
 
     // Register a display which will become the pacesetter, and inject the mock tracker.
@@ -1376,30 +1372,78 @@ TEST_F(SchedulerTest, isVsyncValid) {
     const uid_t uid = 1234;
     const TimePoint expectedVsyncTime = TimePoint::fromNs(1'000'000'000);
 
-    // Case 1: No frame rate override for the given UID.
-    // isVsyncValid should return true without consulting the VSyncTracker.
-    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(_, _)).Times(0);
-    EXPECT_TRUE(mScheduler->isVsyncValid(expectedVsyncTime, uid));
-    testing::Mock::VerifyAndClearExpectations(mockVsyncTracker.get());
-
-    // Case 2: A frame rate override is set for the UID.
-    // isVsyncValid should delegate the check to VSyncTracker::isVSyncInPhase.
+    // Case 1: isVsyncValid delegates directly to VSyncTracker::isVsyncValid.
     const Fps frameRateOverride = 30_Hz;
     mScheduler->setPreferredRefreshRateForUid({uid, frameRateOverride.getValue()});
 
     // Mock the tracker to return false.
-    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(expectedVsyncTime.ns(), frameRateOverride))
-            .WillOnce(Return(false));
+    EXPECT_CALL(*mockVsyncTracker, isVsyncValid(expectedVsyncTime, uid)).WillOnce(Return(false));
 
     // Verify isVsyncValid returns false.
     EXPECT_FALSE(mScheduler->isVsyncValid(expectedVsyncTime, uid));
     testing::Mock::VerifyAndClearExpectations(mockVsyncTracker.get());
 
     // Mock the tracker to return true.
-    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(expectedVsyncTime.ns(), frameRateOverride))
-            .WillOnce(Return(true));
+    EXPECT_CALL(*mockVsyncTracker, isVsyncValid(expectedVsyncTime, uid)).WillOnce(Return(true));
 
     // Verify isVsyncValid returns true.
+    EXPECT_TRUE(mScheduler->isVsyncValid(expectedVsyncTime, uid));
+    testing::Mock::VerifyAndClearExpectations(mockVsyncTracker.get());
+}
+
+TEST_F(SchedulerTest, isVsyncValidWithUnregisteredDisplaySchedule) {
+    ftl::FakeGuard guard(kMainThreadContext);
+    auto mockVsyncTracker = std::make_shared<android::mock::VSyncTracker>();
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()),
+                                mockVsyncTracker);
+    mScheduler->registerDisplay(kDisplayId2, ui::DisplayConnectionType::External,
+                                std::make_shared<RefreshRateSelector>(kDisplay2Modes,
+                                                                      kDisplay2Mode60->getId()),
+                                std::make_shared<android::mock::VSyncTracker>());
+    auto vsyncSchedule = mScheduler->getVsyncSchedule(kDisplayId1);
+    mScheduler->unregisterDisplay(kDisplayId1);
+
+    const uid_t uid = 1234;
+    const TimePoint expectedVsyncTime = TimePoint::fromNs(1'000'000'000);
+    const Fps frameRateOverride = 30_Hz;
+    mScheduler->setPreferredRefreshRateForUid({uid, frameRateOverride.getValue()});
+    ASSERT_EQ(nullptr, mScheduler->getVsyncSchedule(kDisplayId1));
+
+    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(expectedVsyncTime.ns(), frameRateOverride))
+            .WillRepeatedly(Return(true));
+
+    // Calling isVsyncValid / throttleVsync with passed vsyncSchedule
+    // when getVsyncSchedule() is null uses the passed vsyncSchedule and succeeds.
+    EXPECT_TRUE(mScheduler->isVsyncValid(expectedVsyncTime, uid, vsyncSchedule));
+    EXPECT_FALSE(static_cast<IEventThreadCallback&>(*mScheduler)
+                         .throttleVsync(expectedVsyncTime, uid, vsyncSchedule));
+}
+
+TEST_F(SchedulerTest, isVsyncValid_flagDisabled) {
+    SET_FLAG_FOR_TEST(flags::bugfix_vsync_predictor_phase_mismatch, false);
+    auto mockVsyncTracker = std::make_shared<android::mock::VSyncTracker>();
+
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()),
+                                mockVsyncTracker);
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const uid_t uid = 1234;
+    const TimePoint expectedVsyncTime = TimePoint::fromNs(1'000'000'000);
+
+    const Fps frameRateOverride = 30_Hz;
+    mScheduler->setPreferredRefreshRateForUid({uid, frameRateOverride.getValue()});
+
+    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(expectedVsyncTime.ns(), frameRateOverride))
+            .WillOnce(Return(false));
+    EXPECT_FALSE(mScheduler->isVsyncValid(expectedVsyncTime, uid));
+    testing::Mock::VerifyAndClearExpectations(mockVsyncTracker.get());
+
+    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(expectedVsyncTime.ns(), frameRateOverride))
+            .WillOnce(Return(true));
     EXPECT_TRUE(mScheduler->isVsyncValid(expectedVsyncTime, uid));
     testing::Mock::VerifyAndClearExpectations(mockVsyncTracker.get());
 }
@@ -1430,37 +1474,39 @@ TEST_F(SchedulerTest, nextFrameIntervalTest) {
                                 mFlinger.getTimeStats(),
                                 mSchedulerCallback};
 
-    scheduler.registerDisplay(kMode->getPhysicalDisplayId(), ui::DisplayConnectionType::Internal,
+    scheduler.registerDisplay(kMode->getDisplayIdVariant(), ui::DisplayConnectionType::Internal,
                               vrrSelectorPtr, vrrTracker);
     vrrSelectorPtr->setActiveMode(kMode->getId(), frameRate);
-    scheduler.setRenderRate(kMode->getPhysicalDisplayId(), frameRate, /*applyImmediately*/ false);
+    scheduler.setRenderRate(*asPhysicalDisplayId(kMode->getDisplayIdVariant()), frameRate,
+                            /*applyImmediately*/ false);
     vrrTracker->addVsyncTimestamp(0);
     // Set 1000 as vsync seq #0
     vrrTracker->nextAnticipatedVSyncTimeFrom(700);
 
     EXPECT_EQ(Fps::fromPeriodNsecs(1000),
-              scheduler.getNextFrameInterval(kMode->getPhysicalDisplayId(),
+              scheduler.getNextFrameInterval(*asPhysicalDisplayId(kMode->getDisplayIdVariant()),
                                              TimePoint::fromNs(1000)));
     EXPECT_EQ(Fps::fromPeriodNsecs(1000),
-              scheduler.getNextFrameInterval(kMode->getPhysicalDisplayId(),
+              scheduler.getNextFrameInterval(*asPhysicalDisplayId(kMode->getDisplayIdVariant()),
                                              TimePoint::fromNs(2000)));
 
     // Not crossing the min frame period
     vrrTracker->onFrameBegin(TimePoint::fromNs(2000),
                              {TimePoint::fromNs(1500), TimePoint::fromNs(1500)});
     EXPECT_EQ(Fps::fromPeriodNsecs(1000),
-              scheduler.getNextFrameInterval(kMode->getPhysicalDisplayId(),
+              scheduler.getNextFrameInterval(*asPhysicalDisplayId(kMode->getDisplayIdVariant()),
                                              TimePoint::fromNs(2500)));
     // Change render rate
     frameRate = Fps::fromPeriodNsecs(2000);
     vrrSelectorPtr->setActiveMode(kMode->getId(), frameRate);
-    scheduler.setRenderRate(kMode->getPhysicalDisplayId(), frameRate, /*applyImmediately*/ false);
+    scheduler.setRenderRate(*asPhysicalDisplayId(kMode->getDisplayIdVariant()), frameRate,
+                            /*applyImmediately*/ false);
 
     EXPECT_EQ(Fps::fromPeriodNsecs(2000),
-              scheduler.getNextFrameInterval(kMode->getPhysicalDisplayId(),
+              scheduler.getNextFrameInterval(*asPhysicalDisplayId(kMode->getDisplayIdVariant()),
                                              TimePoint::fromNs(5500)));
     EXPECT_EQ(Fps::fromPeriodNsecs(2000),
-              scheduler.getNextFrameInterval(kMode->getPhysicalDisplayId(),
+              scheduler.getNextFrameInterval(*asPhysicalDisplayId(kMode->getDisplayIdVariant()),
                                              TimePoint::fromNs(7500)));
 }
 
@@ -1526,12 +1572,14 @@ TEST_F(SchedulerTest, enablesLayerCachingTexturePoolForPacesetter) {
                                                                       kDisplay2Mode120->getId()));
     mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON);
 
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId2);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId2));
 
-    EXPECT_CALL(mSchedulerCallback, enableLayerCachingTexturePool(kDisplayId1, true));
-    EXPECT_CALL(mSchedulerCallback, enableLayerCachingTexturePool(kDisplayId2, false));
+    EXPECT_CALL(mSchedulerCallback,
+                enableLayerCachingTexturePool(DisplayIdVariant(kDisplayId1), true));
+    EXPECT_CALL(mSchedulerCallback,
+                enableLayerCachingTexturePool(DisplayIdVariant(kDisplayId2), false));
     mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::OFF);
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
 
     // Flush EXPECT_CALLs here so that additional mock calls in the dtor does not trigger a failure.
     testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
@@ -1927,7 +1975,7 @@ TEST_F(SelectPacesetterDisplayTest, SingleDisplay) FTL_FAKE_GUARD(kMainThreadCon
     mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
     mScheduler->designatePacesetterDisplay();
 
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
 }
 
 TEST_F(SelectPacesetterDisplayTest, TwoDisplaysDifferentRefreshRates)
@@ -1944,7 +1992,7 @@ FTL_FAKE_GUARD(kMainThreadContext) {
     EXPECT_TRUE(mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON));
 
     // Display2 has the higher refresh rate so should be the pacesetter.
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId2);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId2));
 }
 
 TEST_F(SelectPacesetterDisplayTest, TwoDisplaysHigherIgnoredPowerOff)
@@ -1962,7 +2010,7 @@ FTL_FAKE_GUARD(kMainThreadContext) {
     mScheduler->designatePacesetterDisplay();
 
     // Display2 has the higher refresh rate but is off so should not be considered.
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
 }
 
 TEST_F(SelectPacesetterDisplayTest, TwoDisplaysAllOffFirstUsed) FTL_FAKE_GUARD(kMainThreadContext) {
@@ -1979,7 +2027,7 @@ TEST_F(SelectPacesetterDisplayTest, TwoDisplaysAllOffFirstUsed) FTL_FAKE_GUARD(k
     mScheduler->designatePacesetterDisplay();
 
     // When all displays are off just use the first display as pacesetter.
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
 }
 
 TEST_F(SelectPacesetterDisplayTest, TwoDisplaysWithinEpsilon) FTL_FAKE_GUARD(kMainThreadContext) {
@@ -1993,12 +2041,12 @@ TEST_F(SelectPacesetterDisplayTest, TwoDisplaysWithinEpsilon) FTL_FAKE_GUARD(kMa
     mScheduler->registerDisplay(kDisplayId2, ui::DisplayConnectionType::Internal, selector2);
     mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON);
 
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
 
     // If the highest refresh rate is within a small epsilon of the current pacesetter display's
     // refresh rate, let the current pacesetter stay.
     selector2->setActiveMode(kDisplay2Mode60point01->getId(), 60.01_Hz);
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
 }
 
 TEST_F(SelectPacesetterDisplayTest, SameRefreshRateOneInternalOneExternal)
@@ -2013,7 +2061,7 @@ FTL_FAKE_GUARD(kMainThreadContext) {
     mScheduler->registerDisplay(kDisplayId2, ui::DisplayConnectionType::External, selector2);
     mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON);
 
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId2);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId2));
 }
 
 TEST_F(SelectPacesetterDisplayTest, InternalDisplayGreaterVsyncButExternalDisplayGreaterPeakFps)
@@ -2042,7 +2090,326 @@ FTL_FAKE_GUARD(kMainThreadContext) {
     mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON);
 
     // 144Hz should win out against 120Hz.
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId2);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId2));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplaySelectedWhenPhysicalOff)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    const DisplayModes virtualModes = makeModes(virtualMode120);
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(virtualModes, virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplaySelectedWhenPhysicalDoze)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    const DisplayModes virtualModes = makeModes(virtualMode120);
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(virtualModes, virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // Initial state: Physical display is pacesetter
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+
+    // Transition Physical display to DOZE (AOD)
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::DOZE);
+
+    // The Virtual Display should now be promoted to pacesetter!
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplaySelectedWhenPhysicalDozeSuspend)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    const DisplayModes virtualModes = makeModes(virtualMode120);
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(virtualModes, virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // Initial state: Physical display is pacesetter
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+
+    // Transition Physical display to DOZE_SUSPEND
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::DOZE_SUSPEND);
+
+    // The Virtual Display should now be promoted to pacesetter!
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplayNotSelectedWhenPhysicalOffAndFlagDisabled)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, false);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    const DisplayModes virtualModes = makeModes(virtualMode120);
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(virtualModes, virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // Because the flag is false, the Virtual Display is explicitly skipped in the selection
+    // loop. The fallback should just return the first physical display it finds.
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplayNotSelectedWhenPowerOff)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    // Register Virtual Display 1 (60Hz)
+    const ftl::NonNull<DisplayModePtr> virtualMode60 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 60_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    auto virtualSelector60 =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode60), virtualMode60->getId());
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector60, 60_Hz);
+
+    // Register Virtual Display 2 (120Hz)
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId2));
+    auto virtualSelector120 = std::make_shared<RefreshRateSelector>(makeModes(virtualMode120),
+                                                                    virtualMode120->getId());
+    mScheduler->registerDisplay(kVirtualDisplayId2, ui::DisplayConnectionType::Internal,
+                                virtualSelector120, 120_Hz);
+
+    // Initial state: Both VDs are ON. The higher frame rate VD (120Hz VD2) is selected as
+    // pacesetter.
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId2));
+
+    // Transition higher frame rate Virtual Display 2 (120Hz) to OFF
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId2, hal::PowerMode::OFF);
+
+    // Pacesetter selection should skip the OFF 120Hz VD2 and select the active 60Hz VD1!
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+
+    // Transition remaining Virtual Display 1 (60Hz) to OFF
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::OFF);
+
+    // Now that all VDs and physical displays are OFF, fallback should prefer physical display
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, PhysicalTakesPrecedenceOverVirtual)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    const DisplayModes virtualModes = makeModes(virtualMode120);
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(virtualModes, virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // Physical display at 60Hz should beat Virtual display at 120Hz.
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, TwoVirtualDisplaysHighestRefreshRateSelected)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode60 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 60_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    auto virtualSelector1 =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode60), virtualMode60->getId());
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector1, 60_Hz);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId2));
+    auto virtualSelector2 = std::make_shared<RefreshRateSelector>(makeModes(virtualMode120),
+                                                                  virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId2, ui::DisplayConnectionType::Internal,
+                                virtualSelector2, 120_Hz);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId2, hal::PowerMode::ON);
+
+    // Should select the 120Hz virtual display.
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId2));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplayPacesetterRateAligned)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode120->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode30 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 30_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode30), virtualMode30->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector, 36_Hz);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+    EXPECT_EQ(30, virtualSelector->getActiveMode().fps.getIntValue());
+
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+    EXPECT_EQ(36, virtualSelector->getActiveMode().fps.getIntValue());
+}
+
+TEST_F(SelectPacesetterDisplayTest, MultipleVirtualDisplaysOneWithDefaultRate)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    // VD1 has requested refresh rate as 10Hz
+    const ftl::NonNull<DisplayModePtr> virtualMode10 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 10_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    auto virtualSelector1 =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode10), virtualMode10->getId());
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector1, 10_Hz);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // VD2 has no requested refresh rate (defaults to 60_Hz)
+    const ftl::NonNull<DisplayModePtr> virtualMode60 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 60_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId2));
+    auto virtualSelector2 =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode60), virtualMode60->getId());
+    mScheduler->registerDisplay(kVirtualDisplayId2, ui::DisplayConnectionType::Internal,
+                                virtualSelector2); // No fourth param, defaults to 60_Hz
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId2, hal::PowerMode::ON);
+
+    // Initial state: Physical display is pacesetter
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+
+    // Power off PD
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    // VD2 (60Hz default) should be selected over VD1 (10Hz)
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId2));
+    EXPECT_EQ(60, mScheduler->getPacesetterRefreshRate().getIntValue());
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplayNoRequestedRateFollowsPacesetter)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode120->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 60_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode), virtualMode->getId());
+
+    // Register VD with invalid requested rate (meaning it has no requested rate)
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector, Fps::fromValue(-1.f));
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // Step 1: When PD is 120Hz, VD should refresh at 120Hz.
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+    EXPECT_EQ(120, mScheduler->getPacesetterRefreshRate().getIntValue());
+    EXPECT_EQ(120, virtualSelector->getActiveMode().fps.getIntValue());
+
+    // Step 2: Transition PD to 60Hz. VD should follow it to 60Hz.
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+    EXPECT_EQ(60, mScheduler->getPacesetterRefreshRate().getIntValue());
+    EXPECT_EQ(60, virtualSelector->getActiveMode().fps.getIntValue());
+
+    // Step 3: Power off PD. VD becomes pacesetter and defaults to 60Hz.
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+    EXPECT_EQ(60, mScheduler->getPacesetterRefreshRate().getIntValue());
+    EXPECT_EQ(60, virtualSelector->getActiveMode().fps.getIntValue());
 }
 
 TEST_F(SchedulerTest, selectorPtrForLayerStack) FTL_FAKE_GUARD(kMainThreadContext) {
@@ -2068,9 +2435,138 @@ TEST_F(SchedulerTest, selectorPtrForLayerStack) FTL_FAKE_GUARD(kMainThreadContex
     EXPECT_EQ(mScheduler->selectorPtrForLayerStack(stack2), selector2.get());
 
     // Expect the pacesetter selector if the argument does not match any known selector stack.
-    EXPECT_EQ(mScheduler->pacesetterDisplayId(), kDisplayId1);
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
     EXPECT_EQ(mScheduler->selectorPtrForLayerStack(ui::LayerStack::fromValue(11111u)),
               selector1.get());
+}
+
+TEST_F(SchedulerTest, ContentRequirementsDirtyTracking) {
+    using Summary = Scheduler::ContentRequirements::Summary;
+
+    Scheduler::ContentRequirements requirements;
+    EXPECT_TRUE(requirements.empty());
+
+    RefreshRateSelector::LayerRequirement layer1 = {.name = "Layer1", .weight = 1.0f};
+    RefreshRateSelector::LayerRequirement layer2 = {.name = "Layer2", .weight = 0.5f};
+    Summary summary = {layer1, layer2};
+
+    // Assignment clears mForceRecompute and populates summary
+    requirements = summary;
+    EXPECT_FALSE(requirements.empty());
+    EXPECT_EQ(static_cast<Summary>(requirements).size(), 2u);
+    EXPECT_TRUE(requirements == summary);
+
+    // forceRecompute() sets flag but retains elements
+    requirements.forceRecompute();
+    EXPECT_FALSE(requirements.empty());
+    EXPECT_EQ(static_cast<Summary>(requirements).size(), 2u);
+    // Comparison operator== returns false when mForceRecompute is set to force applyPolicy updates
+    EXPECT_FALSE(requirements == summary);
+
+    // Re-assigning same summary clears mForceRecompute flag
+    requirements = summary;
+    EXPECT_TRUE(requirements == summary);
+}
+
+TEST_F(SchedulerTest, registerFollowerVirtualDisplaySkipsPacesetterPromotionAndDemotion)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()),
+                                std::make_shared<android::mock::VSyncTracker>());
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+
+    EXPECT_CALL(mSchedulerCallback, enableLayerCachingTexturePool(_, _)).Times(0);
+    EXPECT_CALL(*mEventThread, onNewVsyncSchedule(_)).Times(0);
+
+    const auto virtualDisplayIdVariant =
+            *asVirtualDisplayIdVariant(DisplayIdVariant(kVirtualDisplayId1));
+    auto mode = DisplayMode::Builder(virtualDisplayIdVariant)
+                        .setId(DisplayModeId(0))
+                        .setResolution({1080, 1920})
+                        .setVsyncPeriod((60_Hz).getPeriodNsecs())
+                        .build();
+    DisplayModes modes = ftl::init::map(DisplayModeId(0), std::move(mode));
+    auto virtualSelector = std::make_shared<RefreshRateSelector>(modes, DisplayModeId(0));
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector, std::make_shared<android::mock::VSyncTracker>());
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+}
+
+TEST_F(SchedulerTest, unregisterFollowerVirtualDisplaySkipsPacesetterPromotionAndDemotion)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()),
+                                std::make_shared<android::mock::VSyncTracker>());
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const auto virtualDisplayIdVariant =
+            *asVirtualDisplayIdVariant(DisplayIdVariant(kVirtualDisplayId1));
+    auto mode = DisplayMode::Builder(virtualDisplayIdVariant)
+                        .setId(DisplayModeId(0))
+                        .setResolution({1080, 1920})
+                        .setVsyncPeriod((60_Hz).getPeriodNsecs())
+                        .build();
+    DisplayModes modes = ftl::init::map(DisplayModeId(0), std::move(mode));
+    auto virtualSelector = std::make_shared<RefreshRateSelector>(modes, DisplayModeId(0));
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector, std::make_shared<android::mock::VSyncTracker>());
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+
+    EXPECT_CALL(mSchedulerCallback, enableLayerCachingTexturePool(_, _)).Times(0);
+    EXPECT_CALL(*mEventThread, onNewVsyncSchedule(_)).Times(0);
+
+    mScheduler->unregisterDisplay(kVirtualDisplayId1);
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+}
+
+TEST_F(SchedulerTest, unregisterPacesetterTriggersPacesetterPromotionAndDemotion)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode120->getId()),
+                                std::make_shared<android::mock::VSyncTracker>());
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    mScheduler->registerDisplay(kDisplayId2, ui::DisplayConnectionType::External,
+                                std::make_shared<RefreshRateSelector>(kDisplay3Modes,
+                                                                      kDisplay3Mode60->getId()),
+                                std::make_shared<android::mock::VSyncTracker>());
+    mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+
+    EXPECT_CALL(mSchedulerCallback,
+                enableLayerCachingTexturePool(DisplayIdVariant(kDisplayId1), false));
+    EXPECT_CALL(mSchedulerCallback,
+                enableLayerCachingTexturePool(DisplayIdVariant(kDisplayId2), true));
+    EXPECT_CALL(*mEventThread, onNewVsyncSchedule(_)).Times(1);
+
+    mScheduler->unregisterDisplay(kDisplayId1);
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
 }
 
 } // namespace android::scheduler

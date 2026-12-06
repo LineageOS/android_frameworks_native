@@ -54,7 +54,8 @@ public:
     LWProducerListener(sp<HProducerListener> const& base);
     void onBufferReleased() override;
     bool needsReleaseNotify() override;
-    void onBuffersDiscarded(const std::vector<int32_t>& slots) override;
+    void onBuffersDiscarded(const std::vector<int32_t>& slots,
+                            const std::vector<uint64_t>& bufferIds) override;
 };
 
 }  // namespace android

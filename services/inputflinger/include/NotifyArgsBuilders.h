@@ -29,13 +29,18 @@
 
 namespace android {
 
+static inline int32_t nextReaderId() {
+    static IdGenerator readerGen(IdGenerator::Source::INPUT_READER);
+    return readerGen.nextId();
+}
+
 class MotionArgsBuilder {
 public:
-    MotionArgsBuilder(int32_t action, int32_t source, int32_t eventId = InputEvent::nextId())
+    MotionArgsBuilder(int32_t action, int32_t source, int32_t eventId = nextReaderId())
           : mEventId(eventId) {
         mAction = action;
         if (mAction == AMOTION_EVENT_ACTION_CANCEL) {
-            addFlag(AMOTION_EVENT_FLAG_CANCELED);
+            addFlag(MotionFlag::CANCELED);
         }
         mSource = source;
         mEventTime = systemTime(SYSTEM_TIME_MONOTONIC);
@@ -67,7 +72,12 @@ public:
         return *this;
     }
 
-    MotionArgsBuilder& policyFlags(int32_t policyFlags) {
+    MotionArgsBuilder& metaState(int32_t metaState) {
+        mMetaState = metaState;
+        return *this;
+    }
+
+    MotionArgsBuilder& policyFlags(ftl::Flags<PolicyFlag> policyFlags) {
         mPolicyFlags = policyFlags;
         return *this;
     }
@@ -97,7 +107,7 @@ public:
         return *this;
     }
 
-    MotionArgsBuilder& addFlag(uint32_t flags) {
+    MotionArgsBuilder& addFlag(ftl::Flags<MotionFlag> flags) {
         mFlags |= flags;
         return *this;
     }
@@ -136,7 +146,7 @@ public:
                 mAction,
                 mActionButton,
                 mFlags,
-                AMETA_NONE,
+                mMetaState,
                 mButtonState,
                 mClassification,
                 static_cast<uint32_t>(mPointers.size()),
@@ -151,7 +161,7 @@ public:
     }
 
 private:
-    const int32_t mEventId;
+    int32_t mEventId;
     int32_t mAction;
     int32_t mDeviceId{DEFAULT_DEVICE_ID};
     uint32_t mSource;
@@ -159,10 +169,11 @@ private:
     nsecs_t mEventTime;
     std::optional<nsecs_t> mReadTime;
     ui::LogicalDisplayId mDisplayId{ui::LogicalDisplayId::DEFAULT};
-    uint32_t mPolicyFlags = DEFAULT_POLICY_FLAGS;
+    ftl::Flags<PolicyFlag> mPolicyFlags = DEFAULT_POLICY_FLAGS;
     int32_t mActionButton{0};
     int32_t mButtonState{0};
-    int32_t mFlags{0};
+    ftl::Flags<MotionFlag> mFlags{};
+    int32_t mMetaState{0};
     MotionClassification mClassification{MotionClassification::NONE};
     float mRawXCursorPosition{AMOTION_EVENT_INVALID_CURSOR_POSITION};
     float mRawYCursorPosition{AMOTION_EVENT_INVALID_CURSOR_POSITION};
@@ -205,7 +216,7 @@ public:
         return *this;
     }
 
-    KeyArgsBuilder& policyFlags(int32_t policyFlags) {
+    KeyArgsBuilder& policyFlags(ftl::Flags<PolicyFlag> policyFlags) {
         mPolicyFlags = policyFlags;
         return *this;
     }
@@ -243,7 +254,7 @@ private:
     nsecs_t mEventTime;
     std::optional<nsecs_t> mReadTime;
     ui::LogicalDisplayId mDisplayId{ui::LogicalDisplayId::DEFAULT};
-    uint32_t mPolicyFlags = DEFAULT_POLICY_FLAGS;
+    ftl::Flags<PolicyFlag> mPolicyFlags = DEFAULT_POLICY_FLAGS;
     int32_t mFlags{0};
     int32_t mKeyCode{AKEYCODE_UNKNOWN};
     int32_t mScanCode{0};

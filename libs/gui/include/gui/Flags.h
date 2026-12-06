@@ -29,27 +29,7 @@ namespace view {
 class Surface;
 }
 
-#define WB_LIBCAMERASERVICE_WITH_DEPENDENCIES \
-    (COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_LIBCAMERASERVICE))
 
-// Camera
-#if WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
-typedef android::Surface SurfaceType;
-typedef android::view::Surface ParcelableSurfaceType;
-#else
-typedef android::IGraphicBufferProducer SurfaceType;
-typedef android::sp<android::IGraphicBufferProducer> ParcelableSurfaceType;
-#endif
-
-namespace flagtools {
-sp<SurfaceType> surfaceToSurfaceType(const sp<Surface>& surface);
-ParcelableSurfaceType surfaceToParcelableSurfaceType(const sp<Surface>& surface);
-ParcelableSurfaceType toParcelableSurfaceType(const view::Surface& surface);
-sp<IGraphicBufferProducer> surfaceTypeToIGBP(const sp<SurfaceType>& surface);
-bool isSurfaceTypeValid(const sp<SurfaceType>& surface);
-ParcelableSurfaceType convertSurfaceTypeToParcelable(sp<SurfaceType> surface);
-sp<SurfaceType> convertParcelableSurfaceTypeToSurface(const ParcelableSurfaceType& surface);
-} // namespace flagtools
 
 // Media
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_MEDIA_MIGRATION)
@@ -65,8 +45,6 @@ sp<MediaSurfaceType> nativeWindowToSurfaceType(ANativeWindow* anw);
 sp<MediaSurfaceType> igbpToSurfaceType(const sp<IGraphicBufferProducer>& igbp,
                                        bool controlledByApp = false);
 sp<IGraphicBufferProducer> surfaceTypeToIGBP(const sp<MediaSurfaceType>& mst);
-sp<SurfaceType> mediaSurfaceToCameraSurfaceType(const sp<MediaSurfaceType>& mst,
-                                                bool controlledByApp = false);
 sp<Surface> surfaceTypeToSurface(const sp<MediaSurfaceType>& mst, bool controlledByApp = false);
 sp<MediaSurfaceType> surfaceToSurfaceType(const sp<Surface>& surface);
 } // namespace mediaflagtools

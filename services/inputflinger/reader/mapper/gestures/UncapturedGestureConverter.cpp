@@ -219,7 +219,8 @@ std::list<NotifyArgs> UncapturedGestureConverter::handleButtonsChange(nsecs_t wh
         // the event lose the TWO_FINGER_SWIPE classification) but there isn't an UP because the
         // button's still down. It's unclear how one should even handle button changes during most
         // gestures, and they're probably accidental anyway. So, instead, just ignore them.
-        LOG(INFO) << "Ignoring button change because a gesture is ongoing.";
+        LOG(INFO) << "Ignoring button change because a " << ftl::enum_string(mCurrentClassification)
+                  << " gesture is ongoing.";
         return out;
     }
 
@@ -643,16 +644,16 @@ NotifyMotionArgs UncapturedGestureConverter::makeMotionArgs(nsecs_t when, nsecs_
                                                             int32_t buttonState,
                                                             uint32_t pointerCount,
                                                             const PointerCoords* pointerCoords) {
-    int32_t flags = 0;
+    ftl::Flags<MotionFlag> flags = {};
     if (action == AMOTION_EVENT_ACTION_CANCEL) {
-        flags |= AMOTION_EVENT_FLAG_CANCELED;
+        flags |= MotionFlag::CANCELED;
     }
     if (isGestureNoFocusChange(mCurrentClassification)) {
-        flags |= AMOTION_EVENT_FLAG_NO_FOCUS_CHANGE;
+        flags |= MotionFlag::NO_FOCUS_CHANGE;
     }
     if (mCurrentClassification == MotionClassification::TWO_FINGER_SWIPE) {
         // This helps to make GestureDetector responsive.
-        flags |= AMOTION_EVENT_FLAG_IS_GENERATED_GESTURE;
+        flags |= MotionFlag::IS_GENERATED_GESTURE;
     }
 
     return {mReaderContext.getNextId(),
@@ -661,7 +662,7 @@ NotifyMotionArgs UncapturedGestureConverter::makeMotionArgs(nsecs_t when, nsecs_
             mDeviceId,
             SOURCE,
             *mDisplayId,
-            /* policyFlags= */ POLICY_FLAG_WAKE,
+            /* policyFlags= */ PolicyFlag::WAKE,
             action,
             /* actionButton= */ actionButton,
             flags,

@@ -18,6 +18,8 @@
 
 #include "VibratorInputMapper.h"
 
+#include <input/PrintTools.h>
+
 namespace android {
 
 VibratorInputMapper::VibratorInputMapper(InputDeviceContext& deviceContext,
@@ -41,6 +43,27 @@ std::list<NotifyArgs> VibratorInputMapper::process(const RawEvent& rawEvent) {
     return {};
 }
 
+bool VibratorInputMapper::registerHapticWaveform(VibrationElement::Primitive primitive,
+                                                 uint16_t intensity) {
+    int32_t hidUsage = 0;
+    if (primitive == VibrationElement::Primitive::PRESS) {
+        hidUsage = VibrationElement::WAVEFORM_PRESS;
+    } else if (primitive == VibrationElement::Primitive::RELEASE) {
+        hidUsage = VibrationElement::WAVEFORM_RELEASE;
+    }
+
+    if (hidUsage == 0) {
+        return false;
+    }
+
+    auto effectId = getDeviceContext().uploadHapticWaveform(hidUsage, intensity);
+    if (effectId.has_value()) {
+        mCachedEffectIds[primitive] = effectId.value();
+        return true;
+    }
+    return false;
+}
+
 std::list<NotifyArgs> VibratorInputMapper::vibrate(const VibrationSequence& sequence,
                                                    ssize_t repeat, int32_t token) {
     ALOGD_IF(DEBUG_VIBRATOR, "vibrate: deviceId=%d, pattern=[%s], repeat=%zd, token=%d",
@@ -52,6 +75,13 @@ std::list<NotifyArgs> VibratorInputMapper::vibrate(const VibrationSequence& sequ
     mRepeat = repeat;
     mToken = token;
     mIndex = -1;
+
+    if (mSequence.pattern.size() == 1 && mSequence.pattern[0].isHapticPrimitive()) {
+        VibrationElement::Primitive primitive = mSequence.pattern[0].primitive;
+        if (mCachedEffectIds.find(primitive) != mCachedEffectIds.end()) {
+            mSequence.pattern[0].effectId = mCachedEffectIds[primitive];
+        }
+    }
 
     // Request InputReader to notify InputManagerService for vibration started.
     out.push_back(
@@ -132,7 +162,7 @@ NotifyVibratorStateArgs VibratorInputMapper::stopVibrating() {
 
 void VibratorInputMapper::dump(std::string& dump) {
     dump += INDENT2 "Vibrator Input Mapper:\n";
-    dump += StringPrintf(INDENT3 "Vibrating: %s\n", toString(mVibrating));
+    dump += INDENT3 "Vibrating: " + constToString(mVibrating) + "\n";
     if (mVibrating) {
         dump += INDENT3 "Pattern: ";
         dump += mSequence.toString();

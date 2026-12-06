@@ -1,0 +1,67 @@
+package {
+    default_team: "trendy_team_android_kernel",
+    default_applicable_licenses: ["frameworks_native_license"],
+}
+
+aconfig_declarations {
+    name: "cpustats_flags",
+    package: "com.android.os.cpustats",
+    container: "system",
+    srcs: ["cpustats.aconfig"],
+}
+
+cc_aconfig_library {
+    name: "cpustats_flags_c_lib",
+    aconfig_declarations: "cpustats_flags",
+}
+
+rust_aconfig_library {
+    name: "libcpustats_flags",
+    crate_name: "cpustats_flags",
+    aconfig_declarations: "cpustats_flags",
+}
+
+rust_defaults {
+    name: "cpustatsd_defaults",
+    srcs: ["src/main.rs"],
+    edition: "2024",
+    rustlibs: [
+        "libcpustats_flags",
+        "libandroid_logger",
+        "libanyhow",
+        "liblibbpf_rs",
+        "liblibc",
+        "liblog_rust",
+        "libnix",
+        "librustc_hash",
+    ],
+    cfgs: select(product_variable("debuggable"), {
+        true: [
+            "debuggable_build",
+        ],
+        default: [],
+    }),
+}
+
+rust_binary {
+    name: "cpustatsd",
+    defaults: ["cpustatsd_defaults"],
+    init_rc: ["cpustats.rc"],
+}
+
+rust_test {
+    name: "cpustatsd_test",
+    defaults: ["cpustatsd_defaults"],
+    test_suites: ["device-tests"],
+}
+
+cc_test {
+    name: "cpustatsd_e2e_test",
+    srcs: ["tests/CpustatsDaemonE2eTest.cpp"],
+    shared_libs: [
+        "libbase",
+        "liblog",
+    ],
+    require_root: true,
+    test_suites: ["device-tests"],
+}

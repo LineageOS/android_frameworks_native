@@ -98,6 +98,9 @@ public:
     [[nodiscard]] virtual std::list<NotifyArgs> cancelVibrate(int32_t token);
     virtual bool isVibrating();
     virtual std::vector<int32_t> getVibratorIds();
+    virtual bool registerHapticWaveform(VibrationElement::Primitive primitive, uint16_t intensity) {
+        return false;
+    }
     [[nodiscard]] virtual std::list<NotifyArgs> cancelTouch(nsecs_t when, nsecs_t readTime);
     virtual bool enableSensor(InputDeviceSensorType sensorType,
                               std::chrono::microseconds samplingPeriod,
@@ -130,7 +133,7 @@ protected:
     explicit InputMapper(InputDeviceContext& deviceContext,
                          const InputReaderConfiguration& readerConfig);
 
-    std::optional<RawAbsoluteAxisInfo> getAbsoluteAxisInfo(int32_t axis);
+    std::optional<RawAbsoluteAxisInfo> getAbsoluteAxisInfo(int32_t axis) const;
     void bumpGeneration();
 
     static void dumpRawAbsoluteAxisInfo(std::string& dump,

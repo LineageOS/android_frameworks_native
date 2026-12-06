@@ -82,17 +82,22 @@ filegroup {
     name: "librenderengine_skia_sources",
     srcs: [
         "skia/AutoBackendTexture.cpp",
+        "skia/SkiaRELogHandler.cpp",
         "skia/Cache.cpp",
         "skia/GaneshVkRenderEngine.cpp",
         "skia/GraphiteVkRenderEngine.cpp",
         "skia/GLExtensions.cpp",
+        "skia/SerializedPipelineKeyCache.cpp",
         "skia/ShaderCache.cpp",
         "skia/SkiaRenderEngine.cpp",
         "skia/RenderDocUtils.cpp",
         "skia/BoxShadowUtils.cpp",
         "skia/SkiaGLRenderEngine.cpp",
         "skia/SkiaVkRenderEngine.cpp",
-        "skia/VulkanInterface.cpp",
+        "skia/SharedSkiaDiskCache.cpp",
+        "skia/VulkanInstance.cpp",
+        "skia/VulkanDevice.cpp",
+        "skia/VulkanMemoryTracker.cpp",
         "skia/compat/Base64.cpp",
         "skia/compat/GaneshBackendTexture.cpp",
         "skia/compat/GaneshGpuContext.cpp",
@@ -115,6 +120,9 @@ filegroup {
         "skia/filters/MouriMap.cpp",
         "skia/filters/RuntimeEffectManager.cpp",
         "skia/filters/StretchShaderFactory.cpp",
+
+        "skia/protos/serializedkeys.proto",
+        "skia/protos/SerializedKeyProtoUtils.cpp",
     ],
 }
 
@@ -136,6 +144,7 @@ cc_defaults {
     shared_libs: [
         "libbinder",
         "libcrypto",
+        "libprotobuf-cpp-lite",
     ],
 }
 
@@ -160,9 +169,10 @@ cc_library_static {
     header_libs: [
         "libtonemap_headers",
     ],
-    include_dirs: [
-        "external/skia/src/gpu",
-    ],
+    proto: {
+        type: "lite",
+        export_proto_headers: true,
+    },
     lto: {
         thin: true,
     },

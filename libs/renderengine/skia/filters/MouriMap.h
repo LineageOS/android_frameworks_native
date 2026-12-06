@@ -19,6 +19,7 @@
 #include <SkShader.h>
 
 #include "../compat/SkiaGpuContext.h"
+#include "../debug/SkiaCapture.h"
 #include "RuntimeEffectManager.h"
 
 namespace android {
@@ -64,7 +65,7 @@ namespace skia {
  */
 class MouriMap {
 public:
-    MouriMap(RuntimeEffectManager& effectManager);
+    MouriMap(RuntimeEffectManager& effectManager, const SkiaCapture& capture);
     // Apply the MouriMap tonemmaping operator to the input.
     // The inputMultiplier informs how to interpret the luminance encoding of the input.
     // For a fixed point input, this is necessary to interpret what "1.0" means for the input
@@ -81,10 +82,13 @@ private:
     sk_sp<SkImage> blur(SkiaGpuContext* context, SkImage* input) const;
     sk_sp<SkShader> tonemap(sk_sp<SkShader> input, SkImage* localLux, float hdrSdrRatio,
                             float targetHdrSdrRatio) const;
+    sk_sp<SkImage> makeImage(SkSurface* surface, const SkRuntimeShaderBuilder& builder,
+                             const char* label) const;
     const sk_sp<SkRuntimeEffect> mCrosstalkAndChunk16x16;
     const sk_sp<SkRuntimeEffect> mChunk8x8;
     const sk_sp<SkRuntimeEffect> mBlur;
     const sk_sp<SkRuntimeEffect> mTonemap;
+    const SkiaCapture& mCapture;
 };
 } // namespace skia
 } // namespace renderengine

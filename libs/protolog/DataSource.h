@@ -27,16 +27,29 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <vector>
 #include "ProtoLogConfig.h"
 #include "ProtoLogTypes.h"
 
 namespace android {
 namespace protolog {
+
+using OnTracingStartCallback = std::function<void(const std::string& ds_name, int inst_id,
+                                                  const void* config, size_t config_size)>;
+using OnTracingStopCallback = std::function<void(const std::string& ds_name, int inst_id,
+                                                 const void* config, size_t config_size)>;
+using OnProtoLogStateChangedCallback =
+        std::function<void(const void* config, size_t config_size, uint64_t generation)>;
+
 namespace datasource {
 
 inline constexpr std::string_view NAME = "android.protolog";
+inline constexpr std::string_view TEST_NAME = "test.android.protolog";
 
 extern struct PerfettoDs gDataSource;
+extern struct PerfettoDs gTestDataSource;
+
+extern thread_local bool tl_use_test_datasource;
 
 extern std::shared_mutex g_config_mutex;
 extern std::unordered_map<PerfettoDsInstanceIndex, std::shared_ptr<const ProtoLogConfig>>
@@ -84,6 +97,9 @@ private:
 
 struct InstanceContext {
     PerfettoDsInstanceIndex inst_id;
+    std::string ds_name;
+    std::vector<uint8_t> config_bytes;
+    std::shared_ptr<const ProtoLogConfig> config;
 };
 
 struct ProtoLogTlsState {
@@ -141,22 +157,29 @@ public:
     InternResult internMessage(ProtoLogLevel level, std::string_view group,
                                std::string_view format);
     InternResult internString(std::string_view str);
+    InternResult internStacktrace(std::string_view str);
 
 private:
     static constexpr size_t kMaxInternedStrings = 1024;
     static constexpr size_t kMaxInternedMessages = 512;
 
     uint64_t next_string_id = 1;
+    uint64_t next_stacktrace_id = 1;
 
     LruCache<std::string, uint64_t, StringHash, std::equal_to<>> group_intern_table{
             kMaxInternedStrings};
     LruCache<std::string, uint64_t, StringHash, std::equal_to<>> string_intern_table{
+            kMaxInternedStrings};
+    LruCache<std::string, uint64_t, StringHash, std::equal_to<>> stacktrace_intern_table{
             kMaxInternedStrings};
     LruCache<MessageKey, uint64_t, MessageKeyHash, std::equal_to<>> message_intern_table{
             kMaxInternedMessages};
 };
 
 } // namespace datasource
+
+void SetThreadLocalTestDataSourceActive(bool active);
+
 } // namespace protolog
 } // namespace android
 

@@ -1,3 +1,4 @@
+
 /*
  * Copyright 2020 The Android Open Source Project
  *
@@ -17,10 +18,11 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include "FrameTimeline.h"
-
 #include <android-base/stringprintf.h>
+#include <android/tracing/frameworks_native_trace_packet.pbzero.h>
 #include <common/FlagManager.h>
 #include <common/trace.h>
+#include <ftl/fake_guard.h>
 #include <utils/Log.h>
 
 #include <chrono>
@@ -29,14 +31,21 @@
 #include <unordered_set>
 
 #include "Jank/JankTracker.h"
+#include "PowerAdvisor/SessionManager.h"
 
 namespace android::scheduler {
 
 using base::StringAppendF;
-using FrameTimelineEvent = perfetto::protos::pbzero::FrameTimelineEvent;
+using FrameTimelineEvent = com::android::internal::pbzero::FrameTimelineEvent;
 using FrameTimelineDataSource = impl::FrameTimeline::FrameTimelineDataSource;
 
 namespace {
+
+FrameTimelineEvent* getFrameTimelineEvent(perfetto::protos::pbzero::TracePacket* packet) {
+    return packet->BeginNestedMessage<FrameTimelineEvent>(
+            com::android::internal::pbzero::FrameworksNativeTracePacket::
+                    kFrameTimelineEventFieldNumber);
+}
 
 template <typename Period>
 void dumpTable(std::string& result, TimelineItem predictions, TimelineItem actuals,
@@ -242,6 +251,21 @@ FrameTimelineEvent::PresentType toProto(FramePresentMetadata presentMetadata) {
     }
 }
 
+FrameTimelineEvent::ActualSurfaceFrameStart::LatchedFenceState toProto(
+        LatchedFenceState latchedFenceState) {
+    switch (latchedFenceState) {
+        case LatchedFenceState::LatchedSignaled:
+            return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_SIGNALED;
+        case LatchedFenceState::LatchedUnsignaled:
+            return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_UNSIGNALED;
+        case LatchedFenceState::DelayLatchFenceUnsignaled:
+        case LatchedFenceState::DelayLatchFenceLatchedUnsignaled:
+            return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_DELAYED_LATCH_UNSIGNALED;
+        case LatchedFenceState::Unset:
+            return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_UNKNOWN;
+    }
+}
+
 FrameTimelineEvent::PredictionType toProto(PredictionState predictionState) {
     switch (predictionState) {
         case PredictionState::Valid:
@@ -394,7 +418,9 @@ bool delayMatchVsyncCadence(nsecs_t presentDelay, Fps refreshRate, nsecs_t prese
 // Formula explained in go/refined-jank-metric
 std::pair<float, JankSeverityType> calculateJankSeverity(int32_t jankType,
                                                          nsecs_t expectedPresentDelta,
-                                                         nsecs_t actualPresentDelta, Fps interval) {
+                                                         nsecs_t actualPresentDelta, Fps interval,
+                                                         nsecs_t vsyncResyncedJitter,
+                                                         bool animationTimeValid) {
     if (expectedPresentDelta <= 0) return {0.0f, JankSeverityType::Unknown};
 
     const int32_t jankBitmask = JankType::DisplayHAL | JankType::SurfaceFlingerCpuDeadlineMissed |
@@ -414,12 +440,26 @@ std::pair<float, JankSeverityType> calculateJankSeverity(int32_t jankType,
         return {0.0f, JankSeverityType::Unknown};
     }
 
+    float w_s = 0.0f;
+    float w_f = 0.0f;
     const auto absDelay = std::abs(expectedPresentDelta - actualPresentDelta);
-    const float ratio = static_cast<float>(absDelay + interval.getPeriodNsecs()) /
-            static_cast<float>(interval.getPeriodNsecs());
-    const float w_s = std::log2(ratio);
-    const float w_f = std::sqrt(static_cast<float>(interval.getPeriodNsecs()) /
-                                static_cast<float>((120_Hz).getPeriodNsecs()));
+    if (animationTimeValid) {
+        const nsecs_t jitterAdjustedDelta = expectedPresentDelta - vsyncResyncedJitter;
+        if (jitterAdjustedDelta <= 0) {
+            return {0.0f, JankSeverityType::Unknown};
+        }
+        w_s = std::log2(1.0f +
+                        (static_cast<float>(absDelay) / static_cast<float>(jitterAdjustedDelta)));
+        w_f = std::sqrt(static_cast<float>(jitterAdjustedDelta) /
+                        static_cast<float>((120_Hz).getPeriodNsecs()));
+    } else {
+        const float ratio = static_cast<float>(absDelay + interval.getPeriodNsecs()) /
+                static_cast<float>(interval.getPeriodNsecs());
+        w_s = std::log2(ratio);
+        w_f = std::sqrt(static_cast<float>(interval.getPeriodNsecs()) /
+                        static_cast<float>((120_Hz).getPeriodNsecs()));
+    }
+
     const float score = w_s * w_f;
 
     JankSeverityType type;
@@ -440,20 +480,24 @@ int64_t TraceCookieCounter::getCookieForTracing() {
     return ++mTraceCookie;
 }
 
-SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid,
+SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, gui::Pid ownerPid,
                            uid_t ownerUid, int32_t layerId, std::string layerName,
                            std::string debugName, PredictionState predictionState,
                            scheduler::TimelineItem&& predictions,
                            std::shared_ptr<TimeStats> timeStats,
                            JankClassificationThresholds thresholds,
                            TraceCookieCounter* traceCookieCounter, bool isBuffer, GameMode gameMode,
-                           int32_t systemContentPriority)
-      : mToken(frameTimelineInfo.vsyncId),
+                           int32_t systemContentPriority, LatchedFenceState latchedFenceState,
+                           gui::Pid callingPid, bool noMoreResync, bool hasReliablePresentFences)
+      : mToken{frameTimelineInfo.vsyncId, /*isSynthesized*/ false},
         mInputEventId(frameTimelineInfo.inputEventId),
         mVsyncResyncedJitter(frameTimelineInfo.vsyncResyncedJitterNanos),
         mDequeueBufferDuration(frameTimelineInfo.dequeueBufferDurationNanos),
+        mAnimationTime(frameTimelineInfo.animationTime),
+        mAnimationCounter(frameTimelineInfo.animationCounter),
         mOwnerPid(ownerPid),
         mOwnerUid(ownerUid),
+        mCallingPid(callingPid),
         mLayerName(std::move(layerName)),
         mDebugName(std::move(debugName)),
         mLayerId(layerId),
@@ -466,7 +510,10 @@ SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, pid_t own
         mTraceCookieCounter(*traceCookieCounter),
         mIsBuffer(isBuffer),
         mGameMode(gameMode),
-        mSystemContentPriority(systemContentPriority) {}
+        mSystemContentPriority(systemContentPriority),
+        mLatchedFenceState(latchedFenceState),
+        mNoMoreResync(noMoreResync),
+        mHasReliablePresentFences(hasReliablePresentFences) {}
 
 void SurfaceFrame::setActualStartTime(nsecs_t actualStartTime) {
     std::scoped_lock lock(mMutex);
@@ -484,6 +531,7 @@ void SurfaceFrame::setAcquireFenceTime(nsecs_t acquireFenceTime) {
         mActuals.endTime = mActualQueueTime;
     } else {
         mActuals.endTime = std::max(acquireFenceTime, mActualQueueTime);
+        mAcquireFenceTime = acquireFenceTime;
     }
 }
 
@@ -543,7 +591,9 @@ SurfaceFrame::PreviousFrameData SurfaceFrame::previousFrameDataLocked() const {
         std::scoped_lock lock(currentPrev->mMutex);
         if (currentPrev->mPresentState == PresentState::Presented) {
             return PreviousFrameData::create(currentPrev->mPredictions, currentPrev->mActuals,
-                                             currentPrev->mVsyncResyncedJitter);
+                                             currentPrev->mVsyncResyncedJitter,
+                                             currentPrev->mAnimationTime,
+                                             currentPrev->mAnimationCounter);
         }
         currentPrev = currentPrev->mPreviousSurfaceFrame.lock();
     }
@@ -578,6 +628,18 @@ std::optional<int32_t> SurfaceFrame::getJankType() const {
         return std::nullopt;
     }
     return mJankType.value();
+}
+
+std::optional<int32_t> SurfaceFrame::getJankTypeLegacy() const {
+    std::scoped_lock lock(mMutex);
+    if (mPresentState == PresentState::Dropped) {
+        return JankType::Dropped;
+    }
+    if (mActuals.presentTime == 0) {
+        // Frame hasn't been presented yet.
+        return std::nullopt;
+    }
+    return mJankType.legacy();
 }
 
 std::optional<JankSeverityType> SurfaceFrame::getJankSeverityType() const {
@@ -628,6 +690,16 @@ FrameReadyMetadata SurfaceFrame::getFrameReadyMetadata() const {
     return mFrameReadyMetadata.value();
 }
 
+FramePresentMetadata SurfaceFrame::getFramePresentMetadataLegacy() const {
+    std::scoped_lock lock(mMutex);
+    return mFramePresentMetadata.legacy();
+}
+
+FrameReadyMetadata SurfaceFrame::getFrameReadyMetadataLegacy() const {
+    std::scoped_lock lock(mMutex);
+    return mFrameReadyMetadata.legacy();
+}
+
 nsecs_t SurfaceFrame::getDropTime() const {
     std::scoped_lock lock(mMutex);
     return mDropTime;
@@ -637,14 +709,20 @@ void SurfaceFrame::promoteToBuffer() {
     std::scoped_lock lock(mMutex);
     LOG_ALWAYS_FATAL_IF(mIsBuffer == true,
                         "Trying to promote an already promoted BufferSurfaceFrame from layer %s "
-                        "with token %" PRId64 "",
-                        mDebugName.c_str(), mToken);
+                        "with token %s",
+                        mDebugName.c_str(), mToken.toString().c_str());
     mIsBuffer = true;
 }
 
 bool SurfaceFrame::getIsBuffer() const {
     std::scoped_lock lock(mMutex);
     return mIsBuffer;
+}
+
+bool SurfaceFrame::isLatchedUnsignaled() const {
+    std::scoped_lock lock(mMutex);
+    return mLatchedFenceState == LatchedFenceState::LatchedUnsignaled ||
+            mLatchedFenceState == LatchedFenceState::DelayLatchFenceLatchedUnsignaled;
 }
 
 template <typename Period>
@@ -658,11 +736,11 @@ void SurfaceFrame::dump(std::string& result, const std::string& indent, nsecs_t 
     }
     StringAppendF(&result, "\n");
     StringAppendF(&result, "%s", indent.c_str());
-    StringAppendF(&result, "Token: %" PRId64 "\n", mToken);
+    StringAppendF(&result, "Token: %s\n", mToken.toString().c_str());
     StringAppendF(&result, "%s", indent.c_str());
     StringAppendF(&result, "Is Buffer?: %d\n", mIsBuffer);
     StringAppendF(&result, "%s", indent.c_str());
-    StringAppendF(&result, "Owner Pid : %d\n", mOwnerPid);
+    StringAppendF(&result, "Owner Pid : %d\n", mOwnerPid.val());
     StringAppendF(&result, "%s", indent.c_str());
     StringAppendF(&result, "Scheduled rendering rate: %d fps\n",
                   mRenderRate ? mRenderRate->getIntValue() : 0);
@@ -709,7 +787,7 @@ std::string SurfaceFrame::miniDump() const {
     std::scoped_lock lock(mMutex);
     std::string result;
     StringAppendF(&result, "Layer - %s\n", mDebugName.c_str());
-    StringAppendF(&result, "Token: %" PRId64 "\n", mToken);
+    StringAppendF(&result, "Token: %s\n", mToken.toString().c_str());
     StringAppendF(&result, "Is Buffer?: %d\n", mIsBuffer);
     StringAppendF(&result, "Present State : %s\n", toString(mPresentState).c_str());
     StringAppendF(&result, "Prediction State : %s\n", toString(mPredictionState).c_str());
@@ -827,15 +905,16 @@ void SurfaceFrame::classifyJankLegacyLocked(int32_t displayFrameJankType, const 
 }
 
 void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
-                                      int32_t displayFrameJankTypeExperimental,
+                                      int32_t displayFrameJankType,
                                       const Fps& refreshRate, Fps displayFrameRenderRate,
+                                      const FrameTimelineDisplayState& displayState,
                                       nsecs_t* outDeadlineDelta, nsecs_t* outPresentDelay) {
     if (mActuals.presentTime == Fence::SIGNAL_TIME_INVALID) {
         // Cannot do any classification for invalid present time.
         mJankType.legacy() = JankType::Unknown;
-        mJankType.experimental() = mJankType.legacy();
-        if (displayFrameJankTypeExperimental & JankType::DisplayNotOn) {
-            mJankType.experimental() = JankType::DisplayNotOn;
+        mJankType.value() = mJankType.legacy();
+        if (displayFrameJankType & JankType::DisplayNotOn) {
+            mJankType.value() = JankType::DisplayNotOn;
         }
         mJankSeverityTypeLegacy = JankSeverityType::Unknown;
         if (outDeadlineDelta) {
@@ -853,9 +932,14 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
         // reasonable app, so prediction expire would mean a huge scheduling delay.
         mJankType.legacy() = mPresentState != PresentState::Presented ? JankType::Dropped
                                                                       : JankType::AppDeadlineMissed;
-        mJankType.experimental() = mJankType.legacy();
-        if (displayFrameJankTypeExperimental & JankType::DisplayNotOn) {
-            mJankType.experimental() = JankType::DisplayNotOn;
+        mJankType.value() = mJankType.legacy();
+        if (displayFrameJankType & JankType::DisplayNotOn) {
+            mJankType.value() = JankType::DisplayNotOn;
+        } else if (displayState.powerModeChangeInProgress) {
+            mJankType.value() = JankType::DisplayPowerModeChangeInProgress;
+        } else if (mSystemContentPriority < 0) {
+            mJankType.value() = JankType::NonAnimating;
+            mJankDebugMetadata = static_cast<float>(mSystemContentPriority);
         }
         mJankSeverityTypeLegacy = JankSeverityType::Unknown;
         if (outDeadlineDelta) {
@@ -876,6 +960,11 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                              outDeadlineDelta, outPresentDelay);
 
     const auto previousFrameData = previousFrameDataLocked();
+    const bool usesAnimationTime = mNoMoreResync &&
+            mAnimationTime > 0 &&
+            previousFrameData.status == PreviousFrameData::Status::Valid &&
+            previousFrameData.animationTime !=
+                    SurfaceFrame::kUnspecifiedAnimationTime;
 
     mPresentDelay = mActuals.presentTime - mPredictions.presentTime;
     if (outPresentDelay) {
@@ -883,7 +972,16 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
     }
 
     mExpectedPresentDelta = (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getPeriodNsecs();
-    mActualPresentDelta = mExpectedPresentDelta + mPresentDelay;
+    const bool isFirstAnimationFrame = mNoMoreResync &&
+            (mAnimationTime == SurfaceFrame::kFirstFrameAnimationTime ||
+             (previousFrameData.status == PreviousFrameData::Status::Valid &&
+              mAnimationCounter != previousFrameData.animationCounter));
+
+    if (isFirstAnimationFrame) {
+        mActualPresentDelta = mExpectedPresentDelta;
+    } else {
+        mActualPresentDelta = mExpectedPresentDelta + mPresentDelay;
+    }
 
     const nsecs_t deadlineDelta = mActuals.endTime - mPredictions.endTime;
     if (outDeadlineDelta) {
@@ -892,40 +990,48 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
 
     // Subtract the time spent in dequeueBuffer to avoid counting it in the app budget
     if (deadlineDelta - mDequeueBufferDuration > mJankClassificationThresholds.deadlineThreshold) {
-        mFrameReadyMetadata.experimental() = FrameReadyMetadata::LateFinish;
+        mFrameReadyMetadata.value() = FrameReadyMetadata::LateFinish;
     } else {
-        mFrameReadyMetadata.experimental() = FrameReadyMetadata::OnTimeFinish;
+        mFrameReadyMetadata.value() = FrameReadyMetadata::OnTimeFinish;
     }
 
     const nsecs_t presentThreshold = mJankClassificationThresholds.presentThreshold;
 
-    if (std::abs(mPresentDelay) <= presentThreshold) {
-        mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
+    if (isFirstAnimationFrame) {
+        mFramePresentMetadata.value() = FramePresentMetadata::UnknownPresent;
+        mJankDebugMetadata = static_cast<float>(mAnimationCounter);
+    } else if (std::abs(mPresentDelay) <= presentThreshold && !usesAnimationTime) {
+        mFramePresentMetadata.value() = FramePresentMetadata::OnTimePresent;
     } else {
         if (mPresentDelay > impl::FrameTimeline::kThresholdFpsForAnimation.getPeriodNsecs()) {
             // The frame is significantly delayed, so we have to mark it as late.
-            mFramePresentMetadata.experimental() = FramePresentMetadata::LatePresent;
+            mFramePresentMetadata.value() = FramePresentMetadata::LatePresent;
         } else {
             switch (previousFrameData.status) {
                 case PreviousFrameData::Status::Unknown:
                     // We can't do any classification if the previous frame is unknown
-                    mFramePresentMetadata.experimental() = FramePresentMetadata::UnknownPresent;
+                    mFramePresentMetadata.value() = FramePresentMetadata::UnknownPresent;
                     break;
                 case PreviousFrameData::Status::FrameHistoryTooLong:
                     // We can't do any classification if the history is too long
-                    mFramePresentMetadata.experimental() = FramePresentMetadata::UnknownPresent;
+                    mFramePresentMetadata.value() = FramePresentMetadata::UnknownPresent;
                     mJankDebugMetadata = -1.0f;
                     break;
                 case PreviousFrameData::Status::OutOfOrder:
                     // This can happen if the frame is significantly delayed on the UI thread,
                     // and RT is updating meanwhile.
-                    mFramePresentMetadata.experimental() = FramePresentMetadata::LatePresent;
+                    mFramePresentMetadata.value() = FramePresentMetadata::LatePresent;
                     break;
                 case PreviousFrameData::Status::Valid: {
-                    const auto thisExpectedPresentTime =
+                    nsecs_t thisExpectedPresentTime =
                             mPredictions.presentTime + mVsyncResyncedJitter;
-                    const auto prevExpectedPresentTime = previousFrameData.predictions.presentTime +
+                    nsecs_t prevExpectedPresentTime = previousFrameData.predictions.presentTime +
                             previousFrameData.vsyncResyncedJitter;
+
+                    if (usesAnimationTime) {
+                        thisExpectedPresentTime = mAnimationTime;
+                        prevExpectedPresentTime = previousFrameData.animationTime;
+                    }
 
                     mActualPresentDelta =
                             mActuals.presentTime - previousFrameData.actuals.presentTime;
@@ -941,22 +1047,21 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                                                             .getPeriodNsecs() &&
                             deltaFrameRatio <= impl::FrameTimeline::kDeltaFramesRatioThreshold;
                     if (smooth) {
-                        mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
+                        mFramePresentMetadata.value() = FramePresentMetadata::OnTimePresent;
                         mJankDebugMetadata = deltaFrameRatio;
                     } else {
-                        const auto delayRatio = static_cast<float>(std::abs(mPresentDelay)) /
+                        const auto delayRatio =
+                                static_cast<float>(std::abs(presentationConsistencyDelay)) /
                                 static_cast<float>(mExpectedPresentDelta);
                         if (delayRatio > impl::FrameTimeline::kDeltaFramesRatioThreshold) {
-                            mFramePresentMetadata.experimental() =
-                                    (presentationConsistencyDelay > 0)
+                            mFramePresentMetadata.value() = (presentationConsistencyDelay > 0)
                                     ? FramePresentMetadata::LatePresent
                                     : FramePresentMetadata::EarlyPresent;
                         } else {
                             // frame is delayed, it doesn't match the frame pacing but it also
                             // pretty far from the previous frame. In that case, mark it as non
                             // animation.
-                            mFramePresentMetadata.experimental() =
-                                    FramePresentMetadata::UnknownPresent;
+                            mFramePresentMetadata.value() = FramePresentMetadata::UnknownPresent;
                         }
                         mJankDebugMetadata = delayRatio;
                     }
@@ -965,78 +1070,84 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
         }
     }
 
-    if (displayFrameJankTypeExperimental & JankType::DisplayNotOn) {
-        mJankType.experimental() = JankType::DisplayNotOn;
+    if (displayFrameJankType & JankType::DisplayNotOn) {
+        mJankType.value() = JankType::DisplayNotOn;
         return;
     }
 
-    if (displayFrameJankTypeExperimental & JankType::DisplayPowerModeChangeInProgress) {
-        mJankType.experimental() = JankType::DisplayPowerModeChangeInProgress;
-        return;
-    }
-
-    if (FlagManager::getInstance().use_content_priority_for_jank_classification() &&
-        mSystemContentPriority < 0) {
-        mJankType.experimental() = JankType::NonAnimating;
+    if (mSystemContentPriority < 0) {
+        mJankType.value() = displayState.powerModeChangeInProgress
+                ? JankType::DisplayPowerModeChangeInProgress
+                : JankType::NonAnimating;
         mJankDebugMetadata = static_cast<float>(mSystemContentPriority);
         return;
     }
 
-    if (mFramePresentMetadata.experimental() == FramePresentMetadata::OnTimePresent) {
+    if (mFramePresentMetadata.value() == FramePresentMetadata::OnTimePresent) {
         // Frames presented on time are not janky, but might be buffer stuffed.
         if (std::abs(mPresentDelay) <= presentThreshold) {
-            mJankType.experimental() = JankType::None;
+            mJankType.value() = JankType::None;
         } else {
-            mJankType.experimental() = JankType::BufferStuffing;
+            mJankType.value() = JankType::BufferStuffing;
             // fixup the app deadline based on the present delay.
             if (mPresentDelay > 0) {
                 const nsecs_t adjustedDeadline = mPredictions.endTime + mPresentDelay;
                 if (adjustedDeadline > mActuals.endTime) {
-                    mFrameReadyMetadata.experimental() = FrameReadyMetadata::OnTimeFinish;
+                    mFrameReadyMetadata.value() = FrameReadyMetadata::OnTimeFinish;
                 }
             }
         }
-    } else if (mFramePresentMetadata.experimental() == FramePresentMetadata::EarlyPresent) {
+    } else if (mFramePresentMetadata.value() == FramePresentMetadata::EarlyPresent) {
         //  Finish on time, Present early
         if (delayMatchVsyncCadence(mPresentDelay, refreshRate, presentThreshold)) {
             // Delta factor of vsync
-            mJankType.experimental() = JankType::SurfaceFlingerScheduling;
+            mJankType.value() = JankType::SurfaceFlingerScheduling;
         } else {
             // Delta not a factor of vsync
-            mJankType.experimental() = JankType::PredictionError;
+            mJankType.value() = JankType::PredictionError;
         }
-    } else if (mFramePresentMetadata.experimental() == FramePresentMetadata::LatePresent) {
-        if (mFrameReadyMetadata.experimental() == FrameReadyMetadata::OnTimeFinish) {
+    } else if (mFramePresentMetadata.value() == FramePresentMetadata::LatePresent) {
+        if (mFrameReadyMetadata.value() == FrameReadyMetadata::OnTimeFinish) {
             // Finish on time, Present late
-            if (displayFrameJankTypeExperimental != JankType::None) {
+            if (displayFrameJankType != JankType::None) {
                 // Propagate displayFrame's jank if it exists
-                mJankType.experimental() |= displayFrameJankTypeExperimental;
+                mJankType.value() |= displayFrameJankType;
             } else {
-                if (!(mJankType.experimental() & JankType::BufferStuffing)) {
+                if (!(mJankType.value() & JankType::BufferStuffing)) {
                     // In a stuffed state, if the app finishes on time and there is no display frame
                     // jank, only buffer stuffing is the root cause of the jank.
                     if (delayMatchVsyncCadence(mPresentDelay, refreshRate, presentThreshold)) {
                         // Delta factor of vsync
-                        mJankType.experimental() |= JankType::SurfaceFlingerScheduling;
+                        mJankType.value() |= JankType::SurfaceFlingerScheduling;
+                    } else if (previousFrameData.status == PreviousFrameData::Status::Valid &&
+                               previousFrameData.actuals.presentTime != 0 &&
+                               previousFrameData.actuals.presentTime !=
+                                       Fence::SIGNAL_TIME_INVALID &&
+                               !delayMatchVsyncCadence(mActuals.presentTime -
+                                                               previousFrameData.actuals
+                                                                       .presentTime,
+                                                       refreshRate, presentThreshold)) {
+                        // HW vsync drifted
+                        mJankType.value() |= JankType::DisplayHAL;
                     } else {
                         // Delta not a factor of vsync
-                        mJankType.experimental() |= JankType::PredictionError;
+                        mJankType.value() |= JankType::PredictionError;
                     }
                 }
             }
-        } else if (mFrameReadyMetadata.experimental() == FrameReadyMetadata::LateFinish) {
+        } else if (mFrameReadyMetadata.value() == FrameReadyMetadata::LateFinish) {
             // Finish late, Present late
-            mJankType.experimental() |= JankType::AppDeadlineMissed;
+            mJankType.value() |= JankType::AppDeadlineMissed;
             // Propagate DisplayFrame's jankType if it is janky
-            mJankType.experimental() |= displayFrameJankTypeExperimental;
+            mJankType.value() |= displayFrameJankType;
         }
-    } else { // mFramePresentMetadata.experimental() == FramePresentMetadata::UnknownPresent
-        mJankType.experimental() |= JankType::NonAnimating;
+    } else { // mFramePresentMetadata.value() == FramePresentMetadata::UnknownPresent
+        mJankType.value() |= JankType::NonAnimating;
     }
 
     if (mPresentState != PresentState::Presented) {
         mJankType.legacy() = JankType::Dropped;
-        mJankType.experimental() = mJankType.legacy();
+        mJankType.value() = mJankType.legacy();
         // Since frame was not presented, lets drop any present value
         mActuals.presentTime = 0;
         mJankSeverityTypeLegacy = JankSeverityType::Unknown;
@@ -1045,74 +1156,148 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
     if (mVsyncResyncedJitter > 0) {
         // the app adjusted the vsync time due to a delay on the main thread - mark is as
         // AppResyncedJitter
-        mJankType.experimental() |= JankType::AppResyncedJitter;
+        mJankType.value() |= JankType::AppResyncedJitter;
+    }
+
+    if (mJankType.value() != JankType::None && displayState.powerModeChangeInProgress) {
+        mJankType.value() = JankType::DisplayPowerModeChangeInProgress;
     }
 }
 
-void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLegacy,
-                             int32_t displayFrameJankTypeExperimental, Fps refreshRate,
-                             Fps displayFrameRenderRate, nsecs_t displayDeadlineDelta,
-                             nsecs_t displayPresentJitter) {
-    std::scoped_lock lock(mMutex);
-
-    mDisplayFrameRenderRate = displayFrameRenderRate;
-    mActuals.presentTime = presentTime;
+void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLegacy,
+                                                 int32_t displayFrameJankType,
+                                                 Fps refreshRate, Fps displayFrameRenderRate,
+                                                 nsecs_t displayDeadlineDelta,
+                                                 nsecs_t displayPresentJitter,
+                                                 const FrameTimelineDisplayState& displayState,
+                                                 bool allowTimelineIdJankReporting) {
     nsecs_t deadlineDelta = 0;
     nsecs_t presentDelay = 0;
 
-    classifyJankLocked(displayFrameJankTypeLegacy, displayFrameJankTypeExperimental, refreshRate,
-                       displayFrameRenderRate, &deadlineDelta, &presentDelay);
+    classifyJankLocked(displayFrameJankTypeLegacy, displayFrameJankType, refreshRate,
+                       displayFrameRenderRate, displayState, &deadlineDelta, &presentDelay);
+    const bool animationTimeValid = mNoMoreResync &&
+            mAnimationTime != SurfaceFrame::kUnspecifiedAnimationTime;
     const auto [score, severity] =
             calculateJankSeverity(mJankType.value(), mExpectedPresentDelta, mActualPresentDelta,
-                                  mRenderRate ? *mRenderRate : mDisplayFrameRenderRate);
+                                  mRenderRate ? *mRenderRate : mDisplayFrameRenderRate,
+                                  mVsyncResyncedJitter, animationTimeValid);
     mJankSeverity = severity;
     mJankScore = score;
 
-    if (mPredictionState != PredictionState::None) {
+    if (mJankType.value() != JankType::None && mJankSeverity != JankSeverityType::None &&
+        mJankSeverity != JankSeverityType::Unknown &&
+        mJankScore < kJankSeverityScoreCutOff) {
+        mJankType.value() = JankType::None;
+        mJankDebugMetadata = -mJankScore;
+    }
+
+    const bool isTimelineIdTransaction = (mPredictionState != PredictionState::None);
+    const bool isDesiredPresentTimeTransaction = (mActuals.desiredPresentTime != 0);
+    const bool extendedApi = FlagManager::getInstance().extended_jank_api();
+
+    bool shouldReportJankData = isTimelineIdTransaction && allowTimelineIdJankReporting;
+    if (extendedApi) {
+        shouldReportJankData |= isDesiredPresentTimeTransaction;
+    }
+
+    if (!shouldReportJankData) {
+        return;
+    }
+
+    if (isTimelineIdTransaction) {
         // Only update janky frames if the app used vsync predictions
         mTimeStats->incrementJankyFrames({refreshRate, mRenderRate, mOwnerUid, mLayerName,
                                           mGameMode, mJankType.value(), displayDeadlineDelta,
                                           displayPresentJitter, deadlineDelta});
-
-        gui::JankData jd;
-        jd.frameVsyncId = mToken;
-        jd.jankTypeLegacy = mJankType.legacy();
-        jd.jankTypeExperimental = mJankType.experimental();
-        jd.frameIntervalNs =
-                (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getPeriodNsecs();
-        jd.presentDelayNs = presentDelay;
-        jd.jankScore = mJankScore;
-
-        if (mPredictionState == PredictionState::Valid) {
-            jd.scheduledAppFrameTimeNs = mPredictions.endTime - mPredictions.startTime;
-
-            // Using expected start, rather than actual, to measure the entire frame time. That is
-            // if the application starts the frame later than scheduled, include that delay in the
-            // frame time, as it usually means main thread being busy with non-rendering work.
-            if (mPresentState == PresentState::Dropped) {
-                jd.actualAppFrameTimeNs = mDropTime - mPredictions.startTime;
-            } else {
-                jd.actualAppFrameTimeNs = mActuals.endTime - mPredictions.startTime;
-            }
-        } else {
-            jd.scheduledAppFrameTimeNs = 0;
-            jd.actualAppFrameTimeNs = 0;
-        }
-
-        JankTracker::onJankData(mLayerId, jd);
     }
+
+    if (!JankTracker::isCollectingJankData(mLayerId)) {
+        return;
+    }
+
+    gui::JankData jd;
+    jd.frameVsyncId = mToken.isSynthesized ? FrameTimelineInfo::INVALID_VSYNC_ID : mToken.value;
+    jd.jankTypeLegacy = mJankType.legacy();
+    jd.jankType = mJankType.value();
+    jd.frameIntervalNs =
+            (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getPeriodNsecs();
+    jd.presentDelayNs = presentDelay;
+    jd.actualPresentDeltaNs = mActualPresentDelta;
+    jd.jankScore = mJankScore;
+
+    if (extendedApi) {
+        jd.desiredPresentTimeNs = mActuals.desiredPresentTime;
+        nsecs_t presentTime = mActuals.presentTime;
+        if (presentTime == Fence::SIGNAL_TIME_INVALID || !mHasReliablePresentFences) {
+            presentTime = gui::JankData::PRESENTATION_TIME_UNKNOWN;
+        }
+        jd.presentTimeNs = mPresentState == PresentState::Dropped ? 0 : presentTime;
+    }
+
+    if (mPredictionState == PredictionState::Valid) {
+        jd.scheduledAppFrameTimeNs = mPredictions.endTime - mPredictions.startTime;
+
+        // Using expected start, rather than actual, to measure the entire frame time. That is
+        // if the application starts the frame later than scheduled, include that delay in the
+        // frame time, as it usually means main thread being busy with non-rendering work.
+        if (mPresentState == PresentState::Dropped) {
+            jd.actualAppFrameTimeNs = mDropTime - mPredictions.startTime;
+        } else {
+            jd.actualAppFrameTimeNs = mActuals.endTime - mPredictions.startTime;
+        }
+    } else {
+        jd.scheduledAppFrameTimeNs = 0;
+        jd.actualAppFrameTimeNs = 0;
+    }
+
+    JankTracker::onJankData(mLayerId, jd);
 }
 
-void SurfaceFrame::onCommitNotComposited(Fps refreshRate, Fps displayFrameRenderRate) {
+void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLegacy,
+                             int32_t displayFrameJankType, Fps refreshRate,
+                             Fps displayFrameRenderRate, nsecs_t displayDeadlineDelta,
+                             nsecs_t displayPresentJitter,
+                             const FrameTimelineDisplayState& displayState) {
+    std::scoped_lock lock(mMutex);
+
+    mDisplayFrameRenderRate = displayFrameRenderRate;
+    mActuals.presentTime = presentTime;
+    // Regardless of whether the frame was scheduled with PTS or vsync ID, we always want to report
+    // jank data, so we set allowTimelineIdJankReporting to true (jank data is always reported for
+    // PTS-scheduled frames).
+    finalizeJankAndEmitDataLocked(displayFrameJankTypeLegacy, displayFrameJankType,
+                                  refreshRate, displayFrameRenderRate, displayDeadlineDelta,
+                                  displayPresentJitter, displayState,
+                                  /*allowTimelineIdJankReporting*/ true);
+}
+
+void SurfaceFrame::onCommitNotComposited(Fps refreshRate, Fps displayFrameRenderRate,
+                                         const FrameTimelineDisplayState& displayState) {
     std::scoped_lock lock(mMutex);
 
     mDisplayFrameRenderRate = displayFrameRenderRate;
     mActuals.presentTime = mPredictions.presentTime;
-    classifyJankLocked(JankType::None, JankType::None, refreshRate, displayFrameRenderRate, nullptr,
-                       nullptr);
+    // Unlike onPresent, we only want to report jank data for dropped frames if they were scheduled
+    // using PTS, since this was the expected behavior when the jank data API was first launched, so
+    // we set allowTimelineIdJankReporting to false (jank data is always reported for PTS-scheduled
+    // frames).
+    finalizeJankAndEmitDataLocked(JankType::None, JankType::None, refreshRate,
+                                  displayFrameRenderRate, /*displayDeadlineDelta*/ 0,
+                                  /*displayPresentJitter*/ 0, displayState,
+                                  /*allowTimelineIdJankReporting*/ false);
 }
 
-void SurfaceFrame::tracePredictions(int64_t displayFrameToken, nsecs_t monoBootOffset,
+void SurfaceFrame::tracePredictions(int64_t displayFrameToken, bool useBootTimeClock,
+                                    bool filterFramesBeforeTraceStarts) const {
+    tracePredictions(mOwnerPid, displayFrameToken, useBootTimeClock, filterFramesBeforeTraceStarts);
+    if (mCallingPid.isValid() && mCallingPid != mOwnerPid) {
+        tracePredictions(mCallingPid, displayFrameToken, useBootTimeClock,
+                         filterFramesBeforeTraceStarts);
+    }
+}
+
+void SurfaceFrame::tracePredictions(gui::Pid pid, int64_t displayFrameToken, bool useBootTimeClock,
                                     bool filterFramesBeforeTraceStarts) const {
     int64_t expectedTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
@@ -1129,22 +1314,20 @@ void SurfaceFrame::tracePredictions(int64_t displayFrameToken, nsecs_t monoBootO
         std::scoped_lock lock(mMutex);
         auto packet = ctx.NewTracePacket();
         packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-        if (monoBootOffset > 0 &&
-            FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-            monoBootOffset =
-                    systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-        }
+        const nsecs_t monoBootOffset = useBootTimeClock
+                ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
-        auto* event = packet->set_frame_timeline_event();
+        FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
         auto* expectedSurfaceFrameStartEvent = event->set_expected_surface_frame_start();
 
         expectedSurfaceFrameStartEvent->set_cookie(expectedTimelineCookie);
 
-        expectedSurfaceFrameStartEvent->set_token(mToken);
+        expectedSurfaceFrameStartEvent->set_token(mToken.value);
         expectedSurfaceFrameStartEvent->set_display_frame_token(displayFrameToken);
 
-        expectedSurfaceFrameStartEvent->set_pid(mOwnerPid);
+        expectedSurfaceFrameStartEvent->set_pid(pid.val());
         expectedSurfaceFrameStartEvent->set_layer_name(mDebugName);
     });
 
@@ -1154,14 +1337,12 @@ void SurfaceFrame::tracePredictions(int64_t displayFrameToken, nsecs_t monoBootO
             std::scoped_lock lock(mMutex);
             auto packet = ctx.NewTracePacket();
             packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-            if (monoBootOffset > 0 &&
-                FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                monoBootOffset =
-                        systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-            }
+            const nsecs_t monoBootOffset = useBootTimeClock
+                    ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                    : 0;
             packet->set_timestamp(static_cast<uint64_t>(mPredictions.endTime + monoBootOffset));
 
-            auto* event = packet->set_frame_timeline_event();
+            FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
             auto* expectedSurfaceFrameEndEvent = event->set_frame_end();
 
             expectedSurfaceFrameEndEvent->set_cookie(expectedTimelineCookie);
@@ -1169,7 +1350,16 @@ void SurfaceFrame::tracePredictions(int64_t displayFrameToken, nsecs_t monoBootO
     }
 }
 
-void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffset,
+void SurfaceFrame::traceActuals(int64_t displayFrameToken, bool useBootTimeClock,
+                                bool filterFramesBeforeTraceStarts) const {
+    traceActuals(mOwnerPid, displayFrameToken, useBootTimeClock, filterFramesBeforeTraceStarts);
+    if (mCallingPid.isValid() && mCallingPid != mOwnerPid) {
+        traceActuals(mCallingPid, displayFrameToken, useBootTimeClock,
+                     filterFramesBeforeTraceStarts);
+    }
+}
+
+void SurfaceFrame::traceActuals(gui::Pid pid, int64_t displayFrameToken, bool useBootTimeClock,
                                 bool filterFramesBeforeTraceStarts) const {
     int64_t actualTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
@@ -1180,9 +1370,9 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffse
             std::scoped_lock lock(mMutex);
             // Actual start time is not yet available, so use expected start instead
             if (mPredictionState == PredictionState::Expired) {
-                // If prediction is expired, we can't use the predicted start time. Instead, just
-                // use a start time a little earlier than the end time so that we have some info
-                // about this frame in the trace.
+                // If prediction is expired, we can't use the predicted start time. Instead,
+                // just use a start time a little earlier than the end time so that we have some
+                // info about this frame in the trace.
                 nsecs_t endTime =
                         (mPresentState == PresentState::Dropped ? mDropTime : mActuals.endTime);
                 return endTime - kPredictionExpiredStartTimeDelta;
@@ -1200,22 +1390,20 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffse
         std::scoped_lock lock(mMutex);
         auto packet = ctx.NewTracePacket();
         packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-        if (monoBootOffset > 0 &&
-            FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-            monoBootOffset =
-                    systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-        }
+        const nsecs_t monoBootOffset = useBootTimeClock
+                ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
-        auto* event = packet->set_frame_timeline_event();
+        FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
         auto* actualSurfaceFrameStartEvent = event->set_actual_surface_frame_start();
 
         actualSurfaceFrameStartEvent->set_cookie(actualTimelineCookie);
 
-        actualSurfaceFrameStartEvent->set_token(mToken);
+        actualSurfaceFrameStartEvent->set_token(mToken.value);
         actualSurfaceFrameStartEvent->set_display_frame_token(displayFrameToken);
 
-        actualSurfaceFrameStartEvent->set_pid(mOwnerPid);
+        actualSurfaceFrameStartEvent->set_pid(pid.val());
         actualSurfaceFrameStartEvent->set_layer_name(mDebugName);
 
         if (mPresentState == PresentState::Dropped) {
@@ -1229,7 +1417,7 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffse
         } else {
             actualSurfaceFrameStartEvent->set_present_type(toProto(mFramePresentMetadata.value()));
             actualSurfaceFrameStartEvent->set_present_type_experimental(
-                    toProto(mFramePresentMetadata.altValue()));
+                    toProto(mFramePresentMetadata.legacy()));
         }
         actualSurfaceFrameStartEvent->set_on_time_finish(mFrameReadyMetadata.value() ==
                                                          FrameReadyMetadata::OnTimeFinish);
@@ -1239,11 +1427,13 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffse
         actualSurfaceFrameStartEvent->set_is_buffer(mIsBuffer);
         actualSurfaceFrameStartEvent->set_present_delay_millis(mPresentDelay / 1e6f);
         actualSurfaceFrameStartEvent->set_jank_type_experimental(
-                jankTypeBitmaskToProto(mJankType.altValue()));
+                jankTypeBitmaskToProto(mJankType.legacy()));
         actualSurfaceFrameStartEvent->set_jank_debug_metadata(mJankDebugMetadata);
         actualSurfaceFrameStartEvent->set_vsync_resynced_jitter_millis(mVsyncResyncedJitter / 1e6f);
         actualSurfaceFrameStartEvent->set_jank_severity_score(mJankScore);
         actualSurfaceFrameStartEvent->set_jank_severity_type(toProto(mJankSeverity));
+        actualSurfaceFrameStartEvent->set_latched_fence_state(toProto(mLatchedFenceState));
+        actualSurfaceFrameStartEvent->set_animation_time_millis(mAnimationTime / 1e6f);
     });
 
     if (traced) {
@@ -1252,18 +1442,16 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffse
             std::scoped_lock lock(mMutex);
             auto packet = ctx.NewTracePacket();
             packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-            if (monoBootOffset > 0 &&
-                FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                monoBootOffset =
-                        systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-            }
+            const nsecs_t monoBootOffset = useBootTimeClock
+                    ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                    : 0;
             if (mPresentState == PresentState::Dropped) {
                 packet->set_timestamp(static_cast<uint64_t>(mDropTime + monoBootOffset));
             } else {
                 packet->set_timestamp(static_cast<uint64_t>(mActuals.endTime + monoBootOffset));
             }
 
-            auto* event = packet->set_frame_timeline_event();
+            FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
             auto* actualSurfaceFrameEndEvent = event->set_frame_end();
 
             actualSurfaceFrameEndEvent->set_cookie(actualTimelineCookie);
@@ -1274,7 +1462,7 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffse
 /**
  * TODO(b/178637512): add inputEventId to the perfetto trace.
  */
-void SurfaceFrame::trace(int64_t displayFrameToken, nsecs_t monoBootOffset,
+void SurfaceFrame::trace(int64_t displayFrameToken, bool useBootTimeClock,
                          bool filterFramesBeforeTraceStarts) const {
     if (mToken == FrameTimelineInfo::INVALID_VSYNC_ID ||
         displayFrameToken == FrameTimelineInfo::INVALID_VSYNC_ID) {
@@ -1284,9 +1472,37 @@ void SurfaceFrame::trace(int64_t displayFrameToken, nsecs_t monoBootOffset,
     if (getPredictionState() != PredictionState::Expired) {
         // Expired predictions have zeroed timestamps. This cannot be used in any meaningful way in
         // a trace.
-        tracePredictions(displayFrameToken, monoBootOffset, filterFramesBeforeTraceStarts);
+        tracePredictions(displayFrameToken, useBootTimeClock, filterFramesBeforeTraceStarts);
     }
-    traceActuals(displayFrameToken, monoBootOffset, filterFramesBeforeTraceStarts);
+    traceActuals(displayFrameToken, useBootTimeClock, filterFramesBeforeTraceStarts);
+}
+
+adpf::hal::FrameProducer SurfaceFrame::makePowerTimelineProducer() const {
+    std::lock_guard<std::mutex> lock(mMutex);
+    std::optional<adpf::hal::LatchedFrameData> latchedData = std::nullopt;
+
+    if (mIsBuffer) {
+        // Evaluate the fence state once
+        const bool hasValidGpuFence = mAcquireFenceTime.has_value() && *mAcquireFenceTime > 0 &&
+                *mAcquireFenceTime != Fence::SIGNAL_TIME_INVALID;
+
+        const bool isFenceSignaled =
+                hasValidGpuFence && *mAcquireFenceTime != Fence::SIGNAL_TIME_PENDING;
+
+        latchedData = adpf::hal::LatchedFrameData{
+                .frameStartTimestampNanos = mActuals.startTime,
+                .intendedPresentTimestampNanos = mPredictions.presentTime,
+                .bufferSubmissionTimestampNanos = mActualQueueTime,
+                .gpuSignalTimestampNanos = isFenceSignaled ? *mAcquireFenceTime : -1,
+                .usedGpu = hasValidGpuFence,
+        };
+    }
+
+    return adpf::hal::FrameProducer{
+            .uid = static_cast<int32_t>(mOwnerUid),
+            .fps = (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getValue(),
+            .currentlyLatchedFrame = std::move(latchedData),
+    };
 }
 
 namespace impl {
@@ -1328,17 +1544,33 @@ std::optional<TimelineItem> TokenManager::getPredictionsForToken(int64_t token) 
     return {};
 }
 
-FrameTimeline::FrameTimeline(std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid,
+FrameTimeline::FrameTimeline(std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid,
                              JankClassificationThresholds thresholds, bool useBootTimeClock,
-                             bool filterFramesBeforeTraceStarts)
+                             bool filterFramesBeforeTraceStarts, bool noMoreResync)
       : mUseBootTimeClock(useBootTimeClock),
         mFilterFramesBeforeTraceStarts(filterFramesBeforeTraceStarts),
         mMaxDisplayFrames(kDefaultMaxDisplayFrames),
         mTimeStats(std::move(timeStats)),
         mSurfaceFlingerPid(surfaceFlingerPid),
-        mJankClassificationThresholds(thresholds) {
+        mJankClassificationThresholds(thresholds),
+        mNoMoreResync(noMoreResync) {
     mCurrentDisplayFrame =
             std::make_shared<DisplayFrame>(mTimeStats, thresholds, &mTraceCookieCounter);
+}
+
+void FrameTimeline::populatePowerTimeline(adpf::CompositionDataWrapper& powerTimeline) {
+    ftl::FakeGuard guard(kMainThreadContext);
+    std::scoped_lock lock(mMutex);
+    for (const auto& surfaceFrame : mCurrentDisplayFrame->getSurfaceFrames()) {
+        int32_t layerId = surfaceFrame->getLayerId();
+        if (powerTimeline.isLayerRelevant(layerId)) {
+            powerTimeline.insertFrameProducer(surfaceFrame->makePowerTimelineProducer(), layerId);
+            if (surfaceFrame->getPredictions().endTime < surfaceFrame->getActuals().endTime) {
+                // There's a good chance of frame jank, so send an update
+                powerTimeline.setIsForcedUpdate(true);
+            }
+        }
+    }
 }
 
 void FrameTimeline::onBootFinished() {
@@ -1355,16 +1587,19 @@ void FrameTimeline::registerDataSource() {
 }
 
 std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
-        const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid, uid_t ownerUid, int32_t layerId,
-        std::string layerName, std::string debugName, bool isBuffer, GameMode gameMode,
-        int32_t systemContentPriority) {
+        const FrameTimelineInfo& frameTimelineInfo, gui::Pid ownerPid, uid_t ownerUid,
+        int32_t layerId, std::string layerName, std::string debugName, bool isBuffer,
+        GameMode gameMode, int32_t systemContentPriority, LatchedFenceState latchedFenceState,
+        gui::Pid callingPid) {
     SFTRACE_CALL();
     if (frameTimelineInfo.vsyncId == FrameTimelineInfo::INVALID_VSYNC_ID) {
         return std::make_shared<SurfaceFrame>(frameTimelineInfo, ownerPid, ownerUid, layerId,
                                               std::move(layerName), std::move(debugName),
                                               PredictionState::None, TimelineItem(), mTimeStats,
                                               mJankClassificationThresholds, &mTraceCookieCounter,
-                                              isBuffer, gameMode, systemContentPriority);
+                                              isBuffer, gameMode, systemContentPriority,
+                                              latchedFenceState, callingPid, mNoMoreResync,
+                                              mHasReliablePresentFences);
     }
     std::optional<TimelineItem> predictions =
             mTokenManager.getPredictionsForToken(frameTimelineInfo.vsyncId);
@@ -1374,13 +1609,16 @@ std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
                                               PredictionState::Valid, std::move(*predictions),
                                               mTimeStats, mJankClassificationThresholds,
                                               &mTraceCookieCounter, isBuffer, gameMode,
-                                              systemContentPriority);
+                                              systemContentPriority, latchedFenceState, callingPid,
+                                              mNoMoreResync, mHasReliablePresentFences);
     }
     return std::make_shared<SurfaceFrame>(frameTimelineInfo, ownerPid, ownerUid, layerId,
                                           std::move(layerName), std::move(debugName),
                                           PredictionState::Expired, TimelineItem(), mTimeStats,
                                           mJankClassificationThresholds, &mTraceCookieCounter,
-                                          isBuffer, gameMode, systemContentPriority);
+                                          isBuffer, gameMode, systemContentPriority,
+                                          latchedFenceState, callingPid, mNoMoreResync,
+                                          mHasReliablePresentFences);
 }
 
 FrameTimeline::DisplayFrame::DisplayFrame(std::shared_ptr<TimeStats> timeStats,
@@ -1397,6 +1635,15 @@ FrameTimeline::DisplayFrame::DisplayFrame(std::shared_ptr<TimeStats> timeStats,
 void FrameTimeline::addSurfaceFrame(std::shared_ptr<SurfaceFrame> surfaceFrame) {
     SFTRACE_CALL();
     std::scoped_lock lock(mMutex);
+
+    if (FlagManager::getInstance().extended_jank_api() &&
+        surfaceFrame->getToken() == FrameTimelineInfo::INVALID_VSYNC_ID &&
+        surfaceFrame->getActuals().desiredPresentTime != 0) {
+        int64_t token = mTokenManager.generateTokenForPredictions(
+                {0, 0, surfaceFrame->getActuals().desiredPresentTime,
+                 surfaceFrame->getActuals().desiredPresentTime});
+        surfaceFrame->setSynthesizedToken(token);
+    }
 
     if (const auto it = mPreviousSurfaceFrames.find(surfaceFrame->getLayerId());
         it != mPreviousSurfaceFrames.end()) {
@@ -1576,8 +1823,7 @@ void FrameTimeline::DisplayFrame::classifyJank(nsecs_t& deadlineDelta,
             mJankType.legacy() |= JankType::DisplayHAL;
         }
 
-        mJankType.experimental() =
-                mDisplayState.poweredOn ? mJankType.legacy() : JankType::DisplayNotOn;
+        mJankType.value() = mDisplayState.poweredOn ? mJankType.legacy() : JankType::DisplayNotOn;
         return;
     }
 
@@ -1620,7 +1866,7 @@ void FrameTimeline::DisplayFrame::classifyJank(nsecs_t& deadlineDelta,
     const nsecs_t presentThreshold = mJankClassificationThresholds.presentThreshold;
 
     if (std::abs(presentDelay) <= presentThreshold) {
-        mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
+        mFramePresentMetadata.value() = FramePresentMetadata::OnTimePresent;
     } else {
         const nsecs_t presentationConsistencyDelay = mActualPresentDelta - mExpectedPresentDelta;
         const float deltaFramesRatio = mExpectedPresentDelta == 0
@@ -1631,96 +1877,101 @@ void FrameTimeline::DisplayFrame::classifyJank(nsecs_t& deadlineDelta,
                 mExpectedPresentDelta < kThresholdFpsForAnimation.getPeriodNsecs() &&
                 deltaFramesRatio <= kDeltaFramesRatioThreshold;
         if (smoothAnimation) {
-            mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
+            mFramePresentMetadata.value() = FramePresentMetadata::OnTimePresent;
             mJankDebugMetadata = deltaFramesRatio;
         } else {
             const auto delayRatio = static_cast<float>(std::abs(presentDelay)) /
                     static_cast<float>(mExpectedPresentDelta);
             if (delayRatio > kDeltaFramesRatioThreshold) {
-                mFramePresentMetadata.experimental() = (presentationConsistencyDelay > 0)
+                mFramePresentMetadata.value() = (presentationConsistencyDelay > 0)
                         ? FramePresentMetadata::LatePresent
                         : FramePresentMetadata::EarlyPresent;
             } else {
                 // frame is delayed, it doesn't match the frame pacing but it also pretty far from
                 // the previous frame. In that case, mark it as non animation.
-                mFramePresentMetadata.experimental() = FramePresentMetadata::UnknownPresent;
+                mFramePresentMetadata.value() = FramePresentMetadata::UnknownPresent;
             }
             mJankDebugMetadata = delayRatio;
         }
     }
 
     if (!mDisplayState.poweredOn) {
-        mJankType.experimental() = JankType::DisplayNotOn;
+        mJankType.value() = JankType::DisplayNotOn;
         return;
     }
 
-    if (mFramePresentMetadata.experimental() == FramePresentMetadata::OnTimePresent) {
+    if (mFramePresentMetadata.value() == FramePresentMetadata::OnTimePresent) {
         // Frames presented on time are not janky, but might be buffer stuffed.
         if (std::abs(presentDelay) <= presentThreshold) {
-            mJankType.experimental() = JankType::None;
+            mJankType.value() = JankType::None;
         } else if (presentDelay > mRefreshRate.getPeriodNsecs() - presentThreshold) {
-            mJankType.experimental() = JankType::SurfaceFlingerStuffing;
+            mJankType.value() = JankType::SurfaceFlingerStuffing;
         }
-    } else if (mFramePresentMetadata.experimental() == FramePresentMetadata::EarlyPresent) {
+    } else if (mFramePresentMetadata.value() == FramePresentMetadata::EarlyPresent) {
         if (mFrameReadyMetadata == FrameReadyMetadata::OnTimeFinish) {
             // Finish on time, Present early
             if (delayMatchVsyncCadence(presentDelay, mRefreshRate, presentThreshold)) {
                 // Delta is a factor of vsync if its within the presentTheshold on either side
                 // of the vsyncPeriod. Example: 0-2ms and 9-11ms are both within the threshold
                 // of the vsyncPeriod if the threshold was 2ms and the vsyncPeriod was 11ms.
-                mJankType.experimental() = JankType::SurfaceFlingerScheduling;
+                mJankType.value() = JankType::SurfaceFlingerScheduling;
             } else {
                 // Delta is not a factor of vsync,
-                mJankType.experimental() = JankType::PredictionError;
+                mJankType.value() = JankType::PredictionError;
             }
         } else if (mFrameReadyMetadata == FrameReadyMetadata::LateFinish) {
             // Finish late, Present early
-            mJankType.experimental() = JankType::SurfaceFlingerScheduling;
+            mJankType.value() = JankType::SurfaceFlingerScheduling;
         } else {
             // Finish time unknown
-            mJankType.experimental() = JankType::Unknown;
+            mJankType.value() = JankType::Unknown;
         }
-    } else if (mFramePresentMetadata.experimental() == FramePresentMetadata::LatePresent) {
+    } else if (mFramePresentMetadata.value() == FramePresentMetadata::LatePresent) {
         if (mFrameReadyMetadata == FrameReadyMetadata::OnTimeFinish &&
-            !(mJankType.experimental() & JankType::SurfaceFlingerStuffing)) {
+            !(mJankType.value() & JankType::SurfaceFlingerStuffing)) {
             // Finish on time, Present late
             if (delayMatchVsyncCadence(presentDelay, mRefreshRate, presentThreshold)) {
                 // Delta is a factor of vsync if its within the presentTheshold on either side
                 // of the vsyncPeriod. Example: 0-2ms and 9-11ms are both within the threshold
                 // of the vsyncPeriod if the threshold was 2ms and the vsyncPeriod was 11ms.
-                mJankType.experimental() = JankType::DisplayHAL;
+                mJankType.value() = JankType::DisplayHAL;
+            } else if (previousActualPresentTime != 0 &&
+                       !delayMatchVsyncCadence(mActualPresentDelta, mRefreshRate,
+                                               presentThreshold)) {
+                // HW vsync drifted
+                mJankType.value() = JankType::DisplayHAL;
             } else {
                 // Delta is not a factor of vsync
-                mJankType.experimental() = JankType::PredictionError;
+                mJankType.value() = JankType::PredictionError;
             }
         } else if (mFrameReadyMetadata == FrameReadyMetadata::LateFinish) {
-            if (!(mJankType.experimental() & JankType::SurfaceFlingerStuffing) ||
+            if (!(mJankType.value() & JankType::SurfaceFlingerStuffing) ||
                 mSurfaceFlingerActuals.presentTime - previousActualPresentTime >
                         mRefreshRate.getPeriodNsecs() + presentThreshold) {
                 // Classify CPU vs GPU if SF wasn't stuffed or if SF was stuffed but this frame
                 // was presented more than a vsync late.
                 if (mGpuFence != FenceTime::NO_FENCE) {
                     // If SF was in GPU composition, classify it as GPU deadline missed.
-                    mJankType.experimental() = JankType::SurfaceFlingerGpuDeadlineMissed;
+                    mJankType.value() = JankType::SurfaceFlingerGpuDeadlineMissed;
                 } else {
-                    mJankType.experimental() = JankType::SurfaceFlingerCpuDeadlineMissed;
+                    mJankType.value() = JankType::SurfaceFlingerCpuDeadlineMissed;
                 }
             }
         } else {
             // Finish time unknown
-            mJankType.experimental() = JankType::Unknown;
+            mJankType.value() = JankType::Unknown;
         }
     } else {
         // present time unknown, mark the first as none animating
-        mJankType.experimental() = JankType::NonAnimating;
+        mJankType.value() = JankType::NonAnimating;
     }
 
-    if (mJankType.experimental() != JankType::None && mDisplayState.modeChangeInProgress) {
-        mJankType.experimental() |= JankType::DisplayModeChangeInProgress;
+    if (mJankType.value() != JankType::None && mDisplayState.modeChangeInProgress) {
+        mJankType.value() |= JankType::DisplayModeChangeInProgress;
     }
 
-    if (mJankType.experimental() != JankType::None && mDisplayState.powerModeChangeInProgress) {
-        mJankType.experimental() = JankType::DisplayPowerModeChangeInProgress;
+    if (mJankType.value() != JankType::None && mDisplayState.powerModeChangeInProgress) {
+        mJankType.value() = JankType::DisplayPowerModeChangeInProgress;
     }
 }
 
@@ -1732,24 +1983,36 @@ void FrameTimeline::DisplayFrame::onPresent(nsecs_t signalTime,
     nsecs_t displayPresentJitter = 0;
     classifyJank(deadlineDelta, displayPresentJitter, previousPredictedPresentTime,
                  previousActualPresentTime);
-    const auto [score, severity] = calculateJankSeverity(mJankType.value(), mExpectedPresentDelta,
-                                                         mActualPresentDelta, mRenderRate);
+    const auto [score, severity] =
+            calculateJankSeverity(mJankType.value(), mExpectedPresentDelta, mActualPresentDelta,
+                                  mRenderRate, 0, false);
     mJankSeverity = severity;
     mJankScore = score;
 
     for (auto& surfaceFrame : mSurfaceFrames) {
-        surfaceFrame->onPresent(signalTime, mJankType.legacy(), mJankType.experimental(),
-                                mRefreshRate, mRenderRate, deadlineDelta, displayPresentJitter);
+        surfaceFrame->onPresent(signalTime, mJankType.legacy(), mJankType.value(), mRefreshRate,
+                                mRenderRate, deadlineDelta, displayPresentJitter, mDisplayState);
+        if (surfaceFrame->isLatchedUnsignaled() && mJankType.value() == JankType::None) {
+            mLatchedUnsignaledCount++;
+            mAddressableUnsignaledLatchCount++;
+        } else if (surfaceFrame->getLatchedFenceState() ==
+                   LatchedFenceState::DelayLatchFenceUnsignaled) {
+            const nsecs_t acquireFenceTime = surfaceFrame->getActuals().endTime;
+            if (signalTime - acquireFenceTime >= surfaceFrame->getRenderRate().getPeriodNsecs()) {
+                mAddressableUnsignaledLatchCount++;
+            }
+        }
     }
 }
 
 void FrameTimeline::DisplayFrame::onCommitNotComposited() {
     for (auto& surfaceFrame : mSurfaceFrames) {
-        surfaceFrame->onCommitNotComposited(mRefreshRate, mRenderRate);
+        surfaceFrame->onCommitNotComposited(mRefreshRate, mRenderRate, mDisplayState);
     }
 }
 
-void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+void FrameTimeline::DisplayFrame::tracePredictions(gui::Pid surfaceFlingerPid,
+                                                   bool useBootTimeClock,
                                                    bool filterFramesBeforeTraceStarts) const {
     int64_t expectedTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
@@ -1765,20 +2028,18 @@ void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, nsec
 
         auto packet = ctx.NewTracePacket();
         packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-        if (monoBootOffset > 0 &&
-            FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-            monoBootOffset =
-                    systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-        }
+        const nsecs_t monoBootOffset = useBootTimeClock
+                ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
-        auto* event = packet->set_frame_timeline_event();
+        FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
         auto* expectedDisplayFrameStartEvent = event->set_expected_display_frame_start();
 
         expectedDisplayFrameStartEvent->set_cookie(expectedTimelineCookie);
 
         expectedDisplayFrameStartEvent->set_token(mToken);
-        expectedDisplayFrameStartEvent->set_pid(surfaceFlingerPid);
+        expectedDisplayFrameStartEvent->set_pid(surfaceFlingerPid.val());
     });
 
     if (traced) {
@@ -1786,15 +2047,13 @@ void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, nsec
         FrameTimelineDataSource::Trace([&](FrameTimelineDataSource::TraceContext ctx) {
             auto packet = ctx.NewTracePacket();
             packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-            if (monoBootOffset > 0 &&
-                FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                monoBootOffset =
-                        systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-            }
+            const nsecs_t monoBootOffset = useBootTimeClock
+                    ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                    : 0;
             packet->set_timestamp(
                     static_cast<uint64_t>(mSurfaceFlingerPredictions.endTime + monoBootOffset));
 
-            auto* event = packet->set_frame_timeline_event();
+            FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
             auto* expectedDisplayFrameEndEvent = event->set_frame_end();
 
             expectedDisplayFrameEndEvent->set_cookie(expectedTimelineCookie);
@@ -1802,7 +2061,7 @@ void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, nsec
     }
 }
 
-void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+void FrameTimeline::DisplayFrame::addSkippedFrame(gui::Pid surfaceFlingerPid, bool useBootTimeClock,
                                                   nsecs_t previousPredictionPresentTime,
                                                   bool filterFramesBeforeTraceStarts) const {
     nsecs_t skippedFrameStartTime = 0, skippedFramePresentTime = 0;
@@ -1844,20 +2103,18 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, nsecs
 
             auto packet = ctx.NewTracePacket();
             packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-            if (monoBootOffset > 0 &&
-                FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                monoBootOffset =
-                        systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-            }
+            const nsecs_t monoBootOffset = useBootTimeClock
+                    ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                    : 0;
             packet->set_timestamp(static_cast<uint64_t>(skippedFrameStartTime + monoBootOffset));
 
-            auto* event = packet->set_frame_timeline_event();
+            FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
             auto* actualDisplayFrameStartEvent = event->set_actual_display_frame_start();
 
             actualDisplayFrameStartEvent->set_cookie(actualTimelineCookie);
 
             actualDisplayFrameStartEvent->set_token(0);
-            actualDisplayFrameStartEvent->set_pid(surfaceFlingerPid);
+            actualDisplayFrameStartEvent->set_pid(surfaceFlingerPid.val());
             actualDisplayFrameStartEvent->set_on_time_finish(mFrameReadyMetadata ==
                                                              FrameReadyMetadata::OnTimeFinish);
             actualDisplayFrameStartEvent->set_gpu_composition(false);
@@ -1869,6 +2126,8 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, nsecs
                     jankTypeBitmaskToProto(JankType::Dropped));
             actualDisplayFrameStartEvent->set_present_type_experimental(
                     FrameTimelineEvent::PRESENT_DROPPED);
+            actualDisplayFrameStartEvent->set_latched_unsignaled_count(0);
+            actualDisplayFrameStartEvent->set_addressable_unsignaled_latch_count(0);
         });
 
         if (traced) {
@@ -1876,15 +2135,13 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, nsecs
             FrameTimelineDataSource::Trace([&](FrameTimelineDataSource::TraceContext ctx) {
                 auto packet = ctx.NewTracePacket();
                 packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-                if (monoBootOffset > 0 &&
-                    FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                    monoBootOffset =
-                            systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-                }
+                const nsecs_t monoBootOffset = useBootTimeClock
+                        ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                        : 0;
                 packet->set_timestamp(
                         static_cast<uint64_t>(skippedFramePresentTime + monoBootOffset));
 
-                auto* event = packet->set_frame_timeline_event();
+                FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
                 auto* actualDisplayFrameEndEvent = event->set_frame_end();
 
                 actualDisplayFrameEndEvent->set_cookie(actualTimelineCookie);
@@ -1893,7 +2150,7 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, nsecs
     }
 }
 
-void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+void FrameTimeline::DisplayFrame::traceActuals(gui::Pid surfaceFlingerPid, bool useBootTimeClock,
                                                bool filterFramesBeforeTraceStarts) const {
     int64_t actualTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
@@ -1909,20 +2166,18 @@ void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, nsecs_t 
 
         auto packet = ctx.NewTracePacket();
         packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-        if (monoBootOffset > 0 &&
-            FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-            monoBootOffset =
-                    systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-        }
+        const nsecs_t monoBootOffset = useBootTimeClock
+                ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
-        auto* event = packet->set_frame_timeline_event();
+        FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
         auto* actualDisplayFrameStartEvent = event->set_actual_display_frame_start();
 
         actualDisplayFrameStartEvent->set_cookie(actualTimelineCookie);
 
         actualDisplayFrameStartEvent->set_token(mToken);
-        actualDisplayFrameStartEvent->set_pid(surfaceFlingerPid);
+        actualDisplayFrameStartEvent->set_pid(surfaceFlingerPid.val());
         actualDisplayFrameStartEvent->set_present_type(toProto(mFramePresentMetadata.value()));
         actualDisplayFrameStartEvent->set_on_time_finish(mFrameReadyMetadata ==
                                                          FrameReadyMetadata::OnTimeFinish);
@@ -1930,13 +2185,16 @@ void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, nsecs_t 
         actualDisplayFrameStartEvent->set_jank_type(jankTypeBitmaskToProto(mJankType.value()));
         actualDisplayFrameStartEvent->set_prediction_type(toProto(mPredictionState));
         actualDisplayFrameStartEvent->set_present_type_experimental(
-                toProto(mFramePresentMetadata.altValue()));
+                toProto(mFramePresentMetadata.legacy()));
         actualDisplayFrameStartEvent->set_jank_type_experimental(
-                jankTypeBitmaskToProto(mJankType.altValue()));
+                jankTypeBitmaskToProto(mJankType.legacy()));
         actualDisplayFrameStartEvent->set_present_delay_millis(mPresentDelay / 1e6f);
         actualDisplayFrameStartEvent->set_jank_debug_metadata(mJankDebugMetadata);
         actualDisplayFrameStartEvent->set_jank_severity_score(mJankScore);
         actualDisplayFrameStartEvent->set_jank_severity_type(toProto(mJankSeverity));
+        actualDisplayFrameStartEvent->set_latched_unsignaled_count(mLatchedUnsignaledCount);
+        actualDisplayFrameStartEvent->set_addressable_unsignaled_latch_count(
+                mAddressableUnsignaledLatchCount);
     });
 
     if (traced) {
@@ -1949,14 +2207,12 @@ void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, nsecs_t 
                 // this can happen when the display is off and we use a stale fence
                 presentTime = mSurfaceFlingerActuals.startTime + ms2ns(4);
             }
-            if (monoBootOffset > 0 &&
-                FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                monoBootOffset =
-                        systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-            }
+            const nsecs_t monoBootOffset = useBootTimeClock
+                    ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                    : 0;
             packet->set_timestamp(static_cast<uint64_t>(presentTime + monoBootOffset));
 
-            auto* event = packet->set_frame_timeline_event();
+            FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
             auto* actualDisplayFrameEndEvent = event->set_frame_end();
 
             actualDisplayFrameEndEvent->set_cookie(actualTimelineCookie);
@@ -1964,7 +2220,7 @@ void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, nsecs_t 
     }
 }
 
-nsecs_t FrameTimeline::DisplayFrame::trace(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+nsecs_t FrameTimeline::DisplayFrame::trace(gui::Pid surfaceFlingerPid, bool useBootTimeClock,
                                            nsecs_t previousPredictionPresentTime,
                                            bool filterFramesBeforeTraceStarts) const {
     const auto result = (mPredictionState == PredictionState::Valid)
@@ -1985,15 +2241,15 @@ nsecs_t FrameTimeline::DisplayFrame::trace(pid_t surfaceFlingerPid, nsecs_t mono
     if (mPredictionState == PredictionState::Valid) {
         // Expired and unknown predictions have zeroed timestamps. This cannot be used in any
         // meaningful way in a trace.
-        tracePredictions(surfaceFlingerPid, monoBootOffset, filterFramesBeforeTraceStarts);
+        tracePredictions(surfaceFlingerPid, useBootTimeClock, filterFramesBeforeTraceStarts);
     }
-    traceActuals(surfaceFlingerPid, monoBootOffset, filterFramesBeforeTraceStarts);
+    traceActuals(surfaceFlingerPid, useBootTimeClock, filterFramesBeforeTraceStarts);
 
     for (auto& surfaceFrame : mSurfaceFrames) {
-        surfaceFrame->trace(mToken, monoBootOffset, filterFramesBeforeTraceStarts);
+        surfaceFrame->trace(mToken, useBootTimeClock, filterFramesBeforeTraceStarts);
     }
 
-    addSkippedFrame(surfaceFlingerPid, monoBootOffset, previousPredictionPresentTime,
+    addSkippedFrame(surfaceFlingerPid, useBootTimeClock, previousPredictionPresentTime,
                     filterFramesBeforeTraceStarts);
     return result;
 }
@@ -2082,9 +2338,29 @@ void FrameTimeline::generateFrameStats(int32_t layer, size_t count, FrameStats* 
 }
 
 std::optional<size_t> FrameTimeline::getFirstSignalFenceIndex() const {
-    for (size_t i = 0; i < mPendingPresentFences.size(); i++) {
+    if (mPendingPresentFences.empty()) {
+        return {};
+    }
+
+    if (!FlagManager::getInstance().isolate_display_refresh()) {
+        for (size_t i = 0; i < mPendingPresentFences.size(); i++) {
+            const auto& [fence, _] = mPendingPresentFences[i];
+            if (fence && fence->getSignalTime() != Fence::SIGNAL_TIME_PENDING) {
+                return i;
+            }
+        }
+        return {};
+    }
+
+    const auto& [firstFence, _] = mPendingPresentFences.front();
+    if (!firstFence || !firstFence->isValid() ||
+        firstFence->getSignalTime() != Fence::SIGNAL_TIME_PENDING) {
+        return 0;
+    }
+
+    for (size_t i = 1; i < mPendingPresentFences.size(); i++) {
         const auto& [fence, _] = mPendingPresentFences[i];
-        if (fence && fence->getSignalTime() != Fence::SIGNAL_TIME_PENDING) {
+        if (fence && fence->isValid() && fence->getSignalTime() != Fence::SIGNAL_TIME_PENDING) {
             return i;
         }
     }
@@ -2098,12 +2374,6 @@ void FrameTimeline::flushPendingPresentFences() {
         return;
     }
 
-    // Perfetto is using boottime clock to void drifts when the device goes
-    // to suspend.
-    const auto monoBootOffset = mUseBootTimeClock
-            ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
-            : 0;
-
     // Present fences are expected to be signaled in order. Mark all the previous
     // pending fences as errors.
     for (size_t i = 0; i < firstSignaledFence.value(); i++) {
@@ -2113,8 +2383,9 @@ void FrameTimeline::flushPendingPresentFences() {
         displayFrame->onPresent(signalTime, mPreviousPredictionPresentTime,
                                 mPreviousActualPresentTime);
         mPreviousPredictionPresentTime =
-                displayFrame->trace(mSurfaceFlingerPid, monoBootOffset,
+                displayFrame->trace(mSurfaceFlingerPid, mUseBootTimeClock,
                                     mPreviousPredictionPresentTime, mFilterFramesBeforeTraceStarts);
+        mPreviousActualPresentTime = displayFrame->getActuals().presentTime;
         mPendingPresentFences.erase(mPendingPresentFences.begin());
     }
 
@@ -2133,9 +2404,9 @@ void FrameTimeline::flushPendingPresentFences() {
                                 mPreviousActualPresentTime);
 
         mPreviousPredictionPresentTime =
-                displayFrame->trace(mSurfaceFlingerPid, monoBootOffset,
+                displayFrame->trace(mSurfaceFlingerPid, mUseBootTimeClock,
                                     mPreviousPredictionPresentTime, mFilterFramesBeforeTraceStarts);
-        mPreviousActualPresentTime = signalTime;
+        mPreviousActualPresentTime = displayFrame->getActuals().presentTime;
 
         mPendingPresentFences.erase(mPendingPresentFences.begin() + static_cast<int>(i));
         --i;
@@ -2214,6 +2485,8 @@ void FrameTimeline::DisplayFrame::dump(std::string& result, nsecs_t baseTime) co
     StringAppendF(&result, "Present delta %% refreshrate: %10f\n",
                   std::chrono::duration<double, Period>(deltaToVsync).count());
     StringAppendF(&result, "Jank Debug Metadata: %10f\n", mJankDebugMetadata);
+    StringAppendF(&result, "Latched Unsignaled: %u\n", mLatchedUnsignaledCount);
+    StringAppendF(&result, "Addressable Unsignaled Latch: %u\n", mAddressableUnsignaledLatchCount);
     dumpTable<Period>(result, mSurfaceFlingerPredictions, mSurfaceFlingerActuals, "",
                       mPredictionState, baseTime);
     StringAppendF(&result, "\n");

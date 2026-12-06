@@ -39,7 +39,8 @@ public:
      * @param processStatsLocked A function used to process the aggregated BinderCallData
      *     from completed 1-second windows.
      */
-    void addCallStatsLocked(BinderCallData&& callData, const aggregateStatsFn& processStatsLocked) {
+    void addCallStatsLocked(BinderCallData&& callData, const aggregateStatsFn& processStatsLocked,
+                            BinderDroppedStats* droppedStats = nullptr) {
         const int64_t callSec = callData.endTimeNanos / kNanoSecondsPerSec;
 
         // Advance the time window and process older stats if the callData is for a future second.
@@ -57,16 +58,30 @@ public:
         }
 
         // Add the callData to the appropriate buffer if there's space.
+        std::vector<BinderCallData>* targetBuffer = nullptr;
         if (callSec == currentSecond) {
-            if (currentSecondCalls.size() < kMaxBinderCallsBufferSize) {
-                currentSecondCalls.emplace_back(std::move(callData));
-            }
+            targetBuffer = &currentSecondCalls;
         } else if (callSec == currentSecond - 1) {
-            if (previousSecondCalls.size() < kMaxBinderCallsBufferSize) {
-                previousSecondCalls.emplace_back(std::move(callData));
-            }
+            targetBuffer = &previousSecondCalls;
         }
-        // Data older than `currentSecond - 1` is implicitly discarded.
+
+        // Data older than `currentSecond - 1` is discarded.
+        if (targetBuffer == nullptr) [[unlikely]] {
+            if (droppedStats) {
+                increment_or_wrap_around(droppedStats->delayedStatCount, 1);
+            }
+            return;
+        }
+
+        if (targetBuffer->size() >= kMaxBinderCallsBufferSize) [[unlikely]] {
+            if (droppedStats) {
+                increment_or_wrap_around(droppedStats->bufferFullCount, 1);
+            }
+            return;
+        }
+
+        targetBuffer->emplace_back(std::move(callData));
+        return;
     }
 
 private:

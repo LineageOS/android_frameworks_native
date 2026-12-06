@@ -18,6 +18,7 @@
 #include <MapperHelpers.h>
 #include <fuzzer/FuzzedDataProvider.h>
 #include <input/InputDevice.h>
+#include <bitset>
 #include <chrono>
 #include <thread>
 
@@ -81,6 +82,10 @@ public:
     bool hasKeys(DeviceId deviceId, uint32_t sourceMask, const std::vector<int32_t>& keyCodes,
                  uint8_t* outFlags) {
         return reader->hasKeys(deviceId, sourceMask, keyCodes, outFlags);
+    }
+
+    std::bitset<32> getSupportedButtons(DeviceId deviceId, uint32_t sourceMask) const override {
+        return reader->getSupportedButtons(deviceId, sourceMask);
     }
 
     void requestRefreshConfiguration(ConfigurationChanges changes) {
@@ -182,8 +187,20 @@ public:
 
     void notifyMouseCursorFadedOnTyping() override { reader->notifyMouseCursorFadedOnTyping(); }
 
+    void setInputMethodConnectionIsActive(bool isActive) override {
+        reader->setInputMethodConnectionIsActive(isActive);
+    }
+
     bool setKernelWakeEnabled(DeviceId deviceId, bool enabled) override {
         return reader->setKernelWakeEnabled(deviceId, enabled);
+    }
+
+    std::optional<int64_t> getKernelWakeupEventCount(DeviceId deviceId) const override {
+        return reader->getKernelWakeupEventCount(deviceId);
+    }
+
+    void onDisplayTopologyChanged(DisplayTopologyGraph&& topology) override {
+        reader->onDisplayTopologyChanged(std::move(topology));
     }
 
 private:

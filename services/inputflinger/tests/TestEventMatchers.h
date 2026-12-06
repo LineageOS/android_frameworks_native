@@ -135,8 +135,7 @@ public:
                       << MotionEvent::actionToString(args.action);
             return false;
         }
-        if (args.action == AMOTION_EVENT_ACTION_CANCEL &&
-            (args.flags & AMOTION_EVENT_FLAG_CANCELED) == 0) {
+        if (args.action == AMOTION_EVENT_ACTION_CANCEL && !args.flags.test(MotionFlag::CANCELED)) {
             *listener << "event with CANCEL action is missing FLAG_CANCELED";
             return false;
         }
@@ -306,7 +305,7 @@ public:
     explicit WithMotionFlagsMatcher(ftl::Flags<MotionFlag> flags) : mFlags(flags) {}
 
     bool MatchAndExplain(const NotifyMotionArgs& args, std::ostream*) const {
-        return mFlags == ftl::Flags<MotionFlag>(args.flags);
+        return mFlags == args.flags;
     }
 
     bool MatchAndExplain(const MotionEvent& event, std::ostream*) const {
@@ -773,12 +772,39 @@ inline WithPointerIdMatcher WithPointerId(size_t index, int32_t pointerId) {
     return WithPointerIdMatcher(index, pointerId);
 }
 
-MATCHER_P2(WithCursorPosition, x, y, "InputEvent with specified cursor position") {
-    const auto argX = arg.xCursorPosition;
-    const auto argY = arg.yCursorPosition;
-    *result_listener << "expected cursor position (" << x << ", " << y << "), but got (" << argX
-                     << ", " << argY << ")";
-    return (isnan(x) ? isnan(argX) : x == argX) && (isnan(y) ? isnan(argY) : y == argY);
+class WithCursorPositionMatcher {
+public:
+    using is_gtest_matcher = void;
+    explicit WithCursorPositionMatcher(float x, float y) : mX(x), mY(y) {}
+
+    bool MatchAndExplain(const NotifyMotionArgs& args, std::ostream* os) const {
+        return matchAndExplainCoords(args.xCursorPosition, args.yCursorPosition, os);
+    }
+
+    bool MatchAndExplain(const MotionEvent& event, std::ostream* os) const {
+        return matchAndExplainCoords(event.getXCursorPosition(), event.getYCursorPosition(), os);
+    }
+
+    void DescribeTo(std::ostream* os) const {
+        *os << "with cursor position (" << mX << ", " << mY << ")";
+    }
+
+    void DescribeNegationTo(std::ostream* os) const { *os << "wrong cursor position"; }
+
+private:
+    const float mX;
+    const float mY;
+
+    bool matchAndExplainCoords(float argX, float argY, std::ostream* os) const {
+        *os << "expected cursor position (" << mX << ", " << mY << "), but got (" << argX << ", "
+            << argY << ")";
+        return (std::isnan(mX) ? std::isnan(argX) : mX == argX) &&
+                (std::isnan(mY) ? std::isnan(argY) : mY == argY);
+    }
+};
+
+inline WithCursorPositionMatcher WithCursorPosition(float x, float y) {
+    return WithCursorPositionMatcher(x, y);
 }
 
 /// Relative motion matcher
@@ -878,6 +904,73 @@ inline WithRelativeMotionMatcher WithRelativeMotion(float relX, float relY) {
 inline WithRelativeMotionMatcher WithPointerRelativeMotion(size_t pointerIndex, float relX,
                                                            float relY) {
     return WithRelativeMotionMatcher(pointerIndex, relX, relY);
+}
+
+class WithDragExitingMatcher {
+public:
+    using is_gtest_matcher = void;
+    explicit WithDragExitingMatcher(bool expected) : mExpected(expected) {}
+    bool MatchAndExplain(const DragEvent& event, testing::MatchResultListener* listener) const {
+        if (event.isExiting() != mExpected) {
+            *listener << "expected isExiting to be " << mExpected << " but got "
+                      << event.isExiting();
+            return false;
+        }
+        return true;
+    }
+    void DescribeTo(std::ostream* os) const { *os << "isExiting is " << mExpected; }
+    void DescribeNegationTo(std::ostream* os) const { *os << "isExiting is not " << mExpected; }
+
+private:
+    const bool mExpected;
+};
+inline WithDragExitingMatcher WithDragExiting(bool expected) {
+    return WithDragExitingMatcher(expected);
+}
+
+class WithDragCoordsMatcher {
+public:
+    using is_gtest_matcher = void;
+    explicit WithDragCoordsMatcher(float x, float y) : mX(x), mY(y) {}
+    bool MatchAndExplain(const DragEvent& event, testing::MatchResultListener* listener) const {
+        if (std::abs(event.getX() - mX) > 0.001f || std::abs(event.getY() - mY) > 0.001f) {
+            *listener << "expected coords (" << mX << ", " << mY << ") but got (" << event.getX()
+                      << ", " << event.getY() << ")";
+            return false;
+        }
+        return true;
+    }
+    void DescribeTo(std::ostream* os) const { *os << "coords are (" << mX << ", " << mY << ")"; }
+    void DescribeNegationTo(std::ostream* os) const {
+        *os << "coords are not (" << mX << ", " << mY << ")";
+    }
+
+private:
+    const float mX, mY;
+};
+inline WithDragCoordsMatcher WithDragCoords(float x, float y) {
+    return WithDragCoordsMatcher(x, y);
+}
+
+class WithDragMetaStateMatcher {
+public:
+    using is_gtest_matcher = void;
+    explicit WithDragMetaStateMatcher(int32_t expected) : mExpected(expected) {}
+    bool MatchAndExplain(const DragEvent& event, testing::MatchResultListener* listener) const {
+        if (event.getMetaState() != mExpected) {
+            *listener << "expected metaState " << mExpected << " but got " << event.getMetaState();
+            return false;
+        }
+        return true;
+    }
+    void DescribeTo(std::ostream* os) const { *os << "metaState is " << mExpected; }
+    void DescribeNegationTo(std::ostream* os) const { *os << "metaState is not " << mExpected; }
+
+private:
+    const int32_t mExpected;
+};
+inline WithDragMetaStateMatcher WithDragMetaState(int32_t expected) {
+    return WithDragMetaStateMatcher(expected);
 }
 
 MATCHER_P3(WithGestureOffset, dx, dy, epsilon,
@@ -1003,9 +1096,17 @@ MATCHER_P(WithMotionClassification, classification,
     return arg.classification == classification;
 }
 
+inline int32_t getButtonState(const NotifyMotionArgs& args) {
+    return args.buttonState;
+}
+inline int32_t getButtonState(const MotionEvent& event) {
+    return event.getButtonState();
+}
+
 MATCHER_P(WithButtonState, buttons, "InputEvent with specified button state") {
-    *result_listener << "expected button state " << buttons << ", but got " << arg.buttonState;
-    return arg.buttonState == buttons;
+    const int32_t buttonState = getButtonState(arg);
+    *result_listener << "expected button state " << buttons << ", but got " << buttonState;
+    return buttonState == buttons;
 }
 
 MATCHER_P(WithMetaState, metaState, "InputEvent with specified meta state") {
@@ -1014,10 +1115,18 @@ MATCHER_P(WithMetaState, metaState, "InputEvent with specified meta state") {
     return arg.metaState == metaState;
 }
 
+inline int32_t getActionButton(const NotifyMotionArgs& args) {
+    return args.actionButton;
+}
+inline int32_t getActionButton(const MotionEvent& event) {
+    return event.getActionButton();
+}
+
 MATCHER_P(WithActionButton, actionButton, "InputEvent with specified action button") {
+    const int32_t argActionButton = getActionButton(arg);
     *result_listener << "expected action button " << actionButton << ", but got "
-                     << arg.actionButton;
-    return arg.actionButton == actionButton;
+                     << argActionButton;
+    return argActionButton == actionButton;
 }
 
 MATCHER_P(WithEventTime, eventTime, "InputEvent with specified eventTime") {
@@ -1042,9 +1151,9 @@ MATCHER_P2(WithPrecision, xPrecision, yPrecision, "MotionEvent with specified pr
 }
 
 MATCHER_P(WithPolicyFlags, policyFlags, "InputEvent with specified policy flags") {
-    *result_listener << "expected policy flags 0x" << std::hex << policyFlags << ", but got 0x"
-                     << arg.policyFlags;
-    return arg.policyFlags == static_cast<uint32_t>(policyFlags);
+    *result_listener << "expected policy flags " << ftl::Flags<PolicyFlag>(policyFlags).string()
+                     << ", but got " << arg.policyFlags.string();
+    return arg.policyFlags == ftl::Flags<PolicyFlag>(policyFlags);
 }
 
 MATCHER_P(WithSwitchValues, switchValues, "NotifySwitchArgs with specified switchValues") {

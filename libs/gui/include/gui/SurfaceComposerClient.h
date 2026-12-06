@@ -19,17 +19,21 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#include <set>
+#include <ftl/small_map.h>
+#include <ftl/small_set.h>
+#include <span>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include <android-base/result.h>
 #include <binder/IBinder.h>
 
 #include <utils/Errors.h>
-#include <utils/RefBase.h>
 #include <utils/Mutex.h>
+#include <utils/RefBase.h>
 #include <utils/Singleton.h>
 #include <utils/SortedVector.h>
 #include <utils/threads.h>
@@ -46,15 +50,14 @@
 #include <ui/StaticDisplayInfo.h>
 
 #include <android/gui/BnJankListener.h>
+#include <android/gui/IDisplayEventListener.h>
 #include <android/gui/ISurfaceComposerClient.h>
 #include <android/gui/RegionSamplingDescriptor.h>
 #include <android/gui/TransactionBarrier.h>
 
 #include <gui/BufferReleaseChannel.h>
-#include <gui/CpuConsumer.h>
 #include <gui/ISurfaceComposer.h>
 #include <gui/ITransactionCompletedListener.h>
-#include <gui/LayerState.h>
 #include <gui/SurfaceControl.h>
 #include <gui/TransactionState.h>
 #include <gui/WindowInfosListenerReporter.h>
@@ -65,7 +68,9 @@
 namespace android {
 
 class HdrCapabilities;
+#if !COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_SURFACECOMPOSER)
 class IGraphicBufferProducer;
+#endif
 class ITunnelModeEnabledListener;
 class Region;
 class Surface;
@@ -179,8 +184,9 @@ public:
     static status_t getActiveDisplayMode(const sp<IBinder>& display, ui::DisplayMode*);
 
     // Sets the mode specifications for multiple displays, to be applied atomically.
-    static status_t setDesiredDisplayModeSpecs(const sp<IBinder>& applyToken,
-                                               const std::vector<gui::DisplayModeSpecs>&);
+    static status_t setDesiredDisplayModeSpecs(
+            const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>&,
+            gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*);
     // Gets the mode specifications for the display.
     static status_t getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
                                                gui::DisplayModeSpecs*);
@@ -262,6 +268,18 @@ public:
      */
     static bool getProtectedContentSupport();
 
+    /*
+     * Gets whether SurfaceFlinger has Graphite rendering enabled.
+     */
+    static bool isGraphiteEnabled();
+
+    /*
+     * Gets whether the device supports atomic multi-display mode sets.
+     * If this returns false, the clients should send only single display mode specs at a time.
+     * @see setDesiredDisplayModeSpecs
+     */
+    static bool getMultiDisplayModeSetSupport();
+
     /**
      * Gets the context priority of surface flinger's render engine.
      */
@@ -316,6 +334,8 @@ public:
                                       const std::string& shaderString);
 
     static void unregisterShader(const sp<IBinder> shader);
+
+    static status_t traverseFocusGroup(android::os::FocusDirection direction);
 
     /*
      * Sends a power boost to the composer. This function is asynchronous.
@@ -436,6 +456,7 @@ public:
                                             bool optimizeForPower = true,
                                             const std::string& uniqueId = kEmpty,
                                             uid_t ownerUid = gui::Uid::INVALID.val(),
+                                            bool includeContentFromAllUids = true,
                                             float requestedRefreshRate = 0);
 
     static status_t destroyVirtualDisplay(const sp<IBinder>& displayToken);
@@ -443,6 +464,7 @@ public:
     static std::vector<PhysicalDisplayId> getPhysicalDisplayIds();
 
     static sp<IBinder> getPhysicalDisplayToken(PhysicalDisplayId displayId);
+    static int getPhysicalDisplayPresentCount(const sp<IBinder>& displayToken);
 
     // Returns StalledTransactionInfo if a transaction from the provided pid has not been applied
     // due to an unsignaled fence.
@@ -469,10 +491,10 @@ public:
     struct CallbackInfo {
         // All the callbacks that have been requested for a TransactionCompletedListener in the
         // Transaction
-        std::unordered_set<CallbackId, CallbackIdHash> callbackIds;
+        ftl::SmallSet<CallbackId, 2> callbackIds;
         // All the SurfaceControls that have been modified in this TransactionCompletedListener's
         // process that require a callback if there is one or more callbackIds set.
-        std::unordered_set<sp<SurfaceControl>, SCHash> surfaceControls;
+        ftl::SmallSet<sp<SurfaceControl>, 2> surfaceControls;
     };
 
     struct PresentationCallbackRAII : public RefBase {
@@ -484,6 +506,7 @@ public:
 
     class Transaction : public Parcelable {
     private:
+        friend class BLASTBufferQueueTestHelper;
         static sp<IBinder> sApplyToken;
         static std::mutex sApplyTokenMutex;
         void releaseBufferIfOverwriting(const layer_state_t& state);
@@ -496,7 +519,7 @@ public:
 
     protected:
         TransactionState mState;
-        std::unordered_map<sp<ITransactionCompletedListener>, CallbackInfo, TCLHash>
+        ftl::SmallMap<sp<ITransactionCompletedListener>, CallbackInfo, 2>
                 mListenerCallbacks;
 
         // Indicates that the Transaction may contain buffers that should be cached. The reason this
@@ -523,11 +546,30 @@ public:
         virtual ~Transaction() = default;
         Transaction(Transaction const& other);
 
+        // The *WithoutPresence variants of the below functions are used to align the native
+        // parcelization behavior with the Java behavior.
+        //
+        // When Java SurfaceControl.Transaction is parceled, it first writes a presence flag (1 for
+        // present, 0 for absent) based on whether its native pointer is set or not. Similarly the
+        // Java unparcelization logic looks for this presence flag before unparceling the rest of
+        // the transaction. In contrast, native SurfaceComposerClient::Transactions were
+        // historically [un]parceled as if they were always present and therefore didn't store any
+        // presence flag in the parcel.
+        //
+        // To allow interoperabîlity between the Java and native transaction parcelization, the
+        // native parcelization logic was updated to also store a presence flag (which is always
+        // true when parceling a SurfaceComposerClient::Transaction). However, since the
+        // SurfaceControl JNI code calls into the native parcelization logic *after* handling the
+        // presence flag in Java, it is necessary to have variants of these functions that do not
+        // read/write the presence flag to avoid processing it twice.
+
         // Factory method that creates a new Transaction instance from the parcel.
-        static std::unique_ptr<Transaction> createFromParcel(const Parcel* parcel);
+        static std::unique_ptr<Transaction> createFromParcelWithoutPresence(const Parcel* parcel);
 
         status_t writeToParcel(Parcel* parcel) const override;
+        status_t writeToParcelWithoutPresence(Parcel* parcel) const;
         status_t readFromParcel(const Parcel* parcel) override;
+        status_t readFromParcelWithoutPresence(const Parcel* parcel);
 
         // Clears the contents of the transaction without applying it.
         void clear();
@@ -536,9 +578,14 @@ public:
         // The id is updated every time the transaction is applied.
         uint64_t getId();
 
+        // Sets the focus group ID for the surface, grouping it with other windows for focus
+        // navigation.
+        Transaction& setFocusGroup(const sp<SurfaceControl>& sc, int32_t focusGroup);
+
         std::vector<uint64_t> getMergedTransactionIds();
 
         status_t apply(bool synchronous = false, bool oneWay = false);
+        Transaction& addOoprTransaction(const gui::OoprTransaction& transaction);
         // Merge another transaction in to this one, clearing other
         // as if it had been applied.
         Transaction& merge(Transaction&& other);
@@ -568,6 +615,11 @@ public:
         Transaction& setRoundedCornerOpt(const sp<SurfaceControl>& sc, bool enable);
         Transaction& setTransparentRegionHint(const sp<SurfaceControl>& sc,
                 const Region& transparentRegion);
+        // Sets the list of surface controls whose transparent regions should be
+        // verified.
+        Transaction& setSurfaceControlsToVerifyTransparency(
+                const sp<SurfaceControl>& sc,
+                const std::vector<TransparencyVerificationRequest>& requests);
         Transaction& setDimmingEnabled(const sp<SurfaceControl>& sc, bool dimmingEnabled);
         Transaction& setAlpha(const sp<SurfaceControl>& sc,
                 float alpha);
@@ -585,6 +637,8 @@ public:
                                                 const FloatRect& crop);
         Transaction& setBackgroundBlurRadius(const sp<SurfaceControl>& sc,
                                              int backgroundBlurRadius);
+        Transaction& setBlurThrottlingTargetFps(const sp<SurfaceControl>& sc,
+                                                int blurThrottlingTargetFps);
         Transaction& setBackgroundBlurScale(const sp<SurfaceControl>& sc,
                                              float backgroundBlurScale);
         Transaction& setBlurRegions(const sp<SurfaceControl>& sc,
@@ -594,6 +648,9 @@ public:
 
         /// Reparents the current layer to the new parent handle. The new parent must not be null.
         Transaction& reparent(const sp<SurfaceControl>& sc, const sp<SurfaceControl>& newParent);
+
+        // Reparents to null if the process dies
+        Transaction& reparentOnBinderDeath(const sp<SurfaceControl>& sc, sp<IBinder> token);
 
         Transaction& setColor(const sp<SurfaceControl>& sc, const half3& color);
 
@@ -668,6 +725,12 @@ public:
 
         Transaction& addTransactionCommittedCallback(
                 TransactionCompletedCallbackTakesContext callback, void* callbackContext);
+
+        Transaction& takeScreenshot(const DisplayCaptureArgs& captureArgs,
+                                    const sp<IScreenCaptureListener>& listener);
+
+        Transaction& takeScreenshot(const LayerCaptureArgs& captureArgs,
+                                    const sp<IScreenCaptureListener>& listener);
 
         /**
          * Set a callback to receive feedback about the presentation of a layer.
@@ -873,7 +936,7 @@ public:
          *
          * When a RenderCommandBuffer is drawn, it may contain commands that reference these
          * resources by their unique IDs. SurfaceFlinger uses the provided token to look up the
-         * corresponding RenderResourceCache, which contains the actual resource data (e.g.,
+         * corresponding OoprServerCache, which contains the actual resource data (e.g.,
          * the GraphicBuffer). This allows for efficient, cross-process rendering without needing
          * to serialize the entire resource with each command.
          *
@@ -882,11 +945,10 @@ public:
          * the associated resource cache.
          *
          * @param sc The SurfaceControl for the layer to which the token will be applied.
-         * @param token A binder token that uniquely identifies the client's RenderResourceCache.
+         * @param token A binder token that uniquely identifies the client's OoprServerCache.
          * @return A reference to the Transaction object for chaining calls.
          *
          * @see registerGraphicBuffers
-         * @see unregisterGraphicBuffers
          * @see setRenderCommandBuffer
          */
         Transaction& setRenderResourceToken(const sp<SurfaceControl>& sc, const sp<IBinder>& token);
@@ -911,14 +973,18 @@ public:
 
         status_t setDisplaySurface(const sp<IBinder>& token, const sp<Surface>& surface);
 
+#if !COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_SURFACECOMPOSER)
         status_t setDisplaySurface(const sp<IBinder>& token,
                                    const sp<IGraphicBufferProducer>& bufferProducer)
                 __attribute__((deprecated(
                         "Use setDisplaySurface(const sp<IBinder>&, const sp<Surface>&) instead.")));
+#endif
 
         void setDisplayLayerStack(const sp<IBinder>& token, ui::LayerStack);
 
         void setDisplayFlags(const sp<IBinder>& token, uint32_t flags);
+
+        void setDisplayExclusionMask(const sp<IBinder>& token, uint32_t mask);
 
         /* setDisplayProjection() defines the projection of layer stacks
          * to a given display.
@@ -953,6 +1019,11 @@ public:
         void enableDebugLogCallPoints();
         Transaction& setCompositionFilterFlag(const sp<SurfaceControl>& sc,
                                               uint32_t compositionFilterFlag);
+
+        // Functions to enable AIDL parcelization
+        std::string toString() const;
+        bool operator==(const Transaction& other) const;
+        bool operator<(const Transaction& other) const;
     };
 
     status_t clearLayerFrameStats(const sp<IBinder>& token) const;
@@ -996,6 +1067,9 @@ public:
             const sp<gui::ITunnelModeEnabledListener>& listener);
     static status_t removeTunnelModeEnabledListener(
             const sp<gui::ITunnelModeEnabledListener>& listener);
+
+    static status_t addDisplayEventListener(const sp<gui::IDisplayEventListener>& listener);
+    static status_t removeDisplayEventListener(const sp<gui::IDisplayEventListener>& listener);
 
     android::base::Result<gui::WindowInfosUpdate> addWindowInfosListener(
             sp<gui::WindowInfosListener> windowInfosListener);
@@ -1147,8 +1221,8 @@ protected:
 
     std::unordered_map<CallbackId, CallbackTranslation, CallbackIdHash> mCallbacks
             GUARDED_BY(mMutex);
-    std::unordered_map<ReleaseCallbackId, ReleaseBufferCallback, ReleaseBufferCallbackIdHash>
-            mReleaseBufferCallbacks GUARDED_BY(mMutex);
+    std::vector<std::pair<ReleaseCallbackId, ReleaseBufferCallback>> mReleaseBufferCallbacks
+            GUARDED_BY(mMutex);
 
     // This is protected by mSurfaceStatsListenerMutex, but GUARDED_BY isn't supported for
     // std::recursive_mutex
@@ -1166,13 +1240,12 @@ public:
 
     CallbackId addCallbackFunction(
             const TransactionCompletedCallback& callbackFunction,
-            const std::unordered_set<sp<SurfaceControl>, SurfaceComposerClient::SCHash>&
-                    surfaceControls,
+            std::span<const sp<SurfaceControl>> surfaceControls,
             CallbackId::Type callbackType);
 
     void addSurfaceControlToCallbacks(
             const sp<SurfaceControl>& surfaceControl,
-            const std::unordered_set<CallbackId, CallbackIdHash>& callbackIds);
+            std::span<const CallbackId> callbackIds);
 
     void addQueueStallListener(std::function<void(const std::string&)> stallListener, void* id);
     void removeQueueStallListener(void *id);
@@ -1203,7 +1276,8 @@ public:
     void onTrustedPresentationChanged(int id, bool presentedWithinThresholds) override;
 
 private:
-    ReleaseBufferCallback popReleaseBufferCallbackLocked(const ReleaseCallbackId&) REQUIRES(mMutex);
+    std::vector<ReleaseBufferCallback> popReleaseBufferCallbackLocked(const ReleaseCallbackId&)
+            REQUIRES(mMutex);
     static sp<TransactionCompletedListener> sInstance;
 };
 

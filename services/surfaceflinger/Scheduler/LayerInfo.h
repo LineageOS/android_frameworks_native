@@ -217,6 +217,7 @@ public:
     ui::Transform getTransform() const;
     RefreshRateSelector* getRefreshRateSelector() const;
     LayerFilter getLayerFilter() const;
+    std::vector<LayerFilter> getCloneFilters() const;
 
     // Returns a C string for tracing a vote
     const char* getTraceTag(LayerHistory::LayerVoteType type) const;
@@ -382,6 +383,7 @@ struct LayerProps {
     bool isSmallDirty = false;
     bool isFrontBuffered = false;
     RefreshRateSelector* refreshRateSelector = nullptr;
+    std::vector<LayerFilter> clones;
 };
 
 } // namespace scheduler

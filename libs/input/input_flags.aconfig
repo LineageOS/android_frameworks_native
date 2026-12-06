@@ -43,13 +43,6 @@ flag {
 }
 
 flag {
-  name: "enable_multi_device_input"
-  namespace: "input"
-  description: "Set to true to enable multi-device input: touch and stylus can be active at the same time, but in different windows"
-  bug: "211379801"
-}
-
-flag {
   name: "deprecate_split_touch_apis"
   namespace: "input"
   description: "Deprecate all public APIs related to split touch because now all windows behave as if split touch is permanently enabled and there's no way for a window to disable split touch."
@@ -79,21 +72,6 @@ flag {
 }
 
 flag {
-  name: "rate_limit_user_activity_poke_in_dispatcher"
-  namespace: "input"
-  description: "Move user-activity poke rate-limiting from PowerManagerService to InputDispatcher."
-  bug: "320499729"
-}
-
-flag {
-  name: "input_device_view_behavior_api"
-  is_exported: true
-  namespace: "input"
-  description: "Controls the API to provide InputDevice view behavior."
-  bug: "246946631"
-}
-
-flag {
   name: "input_device_primary_directional_motion_axis_api"
   is_exported: true
   namespace: "input"
@@ -101,13 +79,6 @@ flag {
   bug: "441964225"
 }
 
-flag {
-  name: "enable_prediction_pruning_via_jerk_thresholding"
-  namespace: "input"
-  description: "Enable prediction pruning based on jerk thresholds."
-  bug: "266747654"
-  is_fixed_read_only: true
-}
 
 flag {
   name: "device_associations"
@@ -124,6 +95,24 @@ flag {
 }
 
 flag {
+  name: "stop_sending_device_reset"
+  namespace: "input"
+  description: "Stop sending device reset from InputReader and other InputListener stages"
+  bug: "308677868"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
+  name: "enable_axis_twist"
+  is_exported: true
+  namespace: "input"
+  description: "Enables the AXIS_TWIST API for stylus barrel rotation/twist."
+  bug: "532970603"
+}
+
+flag {
   name: "show_pointers_for_partial_screenshare"
   namespace: "input"
   description: "Show touch and pointer indicators when mirroring a single task"
@@ -131,38 +120,10 @@ flag {
 }
 
 flag {
-  name: "enable_per_device_input_latency_metrics"
-  namespace: "input"
-  description: "Capture input latency metrics on a per device granular level using histograms."
-  bug: "270049345"
-}
-
-flag {
   name: "collect_palm_rejection_quality_metrics"
   namespace: "input"
   description: "Collect quality metrics on framework palm rejection."
   bug: "341717757"
-}
-
-
-flag {
-  name: "enable_alphabetic_keyboard_wake"
-  namespace: "input"
-  description: "Enable wake from alphabetic keyboards."
-  bug: "352856881"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-}
-
-flag {
-  name: "prevent_merging_input_pointer_devices"
-  namespace: "desktop_input"
-  description: "Prevent merging input sub-devices that provide pointer input streams"
-  bug: "389689566"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
 }
 
 flag {
@@ -191,8 +152,128 @@ flag {
 }
 
 flag {
+  name: "only_reconfigure_merged_devices_once"
+  namespace: "input"
+  description: "When a logical input device is made up of multiple evdev devices, only reconfigure it once for every configuration change."
+  bug: "498944296"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
     name: "enable_anr_warning_callback_input_dispatcher"
     namespace: "system_performance"
     description: "Enables a callback that warns an application when it is at risk of an ANR for input dispatcher."
     bug: "481062299"
 }
+
+flag {
+  name: "fix_mouse_pointer_capture_consistency"
+  namespace: "input"
+  description: "Make event streams consistent when a mouse is captured with one or more buttons pressed"
+  bug: "496317605"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
+  name: "cancel_touches_on_topology_change"
+  namespace: "input"
+  description: "Cancel all active touch and drag gestures on affected displays when display topology changes"
+  bug: "496774641"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
+  name: "migrate_to_new_input_consumer"
+  namespace: "input"
+  description: "Migrate InputEventReceiver to new InputConsumer."
+  bug: "440008217"
+}
+
+flag {
+  name: "enable_read_input_device_wakeup_event_count"
+  namespace: "input"
+  description: "Enables internal api for reading input device wakeup event_count."
+  bug: "378512640"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
+  name: "dispatch_touch_mode_to_visible_windows_only"
+  namespace: "input"
+  description: "Only dispatch touch mode events to visible windows. This includes dispatching the current touch mode to windows when they become visible."
+  bug: "442652585"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
+  name: "enforce_dispose_before_finalize"
+  namespace: "input"
+  description: "This enforces that dispose has been called on the InputEventReceiver prior to finalizing"
+  bug: "517962602"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
+  name: "enable_host_controlled_touchpad_haptics"
+  namespace: "input"
+  description: "Enables host-controlled mode for haptic touchpads. When true, the OS (inputflinger and libchrome-gestures) will manage click detection and trigger haptic feedback, overriding the firmware's default automatic haptic behavior."
+  bug: "524183026"
+}
+
+flag {
+    name: "enable_click_intensity_slider"
+    namespace: "input"
+    description: "Enables a slider in Settings to control the click intensity of haptic feedback."
+    bug: "528363306"
+}
+
+flag {
+  name: "prevent_eventhub_iterator_invalidation"
+  namespace: "input"
+  description: "Prevent iterator invalidation in EventHub when reopening devices."
+  bug: "514734916"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
+  name: "swap_volume_keys"
+  namespace: "input"
+  description: "Enables swapping volume keys based on orientation."
+  bug: "500186640"
+}
+
+flag {
+  name: "enable_libgestures_event_tracing"
+  namespace: "input"
+  description: "Enable Perfetto tracing for libgestures events"
+  bug: "394861376"
+}
+
+flag {
+    name: "enable_gamepad_mouse"
+    namespace: "input"
+    description: "Enable gamepad mouse feature, allowing the use of a gamepad as a mouse"
+    bug: "332537925"
+}
+
+flag {
+  name: "enable_input_jank_tracker"
+  namespace: "input"
+  description: "Enable touch and input jank tracking in libinput and FrameTimeline"
+  bug: "469937491"
+}
+

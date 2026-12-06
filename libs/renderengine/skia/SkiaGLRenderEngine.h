@@ -63,9 +63,13 @@ protected:
     bool supportsFastRotatedClipRRectAA() const override;
     bool supportsProtectedContentImpl() const override;
     bool useProtectedContextImpl(GrProtected isProtected) override;
-    void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd) override;
-    base::unique_fd flushAndSubmit(SkiaGpuContext* context, sk_sp<SkSurface> dstSurface) override;
-    void appendBackendSpecificInfoToDump(std::string& result) override;
+    void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                       const ftl::Flags<DrawingOptions> /*options*/) override;
+    base::expected<base::unique_fd, status_t> flushAndSubmit(
+            SkiaGpuContext* context, const std::string& outputName,
+            const ftl::Flags<DrawingOptions> /*options*/) override;
+    void appendBackendSpecificInfoToDump(std::string& result,
+                                         ftl::Flags<DumpOptions> /*options*/) override;
 
 private:
     SkiaGLRenderEngine(const RenderEngineCreationArgs& args, EGLDisplay display, EGLContext ctxt,

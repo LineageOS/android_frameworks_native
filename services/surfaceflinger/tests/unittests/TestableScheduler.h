@@ -52,7 +52,7 @@ public:
                       (FeatureFlags)Feature::kContentDetection |
                               Feature::kSmallDirtyContentDetection,
                       factory, selectorPtr->getActiveMode().fps, timeStats) {
-        const auto displayId = selectorPtr->getActiveMode().modePtr->getPhysicalDisplayId();
+        const auto displayId = selectorPtr->getActiveMode().modePtr->getDisplayIdVariant();
         registerDisplay(displayId, ui::DisplayConnectionType::Internal, std::move(selectorPtr),
                         std::move(controller), std::move(tracker));
 
@@ -80,17 +80,24 @@ public:
     auto refreshRateSelector() { return pacesetterSelectorPtr(); }
 
     void registerDisplay(
-            PhysicalDisplayId displayId, ui::DisplayConnectionType connectionType,
+            DisplayIdVariant displayId, ui::DisplayConnectionType connectionType,
             RefreshRateSelectorPtr selectorPtr,
             std::shared_ptr<VSyncTracker> vsyncTracker = std::make_shared<mock::VSyncTracker>()) {
         registerDisplay(displayId, connectionType, std::move(selectorPtr),
-                        std::make_unique<mock::VsyncController>(), vsyncTracker);
+                        std::make_unique<mock::VsyncController>(), vsyncTracker, 60_Hz);
     }
 
-    void registerDisplay(PhysicalDisplayId displayId, ui::DisplayConnectionType connectionType,
+    void registerDisplay(DisplayIdVariant displayId, ui::DisplayConnectionType connectionType,
+                         RefreshRateSelectorPtr selectorPtr, Fps requestedRefreshRate) {
+        registerDisplay(displayId, connectionType, std::move(selectorPtr),
+                        std::make_unique<mock::VsyncController>(),
+                        std::make_shared<mock::VSyncTracker>(), requestedRefreshRate);
+    }
+
+    void registerDisplay(DisplayIdVariant displayId, ui::DisplayConnectionType connectionType,
                          RefreshRateSelectorPtr selectorPtr,
                          std::unique_ptr<VsyncController> controller,
-                         std::shared_ptr<VSyncTracker> tracker) {
+                         std::shared_ptr<VSyncTracker> tracker, Fps requestedRefreshRate = 60_Hz) {
         ftl::FakeGuard guard(kMainThreadContext);
         Scheduler::registerDisplayInternal(displayId, connectionType, std::move(selectorPtr),
                                            std::shared_ptr<VsyncSchedule>(
@@ -99,17 +106,18 @@ public:
                                                                              mock::VSyncDispatch>(),
                                                                      std::move(controller),
                                                                      mockRequestHardwareVsync
-                                                                             .AsStdFunction())));
+                                                                             .AsStdFunction())),
+                                           requestedRefreshRate);
     }
 
     testing::MockFunction<void(PhysicalDisplayId, bool)> mockRequestHardwareVsync;
 
-    bool setDisplayPowerMode(PhysicalDisplayId displayId, hal::PowerMode powerMode) {
+    bool setDisplayPowerMode(DisplayIdVariant displayId, hal::PowerMode powerMode) {
         ftl::FakeGuard guard(kMainThreadContext);
         return Scheduler::setDisplayPowerMode(displayId, powerMode);
     }
 
-    std::optional<PhysicalDisplayId> pacesetterDisplayId() const NO_THREAD_SAFETY_ANALYSIS {
+    std::optional<DisplayIdVariant> pacesetterDisplayId() const NO_THREAD_SAFETY_ANALYSIS {
         return mPacesetterDisplayId;
     }
 
@@ -169,12 +177,10 @@ public:
         return mPolicy.touch == Scheduler::TouchState::Active;
     }
 
-    void setTouchStateAndIdleTimerPolicy(PhysicalDisplayId displayId, GlobalSignals globalSignals) {
+    void setTouchStateAndIdleTimerPolicy(GlobalSignals globalSignals) {
         std::lock_guard<std::mutex> lock(mPolicyLock);
         mPolicy.touch = globalSignals.touch ? TouchState::Active : TouchState::Inactive;
-        mPolicy.idleTimers.emplace_or_replace(displayId,
-                                              globalSignals.idle ? TimerState::Expired
-                                                                 : TimerState::Reset);
+        mPolicy.idleTimer = globalSignals.idle ? TimerState::Expired : TimerState::Reset;
     }
 
     void setPowerTimerPolicy(PhysicalDisplayId displayId, TimerState state) {
@@ -193,7 +199,11 @@ public:
 
     void setContentRequirements(std::vector<RefreshRateSelector::LayerRequirement> layers) {
         std::lock_guard<std::mutex> lock(mPolicyLock);
-        mPolicy.contentRequirements = std::move(layers);
+        if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+            mPolicy.contentRequirementsWithFix = std::move(layers);
+        } else {
+            mPolicy.contentRequirementsBuggy = std::move(layers);
+        }
     }
 
     using Scheduler::DisplayModeChoice;
@@ -235,8 +245,8 @@ public:
 private:
     // ICompositor overrides:
     void configure() override {}
-    bool commit(PhysicalDisplayId, const scheduler::FrameTargets&) override { return false; }
-    CompositeResultsPerDisplay composite(PhysicalDisplayId,
+    bool commit(DisplayIdVariant, const scheduler::FrameTargets&) override { return false; }
+    CompositeResultsPerDisplay composite(DisplayIdVariant,
                                          const scheduler::FrameTargeters&) override {
         return {};
     }

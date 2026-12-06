@@ -1,13 +1,28 @@
 {
   "presubmit": [
     {
-      "name": "libnativewindow_bindgen_test"
+      "name": "libnativewindow_bindgen_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "libnativewindow_test"
+      "name": "libnativewindow_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "libnativewindow_rs-internal_test"
+      "name": "libnativewindow_rs-internal_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     }
   ]
 }

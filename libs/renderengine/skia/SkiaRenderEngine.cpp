@@ -51,8 +51,10 @@
 #include <SkString.h>
 #include <SkSurface.h>
 #include <SkTileMode.h>
+#include <android-base/properties.h>
 #include <android-base/stringprintf.h>
-#include <android/ipcrenderbuffer/RenderBufferHelpers.h>
+#include <android/ipcrenderbuffer/RenderBufferOps.h>
+#include <com_android_graphics_libgui_flags.h>
 #include <common/FlagManager.h>
 #include <common/Panopticon.h>
 #include <common/ThreadStateCrashLogger.h>
@@ -73,6 +75,7 @@
 #include <ui/GraphicBuffer.h>
 #include <ui/HdrRenderTypeUtils.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -113,6 +116,10 @@ namespace renderengine {
 namespace skia {
 
 namespace {
+
+using namespace std::chrono_literals;
+static constexpr std::chrono::nanoseconds kBlurCacheTimeout = 100ms;
+static constexpr std::size_t kMaxBlurCacheSize = 50;
 
 static inline SkRect getSkRect(const android::FloatRect& rect) {
     return SkRect::MakeLTRB(rect.left, rect.top, rect.right, rect.bottom);
@@ -258,7 +265,8 @@ static inline bool layerSamplesBehind(const android::renderengine::LayerSettings
     if (layer.backgroundBlurRadius > 0 || layer.blurRegions.size() ||
         layer.postProcessTarget == LayerSettings::SampleTarget::Behind) {
         // return false if the content is opaque and would therefore occlude the blur
-        const bool opaqueContent = !layer.source.buffer.buffer || layer.source.buffer.isOpaque;
+        const bool opaqueContent = (!layer.source.buffer.buffer || layer.source.buffer.isOpaque) &&
+                !layer.renderCommandBufferFrameId;
         const bool opaqueAlpha = layer.alpha == 1.0f && !colorTransformModifiesAlpha;
         return layer.skipContentDraw || !(opaqueContent && opaqueAlpha);
     }
@@ -281,11 +289,29 @@ static inline SkPoint3 getSkPoint3(const android::vec3& vector) {
     return SkPoint3::Make(vector.x, vector.y, vector.z);
 }
 
+static inline int getSkiaCacheLimit(ui::Size size, PixelFormat format) {
+    // This cache multiplier was selected based on review of cache sizes relative
+    // to the screen resolution. Looking at the worst case memory needed by blur (~1.5x),
+    // shadows (~1x), and general data structures (e.g. vertex buffers) we selected this as a
+    // conservative default based on that analysis.
+
+    float surfaceSizeCacheMultiplier = 3.5f;
+    if (com::android::graphics::libgui::flags::out_of_process_rendering()) {
+        // When Out-of-Process Rendering (OOPR) is enabled, client processes (e.g. Launcher,
+        // SystemUI) record and execute offscreen render nodes, saveLayer passes, and image
+        // filter blurs in this RenderEngine context. We increase the multiplier to provide
+        // headroom for intermediate scratch textures and avoid thrashing the cache.
+        surfaceSizeCacheMultiplier = 16.9f;
+    }
+    surfaceSizeCacheMultiplier *= bytesPerPixel(format);
+    return size.width * size.height * surfaceSizeCacheMultiplier;
+}
+
 void trace(sp<Fence> fence) {
     static gui::FenceMonitor sMonitor("RE Completion");
     sMonitor.queueFence(std::move(fence),
                         [registration = panopticon::share()](std::function<void()> inner) {
-                            registration->start();
+                            auto exclusive = registration->exclusive();
                             auto slice = panopticon::slice(panopticon::SliceType::CG_Re_gpu);
                             inner();
                         });
@@ -293,7 +319,6 @@ void trace(sp<Fence> fence) {
 } // namespace
 
 using base::StringAppendF;
-using uirenderer::skiapipeline::ShaderCache;
 
 std::future<void> SkiaRenderEngine::primeCache(PrimeCacheConfig config) {
     Cache::primeShaderCache(this, config);
@@ -314,11 +339,7 @@ void SkiaRenderEngine::SkSLCacheMonitor::store(const SkData& key, const SkData& 
 }
 
 int SkiaRenderEngine::reportShadersCompiled() {
-    if (FlagManager::getInstance().shader_disk_cache()) {
-        return ShaderCache::get(this->backend()).totalShadersCompiled();
-    } else {
-        return mSkSLCacheMonitor.totalShadersCompiled();
-    }
+    return ShaderCache::get(this->backend()).totalShadersCompiled();
 }
 
 void SkiaRenderEngine::setEnableTracing(bool tracingEnabled) {
@@ -341,22 +362,25 @@ SkiaRenderEngine::SkiaRenderEngine(Threaded threaded, PixelFormat pixelFormat,
         }
         case BlurAlgorithm::Gaussian: {
             ALOGD("Background Blurs Enabled (Gaussian algorithm)");
-            mBlurFilter = new GaussianBlurFilter(mRuntimeEffectManager);
+            mBlurFilter = std::make_unique<GaussianBlurFilter>(mRuntimeEffectManager);
             break;
         }
         case BlurAlgorithm::Kawase: {
             ALOGD("Background Blurs Enabled (Kawase algorithm)");
-            mBlurFilter = new KawaseBlurFilter(mRuntimeEffectManager);
+            mBlurFilter = std::make_unique<KawaseBlurFilter>(mRuntimeEffectManager);
             break;
         }
         case BlurAlgorithm::KawaseDualFilterV2: {
             ALOGD("Background Blurs Enabled (Kawase dual-filtering V2 algorithm)");
-            mBlurFilter = new KawaseBlurDualFilterV2(mRuntimeEffectManager);
+            mBlurFilter = std::make_unique<KawaseBlurDualFilterV2>(mRuntimeEffectManager, mCapture,
+                                                                   mTextureCleanupMgr);
             break;
         }
     }
 
-    mCapture = std::make_unique<SkiaCapture>();
+    mProtectedContextRecoveryDuration = std::chrono::milliseconds(
+            base::GetUintProperty<uint32_t>("debug.sf.protected_context_recovery_duration_ms",
+                                            1000));
 }
 
 SkiaRenderEngine::~SkiaRenderEngine() { }
@@ -367,8 +391,13 @@ void SkiaRenderEngine::finishRenderingAndAbandonContexts() {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
 
     if (mBlurFilter) {
-        delete mBlurFilter;
+        mBlurFilter.reset();
     }
+
+    // Release all cached textures and swapchains while the GPU contexts are still alive
+    mTextureCache.clear();
+    mActiveBlurSwapChains.clear();
+    mPersistentBlurCache.clear();
 
     // Leftover textures may hold refs to backend-specific Skia contexts, which must be released
     // before ~SkiaGpuContext is called.
@@ -406,12 +435,54 @@ void SkiaRenderEngine::useProtectedContext(bool useProtectedContext) {
     }
 }
 
+void SkiaRenderEngine::abandonProtectedContext() {
+    for (auto& [_, chainPtr] : mActiveBlurSwapChains) {
+        if (chainPtr) {
+            for (int i = 0; i < kMaxSurfaces; i++) {
+                chainPtr->mProtectedTextures[i].reset();
+            }
+            chainPtr->mProtectedDisplaySize = ui::Size();
+        }
+    }
+    if (mBlurFilter) {
+        mBlurFilter->clearPreallocatedBuffers(mProtectedContext.get());
+    }
+    mProtectedContext.reset();
+}
+
+void SkiaRenderEngine::setRecoveredProtectedContext(
+        std::unique_ptr<SkiaGpuContext> protectedContext) {
+    // We don't have display info here so we let drawLayersInternal() restore
+    // preallocated buffers.
+    mProtectedContext = std::move(protectedContext);
+}
+
+nsecs_t SkiaRenderEngine::getProtectedContextLostTime() const {
+    return mProtectedContextLostTime;
+}
+
 SkiaGpuContext* SkiaRenderEngine::getActiveContext() {
     return mInProtectedContext ? mProtectedContext.get() : mContext.get();
 }
 
 SkiaRenderEngine::CacheManagementPolicy SkiaRenderEngine::activeContextCachePolicy() const {
     return mInProtectedContext ? mProtectedCachePolicy : mUnprotectedCachePolicy;
+}
+
+bool SkiaRenderEngine::isBlurCacheValid(const BlurCacheKey& key, const SkRect& blurRect,
+                                        const nsecs_t currentTime,
+                                        const nsecs_t targetIntervalNs) const {
+    auto itPersistentCache = mPersistentBlurCache.find(key);
+    if (itPersistentCache == mPersistentBlurCache.end()) {
+        return false;
+    }
+    if (itPersistentCache->second.blurRect != blurRect) {
+        return false;
+    }
+    if ((currentTime - itPersistentCache->second.lastUpdateTimestamp) >= targetIntervalNs) {
+        return false;
+    }
+    return true;
 }
 
 static float toDegrees(uint32_t transform) {
@@ -474,16 +545,12 @@ static bool needsToneMapping(ui::Dataspace sourceDataspace, ui::Dataspace destin
 
 GrContextOptions::PersistentCache& SkiaRenderEngine::ganeshPersistentCache(const void* identity,
                                                                            ssize_t size) {
-    if (FlagManager::getInstance().shader_disk_cache()) {
-        auto& cache = ShaderCache::get(renderengine::RenderEngine::SkiaBackend::Ganesh);
-        if (!mInitializedGaneshDiskCache) {
-            cache.initShaderDiskCache(identity, size);
-            mInitializedGaneshDiskCache = true;
-        }
-        return cache;
-    } else {
-        return mSkSLCacheMonitor;
+    auto& cache = ShaderCache::get(renderengine::RenderEngine::SkiaBackend::Ganesh);
+    if (!mInitializedGaneshDiskCache) {
+        cache.initShaderDiskCache(identity, size);
+        mInitializedGaneshDiskCache = true;
     }
+    return cache;
 }
 
 void SkiaRenderEngine::ensureContextsCreated() {
@@ -492,25 +559,39 @@ void SkiaRenderEngine::ensureContextsCreated() {
     }
 
     std::tie(mContext, mProtectedContext) = createContexts();
+
+    mOoprFuncs =
+            OoprRenderFuncs{.createHardwareSurface = [&](int32_t width,
+                                                         int32_t height) -> sk_sp<SkSurface> {
+                                return getActiveContext()
+                                        ->createRenderTarget(SkImageInfo::MakeN32Premul(width,
+                                                                                        height),
+                                                             "OOPR");
+                            },
+
+                            .getOrCreateBackendTexture =
+                                    [&](sp<GraphicBuffer> buffer)
+                                            NO_THREAD_SAFETY_ANALYSIS -> sk_sp<SkImage> {
+                                std::shared_ptr<AutoBackendTexture::LocalRef> ref =
+                                        getOrCreateBackendTexture(buffer, /*isRenderTarget=*/false);
+                                if (!ref) {
+                                    return nullptr;
+                                }
+                                return ref->makeImage(ui::Dataspace::SRGB, kPremul_SkAlphaType);
+                            },
+
+                            .unmapExternalTexture =
+                                    [&](sp<GraphicBuffer> buffer) NO_THREAD_SAFETY_ANALYSIS {
+                                        unmapExternalTextureBufferLocked(std::move(buffer));
+                                    }};
 }
 
 void SkiaRenderEngine::mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer,
-                                                  bool isRenderable) {
+                                                bool isRenderable) {
     // Only run this if RE is running on its own thread. This
     // way the access to GL/VK operations is guaranteed to be happening on the
     // same thread.
-    if (!isThreaded()) {
-        return;
-    }
-    // We don't attempt to map a buffer if the buffer contains protected content. In GL this is
-    // important because GPU resources for protected buffers are much more limited. (In Vk we
-    // simply match the existing behavior for protected buffers.)  We also never cache any
-    // buffers while in a protected context.
-    const bool isProtectedBuffer = buffer->getUsage() & GRALLOC_USAGE_PROTECTED;
-    // Don't attempt to map buffers if we're not gpu sampleable. Callers shouldn't send a buffer
-    // over to RenderEngine.
-    const bool isGpuSampleable = buffer->getUsage() & GRALLOC_USAGE_HW_TEXTURE;
-    if (isProtectedBuffer || isProtected() || !isGpuSampleable) {
+    if (!isThreaded() || !isBufferCacheable(*buffer, isRenderable)) {
         return;
     }
     SFTRACE_CALL();
@@ -534,12 +615,11 @@ void SkiaRenderEngine::mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer,
                 std::make_shared<AutoBackendTexture::LocalRef>(std::move(backendTexture),
                                                                mTextureCleanupMgr);
         cache.insert({buffer->getId(), imageTextureRef});
+        SFTRACE_INT("RE NumCachedImportedAHBs", cache.size());
     }
 }
 
-void SkiaRenderEngine::unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) {
-    SFTRACE_CALL();
-    std::lock_guard<std::mutex> lock(mRenderingMutex);
+void SkiaRenderEngine::unmapExternalTextureBufferLocked(sp<GraphicBuffer>&& buffer) {
     if (const auto& iter = mGraphicBufferExternalRefs.find(buffer->getId());
         iter != mGraphicBufferExternalRefs.end()) {
         if (iter->second == 0) {
@@ -565,6 +645,7 @@ void SkiaRenderEngine::unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) {
         if (iter->second == 0) {
             mTextureCache.erase(buffer->getId());
             mGraphicBufferExternalRefs.erase(buffer->getId());
+            SFTRACE_INT("RE NumCachedImportedAHBs", mTextureCache.size());
         }
 
         // Swap back to the previous context so that cached values of isProtected in SurfaceFlinger
@@ -575,10 +656,15 @@ void SkiaRenderEngine::unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) {
     }
 }
 
+void SkiaRenderEngine::unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) {
+    SFTRACE_CALL();
+    std::lock_guard<std::mutex> lock(mRenderingMutex);
+    unmapExternalTextureBufferLocked(std::move(buffer));
+}
+
 std::shared_ptr<AutoBackendTexture::LocalRef> SkiaRenderEngine::getOrCreateBackendTexture(
         const sp<GraphicBuffer>& buffer, bool isOutputBuffer) {
-    // Do not lookup the buffer in the cache for protected contexts
-    if (!isProtected()) {
+    if (isBufferCacheable(*buffer, isOutputBuffer)) {
         if (const auto& it = mTextureCache.find(buffer->getId()); it != mTextureCache.end()) {
             return it->second;
         }
@@ -589,8 +675,27 @@ std::shared_ptr<AutoBackendTexture::LocalRef> SkiaRenderEngine::getOrCreateBacke
                                                           mTextureCleanupMgr);
 }
 
+bool SkiaRenderEngine::isBufferCacheable(const GraphicBuffer& buffer, bool isOutputBuffer) {
+    // Don't attempt to cache buffers if we're not gpu sampleable. Callers shouldn't send a buffer
+    // over to RenderEngine.
+    const bool isGpuSampleable = buffer.getUsage() & GRALLOC_USAGE_HW_TEXTURE;
+    // We don't attempt to cache a buffer if the buffer contains protected content. In GL this is
+    // important because GPU resources for protected buffers are much more limited. In Vk we
+    // simply match the existing behavior for protected buffers.
+    const bool isProtectedBuffer = buffer.getUsage() & GRALLOC_USAGE_PROTECTED;
+    // We don't cache unprotected output buffers in protected contexts since rendering to an
+    // unprotected buffer within a protected context is not allowed.
+    const bool passesProtectedContextRestrictions
+            = !isProtected() || (!isOutputBuffer && this->supportsProtectedContextCaching());
+    return !isProtectedBuffer && isGpuSampleable && passesProtectedContextRestrictions;
+}
+
+
 bool SkiaRenderEngine::canSkipPostRenderCleanup() const {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
+    if (isProtectedContextInTeardown()) {
+        return false;
+    }
     return mTextureCleanupMgr.isEmpty();
 }
 
@@ -598,6 +703,14 @@ void SkiaRenderEngine::cleanupPostRender() {
     SFTRACE_CALL();
     std::lock_guard<std::mutex> lock(mRenderingMutex);
     mTextureCleanupMgr.cleanup();
+
+    if (FlagManager::getInstance().lower_blur_fps()) {
+        nsecs_t currentTime = systemTime(CLOCK_MONOTONIC);
+        // Remove stale entries that have exceeded the timeout threshold.
+        std::erase_if(mPersistentBlurCache, [&](const auto& entry) {
+            return currentTime - entry.second.lastUpdateTimestamp > kBlurCacheTimeout.count();
+        });
+    }
 
     // Check each context's cache management policy, cleaning up any cached resources that have not
     // been used after a certain amount of time. The duration is chosen based upon how long we
@@ -612,6 +725,25 @@ void SkiaRenderEngine::cleanupPostRender() {
         static constexpr std::chrono::milliseconds kProtectedUnusedDuration =
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::seconds(30));
         mProtectedContext->purgeResourcesNotUsedIn(kProtectedUnusedDuration);
+    }
+
+    if (mSupportsProtectedContextRecovery && isProtectedContextInTeardown()) {
+        // The protected context was torn down, waiting for the GPU to be ready for to
+        // create new protected context and apps to stop displaying old invalid layers.
+        // During this time, any protected layers will be displayed as black including
+        // layers backed by new valid protected buffers until recovery completes.
+        // TODO: b/497913871 Alternative to waiting on time to recover.
+        if (getProtectedContextLostTime()) {
+            if (systemTime() - getProtectedContextLostTime() >
+                    milliseconds_to_nanoseconds(mProtectedContextRecoveryDuration.count())) {
+                ALOGI("Recover protected context");
+                recoverProtectedContext();
+            }
+        } else  {
+            // This is after the first failed submission; teardown and start recovery.
+            ALOGI("Teardown protected context");
+            teardownProtectedContext();
+        }
     }
 }
 
@@ -665,8 +797,13 @@ sk_sp<SkShader> SkiaRenderEngine::createRuntimeEffectShader(
                           static_cast<ui::PixelFormat>(targetBuffer->getPixelFormat()))
                 : std::nullopt;
 
+        ftl::Flags<HdrMetadataOptions> hdrOptions;
+        if (parameters.agtm.has_value()) {
+            hdrOptions |= HdrMetadataOptions::HasSmpte2094_50;
+        }
+
         const auto hdrType = getHdrRenderType(parameters.layer.sourceDataspace, format,
-                                              parameters.layerDimmingRatio);
+                                              parameters.layerDimmingRatio, hdrOptions);
 
         const auto usingLocalTonemap =
                 parameters.display.tonemapStrategy == DisplaySettings::TonemapStrategy::Local &&
@@ -762,7 +899,7 @@ sk_sp<SkShader> SkiaRenderEngine::localTonemap(sk_sp<SkShader> shader, float inp
 }
 
 void SkiaRenderEngine::initCanvas(SkCanvas* canvas, const DisplaySettings& display) {
-    if (CC_UNLIKELY(mCapture->isCaptureRunning())) {
+    if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
         // Record display settings when capture is running.
         std::stringstream displaySettings;
         PrintTo(display, &displaySettings);
@@ -872,26 +1009,30 @@ private:
     AutoBackendTexture::CleanupManager& mMgr;
 };
 
-void SkiaRenderEngine::waitFence(SkiaGpuContext* context, base::borrowed_fd fenceFd) {\
+void SkiaRenderEngine::waitFence(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                                 const ftl::Flags<DrawingOptions> options) {
     // If the fence is already signaled, we can skip waiting on it.
     if (fenceFd.get() >= 0) {
         if (sync_wait(fenceFd.get(), 0) >= 0) {
             return;
         }
     }
-    waitFenceImpl(context, fenceFd);
+    waitFenceImpl(context, fenceFd, options);
 }
 
 void SkiaRenderEngine::drawLayersInternal(
         const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
         const DisplaySettings& display, const std::vector<LayerSettings>& layers,
-        const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence) {
+        const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
+        const ftl::Flags<DrawingOptions> options) {
+    std::string displayIdForTrace = display.namePlusId.empty() ? "<unknown>" : display.namePlusId;
     SFTRACE_FORMAT("%s%s for %s", __func__, mInProtectedContext ? " (PROTECTED)" : "",
-                   display.namePlusId.empty() ? "<unknown>" : display.namePlusId.c_str());
+                   displayIdForTrace.c_str());
 
     auto slice = panopticon::slice(panopticon::SliceType::CG_Re_drawLayers);
 
     std::lock_guard<std::mutex> lock(mRenderingMutex);
+    const uint64_t currentDisplayFrame = ++mDisplayFrameNumbers[display.namePlusId];
 
     if (buffer == nullptr) {
         ALOGE("No output buffer provided. Aborting GPU composition.");
@@ -902,8 +1043,14 @@ void SkiaRenderEngine::drawLayersInternal(
     validateOutputBufferUsage(buffer->getBuffer());
 
     auto context = getActiveContext();
-    LOG_ALWAYS_FATAL_IF(context->isAbandonedOrDeviceLost(),
-                        "Context is abandoned/device lost at start of %s", __func__);
+    if (context->isAbandonedOrDeviceLost()) {
+        if (mInProtectedContext && isProtectedContextInTeardown()) {
+            resultPromise->set_value(base::unexpected(NO_INIT));
+            return;
+        } else {
+            LOG_ALWAYS_FATAL("Context is abandoned/device lost at start of %s", __func__);
+        }
+    }
 
     // Only dump settings on crashes that occur after the more specific validations above, which
     // aren't affected by the settings logged here.
@@ -925,11 +1072,11 @@ void SkiaRenderEngine::drawLayersInternal(
     auto surfaceTextureRef = getOrCreateBackendTexture(buffer->getBuffer(), true);
 
     // wait on the buffer to be ready to use prior to using it
-    waitFence(context, bufferFence);
+    waitFence(context, bufferFence, options);
 
     sk_sp<SkSurface> dstSurface = surfaceTextureRef->getOrCreateSurface(display.outputDataspace);
 
-    SkCanvas* dstCanvas = mCapture->tryCapture(dstSurface.get());
+    SkCanvas* dstCanvas = mCapture.tryCapture(dstSurface.get(), context);
     if (dstCanvas == nullptr) {
         ALOGE("Cannot acquire canvas from Skia.");
         resultPromise->set_value(base::unexpected(BAD_VALUE));
@@ -994,23 +1141,101 @@ void SkiaRenderEngine::drawLayersInternal(
                 }
             }
             if (requiresCompositionLayer) {
-                activeSurface = dstSurface->makeSurface(dstSurface->imageInfo());
-                canvas = mCapture->tryOffscreenCapture(activeSurface.get(), &offscreenCaptureState);
+                activeSurface =
+                        context->createRenderTarget(dstSurface->imageInfo(), &dstSurface->props(),
+                                                    "CompositionLayer");
+                canvas = mCapture.tryOffscreenCapture(activeSurface.get(), &offscreenCaptureState);
                 blurCompositionLayer = &layer;
                 break;
             }
         }
-        if (FlagManager::getInstance().window_blur_kawase2_preallocate_buffers() && hasBlur &&
-            !display.physicalDisplay.isEmpty() &&
-            !mBlurFilter->areBuffersPreallocated(getActiveContext(),
-                                                 display.physicalDisplay.getSize())) {
-            ALOGE("Allocating %s blur surfaces during draw! Preallocation failed, or destination "
-                  "size (%dx%d) is bigger than the preallocated size from the last active display "
-                  "size change",
-                  isProtected() ? "protected" : "unprotected",
-                  display.physicalDisplay.getSize().width,
-                  display.physicalDisplay.getSize().height);
-            mBlurFilter->preallocateBuffers(getActiveContext(), display.physicalDisplay.getSize());
+        // Offscreen passes (e.g. screenshots, layer caching, region sampling) set
+        // skipBlurTracking = true. Do not allocate or steal pipelined LayerSwapChains
+        // for offscreen passes, as they run synchronously and would leak unused textures.
+        if (mBlurFilter && mBlurFilter->supportsPipelining() && !display.skipBlurTracking) {
+            bool shouldPreallocate = false;
+            const bool isProtectedContext = mInProtectedContext;
+
+            // Check if preallocation is required
+            const BlurSwapChainKey displayKey = {.displayId = display.namePlusId,
+                                                 .uniqueLayerId = std::nullopt,
+                                                 .regionIndex = -1};
+            auto& chainPtr = mActiveBlurSwapChains[displayKey];
+            if (!chainPtr) {
+                chainPtr = std::make_shared<LayerSwapChain>();
+            }
+            chainPtr->mCurrentIsProtected = isProtectedContext;
+            chainPtr->mLastActiveTime = systemTime(CLOCK_MONOTONIC);
+
+            const bool isCorrectlyAllocated =
+                    mBlurFilter->areBuffersPreallocated(getActiveContext(),
+                                                        display.physicalDisplay.getSize(),
+                                                        chainPtr.get());
+            if (hasBlur && !display.physicalDisplay.isEmpty() && !isCorrectlyAllocated) {
+                // Try to steal from the wildcard preallocation ("") if available
+                const BlurSwapChainKey wildcardKey = {.displayId = "",
+                                                      .uniqueLayerId = std::nullopt,
+                                                      .regionIndex = -1};
+                auto it = mActiveBlurSwapChains.find(wildcardKey);
+                if (it != mActiveBlurSwapChains.end() && it->second &&
+                    mBlurFilter->areBuffersPreallocated(getActiveContext(),
+                                                        display.physicalDisplay.getSize(),
+                                                        it->second.get())) {
+                    // Trivial steal: just move the shared_ptr!
+                    chainPtr = std::move(it->second);
+                    chainPtr->mCurrentIsProtected = isProtectedContext;
+                    mActiveBlurSwapChains.erase(it);
+                    ALOGD("KDV2 Pipelined: Stole preallocated blur buffers from wildcard for "
+                          "display %s",
+                          display.namePlusId.c_str());
+                } else {
+                    shouldPreallocate = true;
+                }
+            }
+
+            if (shouldPreallocate) {
+                ALOGE("Allocating %s blur surfaces during draw! Preallocation failed, or "
+                      "destination "
+                      "size (%dx%d) is bigger than the preallocated size from the last active "
+                      "display "
+                      "size change or the protected context was recovered",
+                      isProtectedContext ? "protected" : "unprotected",
+                      display.physicalDisplay.getSize().width,
+                      display.physicalDisplay.getSize().height);
+                if (mSupportsProtectedContextRecovery) {
+                    getActiveContext()->setResourceCacheLimit(
+                            getSkiaCacheLimit(display.physicalDisplay.getSize(),
+                                              mDefaultPixelFormat));
+                }
+
+                auto newTextures = mBlurFilter->allocateBuffers(getActiveContext(),
+                                                                display.physicalDisplay.getSize(),
+                                                                isProtectedContext);
+
+                // Swap
+                if (!newTextures.empty()) {
+                    const BlurSwapChainKey displayKey = {.displayId = display.namePlusId,
+                                                         .uniqueLayerId = std::nullopt,
+                                                         .regionIndex = -1};
+                    auto& chainPtr = mActiveBlurSwapChains[displayKey];
+                    if (!chainPtr) {
+                        chainPtr = std::make_shared<LayerSwapChain>();
+                    }
+                    auto& chain = *chainPtr;
+                    const int32_t side = std::max(display.physicalDisplay.getSize().width,
+                                                  display.physicalDisplay.getSize().height);
+                    auto& texturesRef = isProtectedContext ? chain.mProtectedTextures
+                                                           : chain.mUnprotectedTextures;
+                    auto& displaySizeRef = isProtectedContext ? chain.mProtectedDisplaySize
+                                                              : chain.mUnprotectedDisplaySize;
+
+                    displaySizeRef = ui::Size(side, side);
+                    for (int i = 0; i < kMaxSurfaces; i++) {
+                        texturesRef[i] = std::move(newTextures[i]);
+                    }
+                    mBlurFilter->firstFrame(&chain);
+                }
+            }
         }
     }
 
@@ -1027,6 +1252,143 @@ void SkiaRenderEngine::drawLayersInternal(
     if (kPrintLayerSettings) {
         logSettings(display);
     }
+
+    nsecs_t currentTime = systemTime(CLOCK_MONOTONIC);
+    size_t activePipelinedBlurCount = 0;
+    std::optional<uint32_t> primaryBlurLayerId = std::nullopt;
+    float maxBlurArea = 0.0f;
+
+    if (mBlurFilter && mBlurFilter->supportsPipelining()) {
+        if (!display.skipBlurTracking) {
+            std::unordered_set<BlurSwapChainKey, BlurSwapChainKey::Hash> currentFrameBlurKeys;
+            for (const auto& checkLayer : layers) {
+                if (checkLayer.backgroundBlurRadius > 0 || checkLayer.blurRegions.size() > 0) {
+                    // Skip pipelined swap chains for low-fps/throttled blurs to let them use static
+                    // cache instead
+                    if (checkLayer.blurThrottlingTargetFps > 0 &&
+                        FlagManager::getInstance().lower_blur_fps()) {
+                        continue;
+                    }
+                    const float area = checkLayer.geometry.boundaries.getWidth() *
+                            checkLayer.geometry.boundaries.getHeight();
+                    if (!primaryBlurLayerId || area > maxBlurArea) {
+                        maxBlurArea = area;
+                        primaryBlurLayerId = checkLayer.uniqueLayerId;
+                    }
+                    if (checkLayer.backgroundBlurRadius > 0) {
+                        BlurSwapChainKey swapChainKey(display.namePlusId, checkLayer.uniqueLayerId,
+                                                      -1);
+                        currentFrameBlurKeys.insert(swapChainKey);
+                        auto& chainPtr = mActiveBlurSwapChains[swapChainKey];
+                        if (!chainPtr) {
+                            chainPtr = std::make_shared<LayerSwapChain>();
+                        }
+                        auto& chain = *chainPtr;
+                        chain.mCurrentIsProtected = mInProtectedContext;
+                        if (chain.mLastActiveFrameNumber + 1 != currentDisplayFrame) {
+                            ALOGV("KDV2 Track FirstFrame background: layerId=%u, swapChain=%p",
+                                  checkLayer.uniqueLayerId, &chain);
+                            mBlurFilter->firstFrame(&chain);
+                        }
+                        chain.mLastActiveFrameNumber = currentDisplayFrame;
+                    }
+                    for (size_t k = 0; k < checkLayer.blurRegions.size(); ++k) {
+                        if (checkLayer.blurRegions[k].blurRadius > 0) {
+                            BlurSwapChainKey swapChainKey(display.namePlusId,
+                                                          checkLayer.uniqueLayerId,
+                                                          static_cast<int32_t>(k));
+                            currentFrameBlurKeys.insert(swapChainKey);
+                            auto& chainPtr = mActiveBlurSwapChains[swapChainKey];
+                            if (!chainPtr) {
+                                chainPtr = std::make_shared<LayerSwapChain>();
+                            }
+                            auto& chain = *chainPtr;
+                            chain.mCurrentIsProtected = mInProtectedContext;
+                            if (chain.mLastActiveFrameNumber + 1 != currentDisplayFrame) {
+                                ALOGV("KDV2 Track FirstFrame sub-region: layerId=%u, "
+                                      "regionIndex=%d, "
+                                      "swapChain=%p",
+                                      checkLayer.uniqueLayerId, static_cast<int32_t>(k), &chain);
+                                mBlurFilter->firstFrame(&chain);
+                            }
+                            chain.mLastActiveFrameNumber = currentDisplayFrame;
+                        }
+                    }
+                }
+            }
+            activePipelinedBlurCount = currentFrameBlurKeys.size();
+            const bool canPipeline = activePipelinedBlurCount >= 1 && !display.skipBlurTracking;
+            if (!canPipeline) {
+                // If we bypass pipelining (e.g., during multi-blur or screenshot),
+                // the display-wide lag buffers will not be updated and will become stale.
+                // We must force re-priming when pipelining resumes to avoid displaying
+                // stale content (stale frame jump).
+                const BlurSwapChainKey displayKey = {.displayId = display.namePlusId,
+                                                     .uniqueLayerId = std::nullopt,
+                                                     .regionIndex = -1};
+                auto it = mActiveBlurSwapChains.find(displayKey);
+                if (it != mActiveBlurSwapChains.end() && it->second) {
+                    it->second->mInitialChainAcquired = false;
+                }
+            }
+            // Update last active time for all swap chains that are active in this frame
+            for (const auto& key : currentFrameBlurKeys) {
+                auto it = mActiveBlurSwapChains.find(key);
+                if (it != mActiveBlurSwapChains.end() && it->second) {
+                    it->second->mLastActiveTime = currentTime;
+                }
+            }
+
+            // Update the display-wide swap chain's active time to prevent it from being evicted
+            if (canPipeline) {
+                const BlurSwapChainKey displayKey = {.displayId = display.namePlusId,
+                                                     .uniqueLayerId = std::nullopt,
+                                                     .regionIndex = -1};
+                auto it = mActiveBlurSwapChains.find(displayKey);
+                if (it != mActiveBlurSwapChains.end() && it->second) {
+                    it->second->mLastActiveTime = currentTime;
+                }
+            }
+
+            // Evict swap chains that are no longer active in the current frame, have completed
+            // active pipelines, and have exceeded the inactivity timeout (90 seconds)
+            std::erase_if(mActiveBlurSwapChains, [&](const auto& entry) {
+                const auto& key = entry.first;
+                const auto& chainPtr = entry.second;
+                if (!chainPtr) {
+                    return true; // Evict nulls
+                }
+                const auto& chain = *chainPtr;
+                const int64_t inactivityDuration = currentTime - chain.mLastActiveTime;
+
+                // We use a dual-timeout policy:
+                // Inactive layer-specific metadata is evicted quickly (90s) to keep the map clean.
+                // Display-wide swapchains (which hold the actual VRAM textures) are kept alive
+                // longer (5m) to avoid reallocation jank on active displays, while acting as a
+                // safety net to reclaim VRAM if a display is disconnected.
+                const int64_t timeoutSeconds = key.uniqueLayerId.has_value() ? 90 : 300;
+                const int64_t timeoutThreshold =
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::seconds(timeoutSeconds))
+                                .count();
+                const bool timedOut = inactivityDuration > timeoutThreshold;
+                // If a frame composition pass was interrupted or aborted after setting
+                // mNeedsPropagation = true, reset it on timeout to prevent permanent VRAM leaks.
+                if (timedOut && chainPtr->mNeedsPropagation) {
+                    chainPtr->mNeedsPropagation = false;
+                }
+                return currentFrameBlurKeys.find(key) == currentFrameBlurKeys.end() && timedOut;
+            });
+        } else {
+            // Keep only the default preallocated swap chain for the current display if
+            // skipBlurTracking is true
+            std::erase_if(mActiveBlurSwapChains, [&](const auto& entry) {
+                return entry.first.uniqueLayerId.has_value() &&
+                        entry.first.displayId == display.namePlusId;
+            });
+        }
+    }
+
     for (const auto& layer : layers) {
         SFTRACE_FORMAT("DrawLayer: %s", layer.name.c_str());
 
@@ -1045,17 +1407,15 @@ void SkiaRenderEngine::drawLayersInternal(
             // even if the blurred image does not cover the screen (for example, during
             // a rotation animation, or if blur regions are used), the entire screen is
             // initialized.
-            if (layer.blurRegions.size() || FlagManager::getInstance().restore_blur_step()) {
-                SkPaint paint;
-                paint.setBlendMode(SkBlendMode::kSrc);
-                if (CC_UNLIKELY(mCapture->isCaptureRunning())) {
-                    uint64_t id = mCapture->endOffscreenCapture(&offscreenCaptureState);
-                    dstCanvas->drawAnnotation(SkRect::Make(dstCanvas->imageInfo().dimensions()),
-                                              String8::format("SurfaceID|%" PRId64, id).c_str(),
-                                              nullptr);
-                }
-                dstCanvas->drawImage(blurInput, 0, 0, SkSamplingOptions(), &paint);
+            SkPaint paint;
+            paint.setBlendMode(SkBlendMode::kSrc);
+            if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
+                uint64_t id = mCapture.endOffscreenCapture(&offscreenCaptureState);
+                dstCanvas->drawAnnotation(SkRect::Make(dstCanvas->imageInfo().dimensions()),
+                                          String8::format("SurfaceID|%" PRId64, id).c_str(),
+                                          nullptr);
             }
+            dstCanvas->drawImage(blurInput, 0, 0, SkSamplingOptions(), &paint);
             // assign dstCanvas to canvas and ensure that the canvas state is up to date
             canvas = dstCanvas;
             surfaceAutoSaveRestore.replace(canvas);
@@ -1071,7 +1431,7 @@ void SkiaRenderEngine::drawLayersInternal(
         }
 
         SkAutoCanvasRestore layerAutoSaveRestore(canvas, true);
-        if (CC_UNLIKELY(mCapture->isCaptureRunning())) {
+        if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
             // Record the name of the layer if the capture is running.
             std::stringstream layerSettings;
             PrintTo(layer, &layerSettings);
@@ -1085,7 +1445,9 @@ void SkiaRenderEngine::drawLayersInternal(
 
         const auto [bounds, roundRectClip] =
                 getBoundsAndClip(layer.geometry.boundaries, layer.geometry.roundedCornersCrop,
-                                 layer.geometry.roundedCornersRadii);
+                                 layer.isOpaqueWithClientRoundedCorners
+                                         ? layer.geometry.clientDrawnCornersRadii
+                                         : layer.geometry.roundedCornersRadii);
         if (mBlurFilter && layerSamplesBehind(layer, ctModifiesAlpha)) {
             // rect to be blurred in the coordinate space of blurInput
             SkRect blurRect = canvas->getTotalMatrix().mapRect(bounds.rect());
@@ -1118,13 +1480,15 @@ void SkiaRenderEngine::drawLayersInternal(
                 // only the lowest layer will have blurImage populated earlier
                 if (!blurInput) {
                     bool requiresCrossFadeWithBlurInput = false;
-                    if (layer.backgroundBlurRadius > 0 &&
-                        layer.backgroundBlurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
-                        requiresCrossFadeWithBlurInput = true;
-                    }
-                    for (auto region : layer.blurRegions) {
-                        if (region.blurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
+                    if (!mBlurFilter->supportsPipelining()) {
+                        if (layer.backgroundBlurRadius > 0 &&
+                            layer.backgroundBlurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
                             requiresCrossFadeWithBlurInput = true;
+                        }
+                        for (auto region : layer.blurRegions) {
+                            if (region.blurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
+                                requiresCrossFadeWithBlurInput = true;
+                            }
                         }
                     }
                     if (requiresCrossFadeWithBlurInput) {
@@ -1138,15 +1502,107 @@ void SkiaRenderEngine::drawLayersInternal(
                 }
 
                 sk_sp<SkImage> temporaryBlurredImage = nullptr; // Might be reused by blur regions.
-                if (layer.backgroundBlurRadius > 0) {
-                    SFTRACE_NAME("BackgroundBlur");
+                nsecs_t targetIntervalNs = (layer.blurThrottlingTargetFps > 0)
+                        ? static_cast<nsecs_t>(1e9f / layer.blurThrottlingTargetFps)
+                        : 0;
+
+                const auto generateBlurredImage = [&](uint32_t radius) -> sk_sp<SkImage> {
+                    // Reuse the cached blur result if the layer has blur throttling enabled and the
+                    // cache is still valid.
+                    BlurCacheKey key(display.namePlusId, layer.uniqueLayerId, radius);
+                    if (layer.blurThrottlingTargetFps > 0 &&
+                        isBlurCacheValid(key, blurRect, currentTime, targetIntervalNs) &&
+                        FlagManager::getInstance().lower_blur_fps()) {
+                        SFTRACE_FORMAT("BlurCache Hit, uniqueLayerId: %u, BlurRadius: %u",
+                                       layer.uniqueLayerId, radius);
+                        return mPersistentBlurCache[key].image;
+                    }
+
+                    SFTRACE_FORMAT("BlurCache Miss, uniqueLayerId: %u, BlurRadius: %u",
+                                   layer.uniqueLayerId, radius);
+                    LayerSwapChain* swapChainPtr = nullptr;
+                    std::shared_ptr<LayerSwapChain> swapChainSp;
+                    if (mBlurFilter->supportsPipelining()) {
+                        if (!display.skipBlurTracking) {
+                            // activePipelinedBlurCount >= 1 implies that the
+                            // kawase2_off_critical_path flag is true
+                            if (activePipelinedBlurCount >= 1) {
+                                const BlurSwapChainKey preallocKey = {.displayId =
+                                                                              display.namePlusId,
+                                                                      .uniqueLayerId = std::nullopt,
+                                                                      .regionIndex = -1};
+                                auto it = mActiveBlurSwapChains.find(preallocKey);
+                                if (it != mActiveBlurSwapChains.end()) {
+                                    swapChainSp = it->second;
+                                }
+                                if (swapChainSp) {
+                                    swapChainPtr = swapChainSp.get();
+                                    if (layer.uniqueLayerId == primaryBlurLayerId) {
+                                        swapChainPtr->mScratchModeOnly = false;
+                                        const bool protTransition =
+                                                swapChainPtr->mCurrentIsProtected !=
+                                                mInProtectedContext;
+                                        swapChainPtr->mCurrentIsProtected = mInProtectedContext;
+                                        ALOGV("KDV2 Pipelined Primary Blur: Resolving layerId=%u "
+                                              "to preallocated display swapchain %p",
+                                              layer.uniqueLayerId, swapChainPtr);
+                                        // Reset if the layer changed, if the protection state
+                                        // transitioned, or if there was a significant gap in usage
+                                        // (tolerance of 3 frames)
+                                        constexpr uint64_t kFrameTolerance = 3;
+                                        const bool isNewSession = protTransition ||
+                                                (swapChainPtr->mCurrentLayerId !=
+                                                 layer.uniqueLayerId) ||
+                                                (currentDisplayFrame <
+                                                 swapChainPtr->mLastActiveFrameNumber) ||
+                                                (currentDisplayFrame -
+                                                         swapChainPtr->mLastActiveFrameNumber >
+                                                 kFrameTolerance);
+                                        if (isNewSession) {
+                                            swapChainPtr->mCurrentLayerId = layer.uniqueLayerId;
+                                            mBlurFilter->firstFrame(swapChainPtr);
+                                        }
+                                        swapChainPtr->mLastActiveFrameNumber = currentDisplayFrame;
+                                    } else {
+                                        swapChainPtr->mScratchModeOnly = true;
+                                        swapChainPtr->mCurrentIsProtected = mInProtectedContext;
+                                        ALOGV("KDV2 Multi-Blur Secondary: Borrowing preallocated "
+                                              "display swapchain %p in scratch mode for layerId=%u",
+                                              swapChainPtr, layer.uniqueLayerId);
+                                    }
+                                } else {
+                                    ALOGW("KDV2 Preallocated display swapchain not found!");
+                                }
+                            }
+                        }
+                    }
                     // Result is only valid until the next call to generateTemporaryImage (for a
                     // given BlurFilter). Safe to invalidate after all desired drawBlurRegion
                     // invocations have been made for a particular blurred SkImage.
-                    temporaryBlurredImage =
-                            mBlurFilter->generateTemporaryImage(context, display,
-                                                                layer.backgroundBlurRadius,
-                                                                blurInput, blurRect);
+                    sk_sp<SkImage> blurredImage =
+                            mBlurFilter->generateTemporaryImage(context, display, radius, blurInput,
+                                                                blurRect, swapChainPtr);
+
+                    if (layer.blurThrottlingTargetFps > 0 &&
+                        FlagManager::getInstance().lower_blur_fps() &&
+                        (mPersistentBlurCache.find(key) != mPersistentBlurCache.end() ||
+                         mPersistentBlurCache.size() < kMaxBlurCacheSize)) {
+                        // Must create a new render target and copy the blurred image into it
+                        // before caching.
+                        if (sk_sp<SkSurface> cacheSurface =
+                                    context->createRenderTarget(blurredImage->imageInfo(),
+                                                                "PersistentBlurCacheSnapshot")) {
+                            cacheSurface->getCanvas()->drawImage(blurredImage, 0, 0);
+                            sk_sp<SkImage> cachedImage = cacheSurface->makeImageSnapshot();
+                            mPersistentBlurCache[key] = {currentTime, cachedImage, blurRect};
+                        }
+                    }
+                    return blurredImage;
+                };
+
+                if (layer.backgroundBlurRadius > 0) {
+                    SFTRACE_NAME("BackgroundBlur");
+                    temporaryBlurredImage = generateBlurredImage(layer.backgroundBlurRadius);
 
                     mBlurFilter->drawBlurRegion(canvas, bounds, layer.backgroundBlurRadius,
                                                 layer.backgroundBlurScale, 1.0f, blurRect,
@@ -1175,10 +1631,24 @@ void SkiaRenderEngine::drawLayersInternal(
                             [this, canvas, &blurRect,
                              &blurInput](const sk_sp<SkImage>& temporaryBlurredImage,
                                          const BlurRegion& region) {
-                                mBlurFilter->drawBlurRegion(canvas, getBlurRRect(region),
-                                                            region.blurRadius, 1.0f, region.alpha,
-                                                            blurRect, temporaryBlurredImage,
-                                                            blurInput);
+                                if (FlagManager::getInstance().blur_outline_regions() &&
+                                    !region.pathData.empty()) {
+                                    auto optPath = SkPath::ReadFromMemory(region.pathData.data(),
+                                                                          region.pathData.size());
+                                    if (optPath.has_value() && optPath->isValid() &&
+                                        !optPath->isEmpty() && optPath->isFinite()) {
+                                        mBlurFilter->drawBlurRegion(canvas, optPath.value(),
+                                                                    region.blurRadius, 1.0f,
+                                                                    region.alpha, blurRect,
+                                                                    temporaryBlurredImage,
+                                                                    blurInput);
+                                    }
+                                } else {
+                                    mBlurFilter->drawBlurRegion(canvas, getBlurRRect(region),
+                                                                region.blurRadius, 1.0f,
+                                                                region.alpha, blurRect,
+                                                                temporaryBlurredImage, blurInput);
+                                }
                             };
 
                     // Reuse existing temporaryBlurredImage from background blur for any regions
@@ -1196,9 +1666,7 @@ void SkiaRenderEngine::drawLayersInternal(
                     for (const auto& [radius, regions] : regionsPerRadius) {
                         {
                             SFTRACE_NAME("BlurRegion");
-                            temporaryBlurredImage =
-                                    mBlurFilter->generateTemporaryImage(context, display, radius,
-                                                                        blurInput, blurRect);
+                            temporaryBlurredImage = generateBlurredImage(radius);
                         }
                         for (const BlurRegion& region : regions) {
                             drawRegion(temporaryBlurredImage, region);
@@ -1300,7 +1768,8 @@ void SkiaRenderEngine::drawLayersInternal(
                 float cornerRadius =
                         roundf(preferredOriginalBounds.radii(SkRRect::kUpperLeft_Corner).fX);
                 const bool opaqueContent =
-                        (!layer.source.buffer.buffer || layer.source.buffer.isOpaque) &&
+                        ((layer.source.buffer.buffer && layer.source.buffer.isOpaque) ||
+                         (!layer.source.buffer.buffer && !layer.renderCommandBufferFrameId)) &&
                         layer.alpha == 1.0f;
                 mBoxShadowUtils.drawBoxShadows(canvas, preferredOriginalBounds.rect(), cornerRadius,
                                                layer.boxShadowSettings, supportsForwardPixelKill(),
@@ -1363,7 +1832,8 @@ void SkiaRenderEngine::drawLayersInternal(
 
         // quick abort from drawing the remaining portion of the layer
         if (layer.skipContentDraw ||
-            (layer.alpha == 0 && !requiresLinearEffect && !layer.disableBlending &&
+            (!layer.renderCommandBufferFrameId && layer.alpha == 0 && !requiresLinearEffect &&
+             !layer.disableBlending &&
              (!displayColorTransform || displayColorTransform->isAlphaUnchanged()))) {
             continue;
         }
@@ -1398,7 +1868,7 @@ void SkiaRenderEngine::drawLayersInternal(
             // if the layer's buffer has a fence, then we must respect the fence prior to using
             // the buffer.
             if (layer.source.buffer.fence != nullptr) {
-                waitFence(context, layer.source.buffer.fence->get());
+                waitFence(context, layer.source.buffer.fence->get(), options);
             }
 
             // isOpaque means we need to ignore the alpha in the image,
@@ -1406,16 +1876,25 @@ void SkiaRenderEngine::drawLayersInternal(
             // https://developer.android.com/reference/android/view/SurfaceControl.Builder#setOpaque(boolean)
             // Signal this with kUnknown_SkAlphaType, since kOpaque_SkAlphaType is a promise that
             // the image's contents are already opaque.
-            const auto alphaType = item.isOpaque              ? kUnknown_SkAlphaType :
-                                   item.usePremultipliedAlpha ? kPremul_SkAlphaType
-                                                              : kUnpremul_SkAlphaType;
+            SkAlphaType alphaType;
+            if (layer.isOpaqueWithClientRoundedCorners) {
+                alphaType = kUnknown_SkAlphaType;
+            } else {
+                alphaType = item.isOpaque            ? kUnknown_SkAlphaType
+                        : item.usePremultipliedAlpha ? kPremul_SkAlphaType
+                                                     : kUnpremul_SkAlphaType;
+            }
             sk_sp<SkImage> image =
                     imageTextureRef->makeImage(layerDataspace, alphaType, colorSpaceOptions);
             // If the image could not be created in such a way to respect item.isOpaque, then we
             // need to use a workaround where we treat the image as premultiplied and apply
             // SkBlendMode::kPlus with opaque black.
-            const bool useIsOpaqueWorkaround =
-                    item.isOpaque && image->alphaType() != kOpaque_SkAlphaType;
+            bool useIsOpaqueWorkaround;
+            if (layer.isOpaqueWithClientRoundedCorners) {
+                useIsOpaqueWorkaround = image->alphaType() != kOpaque_SkAlphaType;
+            } else {
+                useIsOpaqueWorkaround = item.isOpaque && image->alphaType() != kOpaque_SkAlphaType;
+            }
 
             auto texMatrix = getSkM44(item.textureTransform).asM33();
             // textureTansform was intended to be passed directly into a shader, so when
@@ -1474,10 +1953,16 @@ void SkiaRenderEngine::drawLayersInternal(
             // Most HDR standards require at least 10-bits of color depth for source content, so we
             // can just extract the transfer function rather than dig into precise gralloc layout.
             // Furthermore, we can assume that the only 8-bit target we support is RGBA8888.
+            ftl::Flags<HdrMetadataOptions> hdrOptions;
+            if (agtm.has_value()) {
+                hdrOptions |= HdrMetadataOptions::HasSmpte2094_50;
+            }
+
             const bool requiresDownsample =
                     getHdrRenderType(layer.sourceDataspace,
                                      std::optional<ui::PixelFormat>(static_cast<ui::PixelFormat>(
-                                             buffer->getPixelFormat()))) != HdrRenderType::SDR &&
+                                             buffer->getPixelFormat())),
+                                     1.f, hdrOptions) != HdrRenderType::SDR &&
                     buffer->getPixelFormat() == PIXEL_FORMAT_RGBA_8888;
             if (layerDimmingRatio <= kDimmingThreshold || requiresDownsample) {
                 paint.setDither(true);
@@ -1574,44 +2059,18 @@ void SkiaRenderEngine::drawLayersInternal(
             canvas->clipRRect(roundRectClip, enableAntiAlias);
         }
 
-        if (layer.renderCommandBuffer) {
+        if (layer.renderCommandBufferFrameId && layer.ooprCache &&
+            layer.renderCommandBufferConsumer) {
             SFTRACE_NAME("RenderCommandBuffer");
-            if (layer.renderResourceCache) {
-                for (auto& [id, bitmap] : layer.renderResourceCache->bitmaps) {
-                    if (!bitmap.buffer) {
-                        // This could be a heap based bitmap which is uploaded by
-                        // renderCommandBufferToCanvas
-                        continue;
-                    }
-
-                    bool isRenderTarget =
-                            bitmap.buffer->getUsage() & GraphicBuffer::USAGE_HW_RENDER;
-                    auto imageTextureRef = getOrCreateBackendTexture(bitmap.buffer, isRenderTarget);
-
-                    if (!bitmap.image) {
-                        bitmap.image =
-                                imageTextureRef->makeImage(layerDataspace, kUnpremul_SkAlphaType);
-                    }
-
-                    if (isRenderTarget && !bitmap.surface) {
-                        bitmap.surface = imageTextureRef->getOrCreateSurface(layerDataspace);
-                    }
-                }
-            }
 
             if (!bounds.isEmpty()) {
                 // Clip rect could be converted to bounds by getBoundsAndClip.
                 canvas->clipRRect(bounds);
             }
 
-            if (layer.alpha != 1.0f) {
-                canvas->saveLayerAlphaf(nullptr, layer.alpha);
-            }
-            renderCommandBufferToCanvas(layer.renderResourceCache.get(),
-                                        layer.renderCommandBuffer.get(), canvas, [&](int) {});
-            if (layer.alpha != 1.0f) {
-                canvas->restore();
-            }
+            renderCommandBufferToCanvas(layer.ooprCache.get(),
+                                        layer.renderCommandBufferConsumer.get(), canvas,
+                                        layer.renderCommandBufferFrameId, mOoprFuncs, layer.alpha);
         } else if (!bounds.isRect()) {
             paint.setAntiAlias(true);
             canvas->drawRRect(bounds, paint);
@@ -1629,23 +2088,65 @@ void SkiaRenderEngine::drawLayersInternal(
     }
 
     surfaceAutoSaveRestore.restore();
-    mCapture->endCapture();
+    mCapture.endCapture();
 
     LOG_THREAD_STATE_AND_CRASH_IF(activeSurface != dstSurface);
 
-    auto drawFence = sp<Fence>::make(flushAndSubmit(context, dstSurface));
-    trace(drawFence);
-    FenceTimePtr fenceTime = FenceTime::makeValid(drawFence);
-    for (const auto& layer : layers) {
-        if (FlagManager::getInstance().monitor_buffer_fences()) {
-            if (layer.source.buffer.buffer) {
-                layer.source.buffer.buffer->getBuffer()
-                        ->getDependencyMonitor()
-                        .addAccessCompletion(fenceTime, "RE");
+    sp<Fence> drawFenceCopy = Fence::NO_FENCE;
+    auto res = flushAndSubmit(context, displayIdForTrace, options);
+    if (res.has_value()) {
+        auto drawFence = sp<Fence>::make(std::move(res.value()));
+        trace(drawFence);
+        FenceTimePtr fenceTime = FenceTime::makeValid(drawFence);
+        for (const auto& layer : layers) {
+            if (FlagManager::getInstance().monitor_buffer_fences()) {
+                if (layer.source.buffer.buffer) {
+                    layer.source.buffer.buffer->getBuffer()
+                            ->getDependencyMonitor()
+                            .addAccessCompletion(fenceTime, "RE");
+                }
+            }
+        }
+        drawFenceCopy = drawFence;
+        resultPromise->set_value(std::move(drawFence));
+    } else {
+        resultPromise->set_value(base::unexpected(res.error()));
+    }
+
+    // Trigger the asynchronous GPU work for the pipelined blurs.
+    //
+    // After the main composition commands are flushed and submitted, we record
+    // and submit the actual blur filtering passes (downsampling/upsampling)
+    // for the next frame.
+    //
+    // mBlurFilter->swapChains(&chain) rotates the double-buffered textures
+    // and records the blur draw commands into the current Skia GPU context.
+    //
+    // We inject a GPU wait (waitFence) on the main composition fence (drawFenceCopy).
+    // This ensures the GPU does not start the blur passes until the rendering of
+    // the source content (the layers behind the blur) is fully complete.
+    //
+    // flushAndSubmit sends the blur commands to the GPU.
+    // Because this work is queued after the main frame submission and we do not block the CPU
+    // on its completion, the GPU can execute these intensive blur passes asynchronously
+    // in the background, off the critical path of the next frame's CPU composition.
+    if (mBlurFilter && mBlurFilter->supportsPipelining()) {
+        std::vector<std::shared_ptr<LayerSwapChain>> chainsToPropagate;
+        for (auto& [_, chainPtr] : mActiveBlurSwapChains) {
+            if (chainPtr && chainPtr->mNeedsPropagation) {
+                chainsToPropagate.push_back(chainPtr);
+            }
+        }
+
+        for (const auto& chainPtr : chainsToPropagate) {
+            if (mBlurFilter->swapChains(chainPtr.get())) {
+                if (drawFenceCopy->isValid()) {
+                    waitFence(context, base::borrowed_fd(drawFenceCopy->get()), options);
+                }
+                flushAndSubmit(context, "KawaseBlurAsync", options);
             }
         }
     }
-    resultPromise->set_value(std::move(drawFence));
 
     if (mRenderDocCaptureNextFrame) {
         mRenderDoc.endFrameCapture();
@@ -1657,24 +2158,39 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
         const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
         const std::shared_ptr<ExternalTexture>& hdr, base::borrowed_fd&& hdrFence,
         float hdrSdrRatio, ui::Dataspace dataspace, const std::shared_ptr<ExternalTexture>& sdr,
-        const std::shared_ptr<ExternalTexture>& gainmap) {
+        const std::shared_ptr<ExternalTexture>& gainmap, const ftl::Flags<DrawingOptions> options) {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
 
-    ThreadStateCrashLogger parametersLogger([inProtectedContext = this->mInProtectedContext, &hdr,
-                                             hdrSdrRatio, dataspace, &sdr, &gainmap] {
-        ALOGD(" --- tonemapAndDrawGainmapInternal debugging context --- ");
-        ALOGD("Context: %s", inProtectedContext ? "protected" : "unprotected");
-        ALOGD("Input HDR buffer: %s", toString(*hdr).c_str());
-        ALOGD("hdrSdrRatio: %f", hdrSdrRatio);
-        ALOGD("dataspace: %s (%s)", toString(dataspace).c_str(),
-              dataspaceDetails(static_cast<android_dataspace>(dataspace)).c_str());
-        ALOGD("Output SDR buffer: %s", toString(*sdr).c_str());
-        ALOGD("Output gainmap buffer: %s", toString(*gainmap).c_str());
+    auto dumpInputParameters = [inProtectedContext = this->mInProtectedContext, &hdr, hdrSdrRatio,
+                                dataspace, &sdr, &gainmap](std::string& result) {
+        StringAppendF(&result, " --- tonemapAndDrawGainmapInternal debugging context --- ");
+        StringAppendF(&result, "\nContext: %s", inProtectedContext ? "protected" : "unprotected");
+        StringAppendF(&result, "\nInput HDR buffer: %s", toString(*hdr).c_str());
+        StringAppendF(&result, "\nhdrSdrRatio: %f", hdrSdrRatio);
+        StringAppendF(&result, "\ndataspace: %s (%s)", toString(dataspace).c_str(),
+                      dataspaceDetails(static_cast<android_dataspace>(dataspace)).c_str());
+        StringAppendF(&result, "\nOutput SDR buffer: %s", toString(*sdr).c_str());
+        StringAppendF(&result, "\nOutput gainmap buffer: %s", toString(*gainmap).c_str());
+    };
+
+    ThreadStateCrashLogger parametersLogger([dumpInputParameters] {
+        std::string debugInfo;
+        dumpInputParameters(debugInfo);
+        logEachLineOfString(debugInfo);
     });
 
     auto context = getActiveContext();
-    auto gainmapTextureRef = getOrCreateBackendTexture(gainmap->getBuffer(), true);
+    sk_sp<SkSurface> fakeSurfaceForCapture = SkSurfaces::Null(hdr->getWidth(), hdr->getHeight());
+    // Must occur before offscreen capture is initiated, but the resulting canvas is irrelevant.
+    SkCanvas* fakeCanvasForCapture = mCapture.tryCapture(fakeSurfaceForCapture.get(), context);
+    if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
+        std::string debugInfo;
+        dumpInputParameters(debugInfo);
+        fakeCanvasForCapture->drawAnnotation(SkRect::MakeEmpty(), "tonemapAndDrawGainmapInternal",
+                                             SkData::MakeWithCString(debugInfo.c_str()));
+    }
 
+    auto gainmapTextureRef = getOrCreateBackendTexture(gainmap->getBuffer(), true);
     // The Dataspace used to create the SkSurface must be a linear colorspace in order to meet the
     // requirements for the gainmap shader. Since this is done via the dst colorspace and the shader
     // is painted into the surface directly, there is no need to wrap the gainmap shader with
@@ -1686,7 +2202,7 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
     auto sdrTextureRef = getOrCreateBackendTexture(sdr->getBuffer(), true);
     sk_sp<SkSurface> sdrSurface = sdrTextureRef->getOrCreateSurface(dataspace);
 
-    waitFence(context, hdrFence);
+    waitFence(context, hdrFence, options);
     const auto hdrTextureRef = getOrCreateBackendTexture(hdr->getBuffer(), false);
     const auto hdrImage = hdrTextureRef->makeImage(dataspace, kPremul_SkAlphaType);
     const auto hdrShader =
@@ -1699,31 +2215,46 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
     const auto gainmapShader =
             mGainmapFactory.createSkShader(tonemappedShader, hdrShader, hdrSdrRatio);
 
-    sp<Fence> drawFence;
-
     {
-        const auto canvas = sdrSurface->getCanvas();
+        SkiaCapture::OffscreenState captureState;
+        SkCanvas* canvas = mCapture.tryOffscreenCapture(sdrSurface.get(), &captureState);
+        if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
+            canvas->drawAnnotation(SkRect::MakeEmpty(), "SDR", nullptr);
+        }
+
         SkPaint paint;
         paint.setShader(tonemappedShader);
         paint.setBlendMode(SkBlendMode::kSrc);
         canvas->drawPaint(paint);
 
-        drawFence = sp<Fence>::make(flushAndSubmit(context, sdrSurface));
-        trace(drawFence);
+        mCapture.endOffscreenCapture(&captureState);
     }
 
     {
-        const auto canvas = gainmapSurface->getCanvas();
+        SkiaCapture::OffscreenState captureState;
+        SkCanvas* canvas = mCapture.tryOffscreenCapture(gainmapSurface.get(), &captureState);
+        if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
+            canvas->drawAnnotation(SkRect::MakeEmpty(), "Gainmap", nullptr);
+        }
+
         SkPaint paint;
         paint.setShader(gainmapShader);
         paint.setBlendMode(SkBlendMode::kSrc);
         canvas->drawPaint(paint);
 
-        auto gmFence = sp<Fence>::make(flushAndSubmit(context, gainmapSurface));
-        trace(gmFence);
-        drawFence = Fence::merge("gm-ss", drawFence, gmFence);
+        mCapture.endOffscreenCapture(&captureState);
     }
-    resultPromise->set_value(std::move(drawFence));
+
+    auto res = flushAndSubmit(context, "<tonemapAndDrawGainmap>", options);
+    if (res.has_value()) {
+        auto sharedFence = sp<Fence>::make(std::move(res.value()));
+        trace(sharedFence);
+        resultPromise->set_value(std::move(sharedFence));
+    } else {
+        resultPromise->set_value(base::unexpected(res.error()));
+    }
+
+    mCapture.endCapture();
 }
 
 size_t SkiaRenderEngine::getMaxTextureSize() const {
@@ -1754,12 +2285,9 @@ void SkiaRenderEngine::drawShadow(SkCanvas* canvas,
 }
 
 void SkiaRenderEngine::onActiveDisplaySizeChanged(ui::Size size) {
-    // This cache multiplier was selected based on review of cache sizes relative
-    // to the screen resolution. Looking at the worst case memory needed by blur (~1.5x),
-    // shadows (~1x), and general data structures (e.g. vertex buffers) we selected this as a
-    // conservative default based on that analysis.
-    const float surfaceSizeCacheMultiplier = 3.5f * bytesPerPixel(mDefaultPixelFormat);
-    const int skiaCacheLimit = size.width * size.height * surfaceSizeCacheMultiplier;
+    std::lock_guard<std::mutex> lock(mRenderingMutex);
+    DeferTextureCleanup deferCleanup(mTextureCleanupMgr);
+    const int skiaCacheLimit = getSkiaCacheLimit(size, mDefaultPixelFormat);
     if (FlagManager::getInstance().re_powered_off_displays_inform_cache_budgets()) {
         LOG_ALWAYS_FATAL_IF(skiaCacheLimit <= 0,
                             "Invalid skiaCacheLimit (size: %dx%d, bytesPerPixel(%d): %" PRIu32
@@ -1775,26 +2303,70 @@ void SkiaRenderEngine::onActiveDisplaySizeChanged(ui::Size size) {
     // Start by resizing the current context's cache
     getActiveContext()->setResourceCacheLimit(skiaCacheLimit);
 
-    const bool shouldPreallocateBlurBuffers =
-            FlagManager::getInstance().window_blur_kawase2_preallocate_buffers() &&
-            mBlurFilter != nullptr &&
-            !mBlurFilter->areBuffersPreallocated(getActiveContext(), size);
-    if (shouldPreallocateBlurBuffers) {
-        mBlurFilter->preallocateBuffers(getActiveContext(), size);
-    }
+    if (mBlurFilter && mBlurFilter->supportsPipelining()) {
+        bool shouldPreallocate = false;
+        const bool originalProtectedState = mInProtectedContext;
 
-    // If it is possible to switch contexts then we will repeat the same operations there
-    const bool originalProtectedState = mInProtectedContext;
-    useProtectedContext(!mInProtectedContext);
-    if (mInProtectedContext != originalProtectedState) {
-        getActiveContext()->setResourceCacheLimit(skiaCacheLimit);
-
-        if (shouldPreallocateBlurBuffers) {
-            mBlurFilter->preallocateBuffers(getActiveContext(), size);
+        // Check if preallocation is required
+        const BlurSwapChainKey preallocKey = {.displayId = "",
+                                              .uniqueLayerId = std::nullopt,
+                                              .regionIndex = -1};
+        auto& chainPtr = mActiveBlurSwapChains[preallocKey];
+        if (!chainPtr) {
+            chainPtr = std::make_shared<LayerSwapChain>();
         }
+        chainPtr->mCurrentIsProtected = originalProtectedState;
+        chainPtr->mLastActiveTime = systemTime(CLOCK_MONOTONIC);
+        shouldPreallocate =
+                !mBlurFilter->areBuffersPreallocated(getActiveContext(), size, chainPtr.get());
 
-        // Reset back to the initial context that was active when this method was called
-        useProtectedContext(originalProtectedState);
+        if (shouldPreallocate) {
+            // 1. Allocate unprotected buffers
+            useProtectedContext(false);
+            getActiveContext()->setResourceCacheLimit(skiaCacheLimit);
+            auto unprotectedTextures =
+                    mBlurFilter->allocateBuffers(getActiveContext(), size, false);
+
+            // 2. Allocate protected buffers if supported
+            std::vector<std::shared_ptr<AutoBackendTexture::LocalRef>> protectedTextures;
+            useProtectedContext(true);
+            if (mInProtectedContext) {
+                getActiveContext()->setResourceCacheLimit(skiaCacheLimit);
+                protectedTextures = mBlurFilter->allocateBuffers(getActiveContext(), size, true);
+            }
+
+            // Restore original state
+            useProtectedContext(originalProtectedState);
+
+            // 3. Swap
+            if (!unprotectedTextures.empty()) {
+                const BlurSwapChainKey preallocKey = {.displayId = "",
+                                                      .uniqueLayerId = std::nullopt,
+                                                      .regionIndex = -1};
+                auto& chainPtr = mActiveBlurSwapChains[preallocKey];
+                if (!chainPtr) {
+                    chainPtr = std::make_shared<LayerSwapChain>();
+                }
+                auto& chain = *chainPtr;
+
+                const int32_t side = std::max(size.width, size.height);
+
+                // Swap unprotected
+                chain.mUnprotectedDisplaySize = ui::Size(side, side);
+                for (int i = 0; i < kMaxSurfaces; i++) {
+                    chain.mUnprotectedTextures[i] = std::move(unprotectedTextures[i]);
+                }
+
+                // Swap protected
+                if (!protectedTextures.empty()) {
+                    chain.mProtectedDisplaySize = ui::Size(side, side);
+                    for (int i = 0; i < kMaxSurfaces; i++) {
+                        chain.mProtectedTextures[i] = std::move(protectedTextures[i]);
+                    }
+                }
+                mBlurFilter->firstFrame(&chain);
+            }
+        }
     }
 }
 
@@ -1838,25 +2410,20 @@ void SkiaRenderEngine::logStateForCrash() {
     }
 
     // May be a significant amount of data, so dump this after smaller critical state.
-    appendBackendSpecificInfoToDump(dumpStr);
+    appendBackendSpecificInfoToDump(dumpStr, DumpOptions::Succinct);
 
     logEachLineOfString(dumpStr);
 }
 
 void SkiaRenderEngine::dump(std::string& result) {
     // Dump for the specific backend (GLES or Vk)
-    appendBackendSpecificInfoToDump(result);
+    appendBackendSpecificInfoToDump(result, DumpOptions());
 
     // Info about protected content
     StringAppendF(&result, "RenderEngine supports protected context: %d\n",
                   supportsProtectedContent());
     StringAppendF(&result, "RenderEngine is in protected context: %d\n", mInProtectedContext);
-    int shadersCachedSinceLastCall = 0;
-    if (FlagManager::getInstance().shader_disk_cache()) {
-        shadersCachedSinceLastCall = ShaderCache::get(this->backend()).shadersCachedSinceLastCall();
-    } else {
-        shadersCachedSinceLastCall = mSkSLCacheMonitor.shadersCachedSinceLastCall();
-    }
+    int shadersCachedSinceLastCall = ShaderCache::get(this->backend()).shadersCachedSinceLastCall();
     StringAppendF(&result, "RenderEngine shaders cached since last dump/primeCache: %d\n",
                   shadersCachedSinceLastCall);
 
@@ -1900,6 +2467,14 @@ void SkiaRenderEngine::dump(std::string& result) {
         }
     }
     StringAppendF(&result, "\n");
+}
+
+std::future<void> SkiaRenderEngine::drainOOPRBuffers(const std::vector<OoprLayer>& layers) {
+    std::lock_guard<std::mutex> lock(mRenderingMutex);
+    drainOoprLayers(layers, mOoprFuncs);
+    std::promise<void> promise;
+    promise.set_value();
+    return promise.get_future();
 }
 
 } // namespace skia

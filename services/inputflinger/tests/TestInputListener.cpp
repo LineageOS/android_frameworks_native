@@ -16,9 +16,12 @@
 
 #include "TestInputListener.h"
 
+#include <com_android_input_flags.h>
 #include <gtest/gtest.h>
 
 namespace android {
+
+namespace input_flags = com::android::input::flags;
 
 // --- TestInputListener ---
 
@@ -36,7 +39,24 @@ void TestInputListener::assertNotifyInputDevicesChangedWasCalled() {
                                                         "to have been called."));
 }
 
+void TestInputListener::assertNotifyWindowInfosWasCalled() {
+    ASSERT_NO_FATAL_FAILURE(
+            assertCalled<
+                    NotifyWindowInfosArgs>(nullptr,
+                                           "Expected notifyWindowInfos() to have been called."));
+}
+
+void TestInputListener::assertNotifyDisplayTopologyWasCalled() {
+    ASSERT_NO_FATAL_FAILURE(
+            assertCalled<NotifyDisplayTopologyArgs>(nullptr,
+                                                    "Expected notifyDisplayTopology() to have been "
+                                                    "called."));
+}
+
 void TestInputListener::assertNotifyDeviceResetWasCalled(NotifyDeviceResetArgs* outEventArgs) {
+    if (input_flags::stop_sending_device_reset()) {
+        return;
+    }
     ASSERT_NO_FATAL_FAILURE(
             assertCalled<
                     NotifyDeviceResetArgs>(outEventArgs,
@@ -50,6 +70,9 @@ void TestInputListener::clearNotifyDeviceResetCalls() {
 
 void TestInputListener::assertNotifyDeviceResetWasCalled(
         const ::testing::Matcher<NotifyDeviceResetArgs>& matcher) {
+    if (input_flags::stop_sending_device_reset()) {
+        return;
+    }
     NotifyDeviceResetArgs outEventArgs;
     ASSERT_NO_FATAL_FAILURE(assertNotifyDeviceResetWasCalled(&outEventArgs));
     ASSERT_THAT(outEventArgs, matcher);
@@ -180,6 +203,14 @@ void TestInputListener::addToQueue(const NotifyArgsType& args) {
 
 void TestInputListener::notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) {
     addToQueue<NotifyInputDevicesChangedArgs>(args);
+}
+
+void TestInputListener::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
+    addToQueue<NotifyWindowInfosArgs>(args);
+}
+
+void TestInputListener::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    addToQueue<NotifyDisplayTopologyArgs>(std::move(args));
 }
 
 void TestInputListener::notifyDeviceReset(const NotifyDeviceResetArgs& args) {

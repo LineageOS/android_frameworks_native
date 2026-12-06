@@ -23,12 +23,15 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <thread>
 
 #include <android-base/properties.h>
 #include <android/binder_libbinder.h>
+#include <android/binder_manager.h>
 #include <common/WorkloadTracer.h>
 #include <common/trace.h>
 #include <ftl/concat.h>
+#include <ftl/fake_guard.h>
 #include <utils/Log.h>
 #include <utils/Mutex.h>
 
@@ -37,8 +40,10 @@
 #include <powermanager/PowerHalController.h>
 #include <powermanager/PowerHintSessionWrapper.h>
 
+#include <aidl/android/os/IHintManager.h>
 #include <common/FlagManager.h>
 #include "PowerAdvisor.h"
+#include "Scheduler/FrameTimeline.h"
 #include "SessionManager.h"
 
 namespace android::adpf::impl {
@@ -51,7 +56,11 @@ using ChannelMessageContents = hal::ChannelMessage::ChannelMessageContents;
 using MsgQueue = android::AidlMessageQueue<hal::ChannelMessage, SynchronizedReadWrite>;
 using FlagQueue = android::AidlMessageQueue<int8_t, SynchronizedReadWrite>;
 
-PowerAdvisor::~PowerAdvisor() = default;
+PowerAdvisor::~PowerAdvisor() {
+    if (mSessionManagerInitThread.joinable()) {
+        mSessionManagerInitThread.join();
+    }
+}
 
 namespace {
 void traceExpensiveRendering(bool enabled) {
@@ -67,42 +76,122 @@ static constexpr ftl::Flags<Workload> TRIGGER_LOAD_CHANGE_HINTS = Workload::EFFE
 } // namespace
 
 PowerAdvisor::PowerAdvisor(std::function<void()>&& sfDisableExpensiveFn,
+                           std::function<int32_t(int32_t)>&& getParentIdFn,
                            std::chrono::milliseconds timeout)
-      : mPowerHal(std::make_unique<power::PowerHalController>()) {
-    if (timeout > 0ms) {
-        mScreenUpdateTimer.emplace("UpdateImminentTimer", timeout,
-                                   /* resetCallback */ nullptr,
-                                   /* timeoutCallback */
-                                   [this, disableExpensiveFn = std::move(sfDisableExpensiveFn),
-                                    timeout] {
-                                       while (true) {
-                                           auto timeSinceLastUpdate = std::chrono::nanoseconds(
-                                                   systemTime() - mLastScreenUpdatedTime.load());
-                                           if (timeSinceLastUpdate >= timeout) {
-                                               break;
-                                           }
-                                           // We may try to disable expensive rendering and allow
-                                           // for sending DISPLAY_UPDATE_IMMINENT hints too early if
-                                           // we idled very shortly after updating the screen, so
-                                           // make sure we wait enough time.
-                                           std::this_thread::sleep_for(timeout -
-                                                                       timeSinceLastUpdate);
-                                       }
-                                       mSendUpdateImminent.store(true);
-                                       disableExpensiveFn();
-                                   });
+      : mPowerHal(std::make_unique<power::PowerHalController>()),
+        mPowerIdleTimeoutNs(timeout),
+        mGetParentIdFn(std::move(getParentIdFn)) {
+    if (FlagManager::getInstance().main_thread_idle_timer()) {
+        return;
     }
+
+    if (timeout <= 0ms) {
+        return;
+    }
+
+    auto timeoutCallback = [this, disableExpensiveFn = std::move(sfDisableExpensiveFn), timeout] {
+        while (true) {
+            const nsecs_t now = systemTime();
+            const nsecs_t lastUpdate = mLastScreenUpdatedTime.load();
+            const auto timeSinceLastUpdate = std::chrono::nanoseconds(now - lastUpdate);
+
+            if (timeSinceLastUpdate >= timeout) {
+                break;
+            }
+
+            // We may try to disable expensive rendering and allow
+            // for sending DISPLAY_UPDATE_IMMINENT hints too early if
+            // we idled very shortly after updating the screen, so
+            // make sure we wait enough time.
+            const auto remainingTime = timeout - timeSinceLastUpdate;
+            std::this_thread::sleep_for(remainingTime);
+        }
+        mSendUpdateImminent.store(true);
+        if (disableExpensiveFn) {
+            disableExpensiveFn();
+        }
+    };
+
+    mScreenUpdateTimer.emplace("UpdateImminentTimer", timeout,
+                               /* resetCallback */ nullptr, std::move(timeoutCallback));
 }
 
 void PowerAdvisor::init() {
-    // Defer starting the screen update timer until SurfaceFlinger finishes construction.
-    if (mScreenUpdateTimer) {
-        mScreenUpdateTimer->start();
+    if (!FlagManager::getInstance().main_thread_idle_timer()) {
+        // Defer starting the screen update timer until SurfaceFlinger finishes construction.
+        if (mScreenUpdateTimer) {
+            mScreenUpdateTimer->start();
+        }
     }
 }
 
 void PowerAdvisor::onBootFinished() {
     mBootFinished.store(true);
+
+    if (mSessionManagerInitThread.joinable()) {
+        mSessionManagerInitThread.join();
+    }
+
+    mSessionManagerInitThread = std::thread([this] { initSessionManager(); });
+}
+
+void PowerAdvisor::initSessionManager() {
+    std::shared_ptr<SessionManager> sessionManager = nullptr;
+    // Fetch PowerHAL support info and instantiate SessionManager on boot finished
+    std::call_once(mSessionManagerFlag, [this] {
+        if (!FlagManager::getInstance().adpf_timeline_api()) {
+            ALOGD("ADPF Timeline API: Flag is disabled, bypassing SessionManager "
+                  "initialization.");
+            return;
+        }
+        auto ret = getPowerHal().getSupportInfo();
+        if (!ret.isOk() || !ret.value().compositionData.isSupported) {
+            ALOGD("ADPF Timeline API: Timeline composition data is not supported by the "
+                  "PowerHAL.");
+            return;
+        }
+        const auto& supportInfo = ret.value();
+        auto manager = ndk::SharedRefBase::make<
+                SessionManager>(getuid(),
+                                SessionManager::Settings{
+                                        .maxBatchSize =
+                                                std::max(1,
+                                                         supportInfo.compositionData.maxBatchSize),
+                                        .preferBatchingToMaxSize =
+                                                supportInfo.compositionData.alwaysBatch,
+                                        .fpsUpdatesOnly = sOnlySendCompositionDataOnFPSChange,
+                                });
+        if (mGetParentIdFn) {
+            manager->setParentIdLookupFn(mGetParentIdFn);
+        }
+        std::lock_guard<std::mutex> lock(mSessionManagerMutex);
+        mSessionManager = std::move(manager);
+    });
+
+    {
+        // Copy the shared pointer under lock and release it before making the
+        // outgoing binder call below to prevent holding a local mutex during IPC.
+        std::lock_guard<std::mutex> lock(mSessionManagerMutex);
+        sessionManager = mSessionManager;
+    }
+
+    if (sessionManager != nullptr) {
+        // Register binder service with HintManagerService (Binder Push model)
+        ::ndk::SpAIBinder performanceHintBinder(AServiceManager_waitForService("performance_hint"));
+        if (performanceHintBinder.get() != nullptr) {
+            std::shared_ptr<aidl::android::os::IHintManager> hintManager =
+                    aidl::android::os::IHintManager::fromBinder(performanceHintBinder);
+            if (hintManager != nullptr) {
+                hintManager->passSessionManagerBinder(sessionManager->asBinder());
+                ALOGD("ADPF Timeline API: Successfully passed SessionManager binder to "
+                      "HintManagerService!");
+            } else {
+                ALOGE("ADPF Timeline API: Failed to interface with IHintManager");
+            }
+        } else {
+            ALOGE("ADPF Timeline API: performance_hint service not found!");
+        }
+    }
 }
 
 void PowerAdvisor::setOptimizeForPerformance(bool enabled) {
@@ -110,28 +199,42 @@ void PowerAdvisor::setOptimizeForPerformance(bool enabled) {
 }
 
 void PowerAdvisor::setExpensiveRenderingExpected(DisplayId displayId, bool expected) {
-    if (!mHasExpensiveRendering) {
+    if (!mHasExpensiveRendering.load()) {
         ALOGV("Skipped sending EXPENSIVE_RENDERING because HAL doesn't support it");
         return;
     }
-    if (expected) {
-        mExpensiveDisplays.insert(displayId);
-    } else {
-        mExpensiveDisplays.erase(displayId);
+    {
+        std::scoped_lock lock(mExpensiveDisplaysMutex);
+        if (expected) {
+            mExpensiveDisplays.insert(displayId);
+        } else {
+            mExpensiveDisplays.erase(displayId);
+        }
+    }
+    updateExpensiveRendering();
+}
+
+void PowerAdvisor::updateExpensiveRendering() {
+    if (!mHasExpensiveRendering.load()) {
+        return;
     }
 
-    const bool expectsExpensiveRendering = !mExpensiveDisplays.empty();
-    if (mNotifiedExpensiveRendering != expectsExpensiveRendering) {
+    bool expectsExpensiveRendering = false;
+    {
+        std::scoped_lock lock(mExpensiveDisplaysMutex);
+        expectsExpensiveRendering = !mExpensiveDisplays.empty();
+    }
+    if (mNotifiedExpensiveRendering.load() != expectsExpensiveRendering) {
         auto ret = getPowerHal().setMode(hal::Mode::EXPENSIVE_RENDERING, expectsExpensiveRendering);
         if (!ret.isOk()) {
             if (ret.isUnsupported()) {
-                mHasExpensiveRendering = false;
+                mHasExpensiveRendering.store(false);
             }
             return;
         }
 
-        mNotifiedExpensiveRendering = expectsExpensiveRendering;
-        traceExpensiveRendering(mNotifiedExpensiveRendering);
+        mNotifiedExpensiveRendering.store(expectsExpensiveRendering);
+        traceExpensiveRendering(expectsExpensiveRendering);
     }
 }
 
@@ -144,6 +247,19 @@ void PowerAdvisor::notifyCpuLoadUp() {
     sendHintSessionHint(hal::SessionHint::CPU_LOAD_UP);
 }
 
+void PowerAdvisor::sendDisplayUpdateImminentBoostAndCpuReset() {
+    sendHintSessionHint(hal::SessionHint::CPU_LOAD_RESET);
+
+    if (!mHasDisplayUpdateImminent) {
+        ALOGV("Skipped sending DISPLAY_UPDATE_IMMINENT because HAL doesn't support it");
+    } else {
+        auto ret = getPowerHal().setBoost(hal::Boost::DISPLAY_UPDATE_IMMINENT, 0);
+        if (ret.isUnsupported()) {
+            mHasDisplayUpdateImminent = false;
+        }
+    }
+}
+
 void PowerAdvisor::notifyDisplayUpdateImminentAndCpuReset() {
     // Only start sending this notification once the system has booted so we don't introduce an
     // early-boot dependency on Power HAL
@@ -151,18 +267,17 @@ void PowerAdvisor::notifyDisplayUpdateImminentAndCpuReset() {
         return;
     }
 
-    if (mSendUpdateImminent.exchange(false)) {
-        ALOGV("AIDL notifyDisplayUpdateImminentAndCpuReset");
-        sendHintSessionHint(hal::SessionHint::CPU_LOAD_RESET);
-
-        if (!mHasDisplayUpdateImminent) {
-            ALOGV("Skipped sending DISPLAY_UPDATE_IMMINENT because HAL doesn't support it");
-        } else {
-            auto ret = getPowerHal().setBoost(hal::Boost::DISPLAY_UPDATE_IMMINENT, 0);
-            if (ret.isUnsupported()) {
-                mHasDisplayUpdateImminent = false;
-            }
+    if (FlagManager::getInstance().main_thread_idle_timer()) {
+        const nsecs_t now = systemTime();
+        const nsecs_t lastUpdate = mLastScreenUpdatedTime.exchange(now);
+        if (std::chrono::nanoseconds(now - lastUpdate) >= mPowerIdleTimeoutNs) {
+            sendDisplayUpdateImminentBoostAndCpuReset();
         }
+        return;
+    }
+
+    if (mSendUpdateImminent.exchange(false)) {
+        sendDisplayUpdateImminentBoostAndCpuReset();
 
         if (mScreenUpdateTimer) {
             mScreenUpdateTimer->reset();
@@ -202,6 +317,7 @@ void PowerAdvisor::sendHintSessionHint(hal::SessionHint hint) {
     }
     SFTRACE_CALL();
     SFTRACE_INT("Session hint", static_cast<int>(hint));
+    std::shared_ptr<power::PowerHintSessionWrapper> sessionCopy;
     {
         std::scoped_lock lock(mHintSessionMutex);
         if (!ensurePowerHintSessionRunning()) {
@@ -209,10 +325,17 @@ void PowerAdvisor::sendHintSessionHint(hal::SessionHint hint) {
             return;
         }
         ALOGV("Sending session hint: %d", static_cast<int>(hint));
-        if (!writeHintSessionMessage<ChannelMessageContents::Tag::hint>(&hint, 1)) {
-            auto ret = mHintSession->sendHint(hint);
-            if (!ret.isOk()) {
-                ALOGW("Failed to send session hint with error: %s", ret.errorMessage());
+        if (writeHintSessionMessage<ChannelMessageContents::Tag::hint>(&hint, 1)) {
+            return;
+        }
+        sessionCopy = mHintSession;
+    }
+    if (sessionCopy) {
+        auto ret = sessionCopy->sendHint(hint);
+        if (!ret.isOk()) {
+            ALOGW("Failed to send session hint with error: %s", ret.errorMessage());
+            std::scoped_lock lock(mHintSessionMutex);
+            if (mHintSession == sessionCopy) {
                 mHintSession = nullptr;
             }
         }
@@ -284,6 +407,7 @@ void PowerAdvisor::updateTargetWorkDuration(Duration targetDuration) {
         return;
     }
     SFTRACE_CALL();
+    std::shared_ptr<power::PowerHintSessionWrapper> sessionCopy;
     {
         mTargetDuration = targetDuration;
         SFTRACE_INT64("Target Work Duration", targetDuration.ns());
@@ -296,11 +420,18 @@ void PowerAdvisor::updateTargetWorkDuration(Duration targetDuration) {
         ALOGV("Sending target time: %" PRId64 "ns", targetDuration.ns());
         mLastTargetDurationSent = targetDuration;
         auto target = targetDuration.ns();
-        if (!writeHintSessionMessage<ChannelMessageContents::Tag::targetDuration>(&target, 1)) {
-            auto ret = mHintSession->updateTargetWorkDuration(targetDuration.ns());
-            if (!ret.isOk()) {
-                ALOGW("Failed to set power hint target work duration with error: %s",
-                      ret.errorMessage());
+        if (writeHintSessionMessage<ChannelMessageContents::Tag::targetDuration>(&target, 1)) {
+            return;
+        }
+        sessionCopy = mHintSession;
+    }
+    if (sessionCopy) {
+        auto ret = sessionCopy->updateTargetWorkDuration(targetDuration.ns());
+        if (!ret.isOk()) {
+            ALOGW("Failed to set power hint target work duration with error: %s",
+                  ret.errorMessage());
+            std::scoped_lock lock(mHintSessionMutex);
+            if (mHintSession == sessionCopy) {
                 mHintSession = nullptr;
             }
         }
@@ -308,6 +439,15 @@ void PowerAdvisor::updateTargetWorkDuration(Duration targetDuration) {
 }
 
 void PowerAdvisor::reportActualWorkDuration() {
+    // When the Timeline API is active and SessionManager is present, SurfaceFlinger's work
+    // durations are reported as part of the telemetry batch instead. Return early to prevent double
+    // reporting.
+    if (FlagManager::getInstance().adpf_timeline_api()) {
+        std::lock_guard<std::mutex> lock(mSessionManagerMutex);
+        if (mSessionManager != nullptr) {
+            return;
+        }
+    }
     if (!mBootFinished || !sUseReportActualDuration || !usePowerHintSession()) {
         ALOGV("Actual work duration power hint cannot be sent, skipping");
         return;
@@ -320,10 +460,8 @@ void PowerAdvisor::reportActualWorkDuration() {
     }
     actualDuration->durationNanos += sTargetSafetyMargin.ns();
     SFTRACE_INT64("Reported Work Duration", actualDuration->durationNanos);
-    if (supportsGpuReporting()) {
-        SFTRACE_INT64("Reported cpu duration", actualDuration->cpuDurationNanos);
-        SFTRACE_INT64("Reported gpu duration", actualDuration->gpuDurationNanos);
-    }
+    SFTRACE_INT64("Reported cpu duration", actualDuration->cpuDurationNanos);
+    SFTRACE_INT64("Reported gpu duration", actualDuration->gpuDurationNanos);
 
     if (sTraceHintSessionData) {
         SFTRACE_INT64("Measured duration", actualDuration->durationNanos);
@@ -437,11 +575,8 @@ bool PowerAdvisor::startPowerHintSession(std::vector<int32_t>&& threadIds) {
     }
 }
 
-bool PowerAdvisor::supportsGpuReporting() {
-    return mBootFinished && FlagManager::getInstance().adpf_gpu_sf();
-}
-
 void PowerAdvisor::setGpuStartTime(DisplayId displayId, TimePoint startTime) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     DisplayTimingData& displayData = mDisplayTimingData[displayId];
     if (displayData.gpuEndFenceTime) {
         nsecs_t signalTime = displayData.gpuEndFenceTime->getSignalTime();
@@ -465,34 +600,14 @@ void PowerAdvisor::setGpuStartTime(DisplayId displayId, TimePoint startTime) {
 }
 
 void PowerAdvisor::setGpuFenceTime(DisplayId displayId, std::unique_ptr<FenceTime>&& fenceTime) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     DisplayTimingData& displayData = mDisplayTimingData[displayId];
-    if (displayData.gpuEndFenceTime && !supportsGpuReporting()) {
-        nsecs_t signalTime = displayData.gpuEndFenceTime->getSignalTime();
-        if (signalTime != Fence::SIGNAL_TIME_INVALID && signalTime != Fence::SIGNAL_TIME_PENDING) {
-            displayData.lastValidGpuStartTime = displayData.gpuStartTime;
-            displayData.lastValidGpuEndTime = TimePoint::fromNs(signalTime);
-            for (auto&& [_, otherDisplayData] : mDisplayTimingData) {
-                // If the previous display started before us but ended after we should have
-                // started, then it likely delayed our start time and we must compensate for that.
-                // Displays finishing earlier should have already made their way through this call
-                // and swapped their timing into "lastValid" from "latest", so we check that here.
-                if (!otherDisplayData.lastValidGpuStartTime.has_value()) continue;
-                if ((*otherDisplayData.lastValidGpuStartTime < *displayData.gpuStartTime) &&
-                    (*otherDisplayData.lastValidGpuEndTime > *displayData.gpuStartTime)) {
-                    displayData.lastValidGpuStartTime = *otherDisplayData.lastValidGpuEndTime;
-                    break;
-                }
-            }
-        }
-    }
     displayData.gpuEndFenceTime = std::move(fenceTime);
-    if (!supportsGpuReporting()) {
-        displayData.gpuStartTime = TimePoint::now();
-    }
 }
 
 void PowerAdvisor::setHwcValidateTiming(DisplayId displayId, TimePoint validateStartTime,
                                         TimePoint validateEndTime) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     DisplayTimingData& displayData = mDisplayTimingData[displayId];
     displayData.hwcValidateStartTime = validateStartTime;
     displayData.hwcValidateEndTime = validateEndTime;
@@ -500,16 +615,19 @@ void PowerAdvisor::setHwcValidateTiming(DisplayId displayId, TimePoint validateS
 
 void PowerAdvisor::setHwcPresentTiming(DisplayId displayId, TimePoint presentStartTime,
                                        TimePoint presentEndTime) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     DisplayTimingData& displayData = mDisplayTimingData[displayId];
     displayData.hwcPresentStartTime = presentStartTime;
     displayData.hwcPresentEndTime = presentEndTime;
 }
 
 void PowerAdvisor::setSkippedValidate(DisplayId displayId, bool skipped) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     mDisplayTimingData[displayId].skippedValidate = skipped;
 }
 
 void PowerAdvisor::setRequiresRenderEngine(DisplayId displayId, bool requiresRenderEngine) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     mDisplayTimingData[displayId].requiresRenderEngine = requiresRenderEngine;
 }
 
@@ -527,6 +645,7 @@ void PowerAdvisor::setFrameDelay(Duration frameDelayDuration) {
 }
 
 void PowerAdvisor::setHwcPresentDelayedTime(DisplayId displayId, TimePoint earliestFrameStartTime) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     mDisplayTimingData[displayId].hwcPresentDelayedTime = earliestFrameStartTime;
 }
 
@@ -538,37 +657,125 @@ void PowerAdvisor::setCompositeEnd(TimePoint compositeEndTime) {
     mLastPostcompDuration = compositeEndTime - mLastSfPresentEndTime;
 }
 
-void PowerAdvisor::setDisplays(std::vector<DisplayId>& displayIds) {
-    mDisplayIds = displayIds;
+void PowerAdvisor::setDisplays(std::span<const DisplayId> displayIds) {
+    mDisplayIds.clear();
+    for (const auto id : displayIds) {
+        mDisplayIds.push_back(id);
+    }
+
+    // Remove entries for displays that are no longer active to ensure resource cleanup.
+    {
+        std::scoped_lock lock{mDisplayTimingMutex};
+        std::erase_if(mDisplayTimingData, [&](const auto& item) {
+            return std::find(mDisplayIds.begin(), mDisplayIds.end(), item.first) ==
+                    mDisplayIds.end();
+        });
+    }
+
+    {
+        std::scoped_lock lock{mExpensiveDisplaysMutex};
+        std::erase_if(mExpensiveDisplays, [&](DisplayId id) {
+            return std::find(mDisplayIds.begin(), mDisplayIds.end(), id) == mDisplayIds.end();
+        });
+    }
+    updateExpensiveRendering();
 }
 
 void PowerAdvisor::setTotalFrameTargetWorkDuration(Duration targetDuration) {
     mTotalFrameTargetDuration = targetDuration;
 }
 
-std::shared_ptr<SessionManager> PowerAdvisor::getSessionManager() {
+std::shared_ptr<SessionManager> PowerAdvisor::getSessionManager() REQUIRES(kMainThreadContext) {
+    std::lock_guard<std::mutex> lock(mSessionManagerMutex);
+    // Don't return SessionManager if it doesn't exist, or if it's inactive, either because it
+    // hasn't existed for the entire current frame, or because nothing is happening
+    if (mSessionManager == nullptr || !mSessionManager->isActive()) {
+        return nullptr;
+    }
     return mSessionManager;
 }
 
-sp<IBinder> PowerAdvisor::getOrCreateSessionManagerForBinder(uid_t uid) {
-    // Flag guards the creation of SessionManager
-    if (mSessionManager == nullptr) {
-        mSessionManager = ndk::SharedRefBase::make<SessionManager>(uid);
+void PowerAdvisor::submitCompositionDataToHal(SessionManager& sessionManager)
+        REQUIRES(kMainThreadContext) {
+    if (!sessionManager.finalizeCompositionData()) {
+        return;
     }
-    return AIBinder_toPlatformBinder(mSessionManager->asBinder().get());
+    auto& batch = sessionManager.getCompositionDataBatch();
+    if (batch.empty()) {
+        return;
+    }
+    std::optional<hal::WorkDuration> actualDuration = estimateWorkDuration();
+    if (actualDuration.has_value() && actualDuration->durationNanos >= 0) {
+        const nsecs_t cpuDuration = std::max<nsecs_t>(0, actualDuration->cpuDurationNanos);
+        const nsecs_t gpuDuration = std::max<nsecs_t>(0, actualDuration->gpuDurationNanos);
+
+        hal::LatchedFrameData latchedFrame;
+        latchedFrame.frameStartTimestampNanos = actualDuration->workPeriodStartTimestampNanos;
+        latchedFrame.intendedPresentTimestampNanos =
+                !mExpectedPresentTimes.empty() ? mExpectedPresentTimes.back().ns() : 0;
+        latchedFrame.bufferSubmissionTimestampNanos =
+                actualDuration->workPeriodStartTimestampNanos + cpuDuration;
+        latchedFrame.gpuSignalTimestampNanos =
+                actualDuration->workPeriodStartTimestampNanos + cpuDuration + gpuDuration;
+        latchedFrame.usedGpu = (gpuDuration > 0);
+
+        hal::FrameProducer sfProducer;
+        sfProducer.producerId = kSurfaceFlingerProducerId;
+        sfProducer.uid = static_cast<int32_t>(getuid());
+        sfProducer.fps = mTargetDuration.ns() > 0 ? 1e9 / static_cast<double>(mTargetDuration.ns())
+                                                  : kDefaultFps;
+        sfProducer.currentlyLatchedFrame = std::move(latchedFrame);
+
+        batch.back().producers.push_back(std::move(sfProducer));
+    }
+
+    getPowerHal().sendCompositionData(batch);
+    batch.clear();
 }
 
-std::vector<DisplayId> PowerAdvisor::getOrderedDisplayIds(
-        std::optional<TimePoint> DisplayTimingData::*sortBy) {
-    std::vector<DisplayId> sortedDisplays;
+void PowerAdvisor::passFrameTimingInfo(
+        const scheduler::FrameTargets& targets,
+        const std::unique_ptr<scheduler::FrameTimeline>& frameTimeline)
+        REQUIRES(kMainThreadContext) {
+    SFTRACE_NAME("Timeline API");
+    std::shared_ptr<SessionManager> sessionManager;
+    {
+        std::lock_guard<std::mutex> lock(mSessionManagerMutex);
+        sessionManager = mSessionManager;
+    }
+    if (sessionManager == nullptr) {
+        return;
+    }
+    sessionManager->initForFrame();
+    if (sessionManager->getPowerTimeline() != nullptr) {
+        sessionManager->getPowerTimeline()->passFrameTargets(targets);
+        if (frameTimeline != nullptr) {
+            frameTimeline->populatePowerTimeline(*sessionManager->getPowerTimeline());
+        }
+        submitCompositionDataToHal(*sessionManager);
+    }
+}
+
+void PowerAdvisor::updateSessionManagerActive() REQUIRES(kMainThreadContext) {
+    std::lock_guard<std::mutex> lock(mSessionManagerMutex);
+    if (mSessionManager != nullptr) {
+        mSessionManager->updateActive();
+    }
+}
+
+ftl::SmallVector<DisplayId, 8> PowerAdvisor::getOrderedDisplayIds(
+        std::optional<TimePoint> DisplayTimingData::* sortBy) REQUIRES(mDisplayTimingMutex) {
+    ftl::SmallVector<DisplayId, 8> sortedDisplays;
     std::copy_if(mDisplayIds.begin(), mDisplayIds.end(), std::back_inserter(sortedDisplays),
-                 [&](DisplayId id) {
+                 [&](DisplayId id) NO_THREAD_SAFETY_ANALYSIS {
                      return mDisplayTimingData.count(id) &&
-                             (mDisplayTimingData[id].*sortBy).has_value();
+                             (mDisplayTimingData.at(id).*sortBy).has_value();
                  });
-    std::sort(sortedDisplays.begin(), sortedDisplays.end(), [&](DisplayId idA, DisplayId idB) {
-        return *(mDisplayTimingData[idA].*sortBy) < *(mDisplayTimingData[idB].*sortBy);
-    });
+    std::sort(sortedDisplays.begin(), sortedDisplays.end(),
+              [&](DisplayId idA, DisplayId idB) NO_THREAD_SAFETY_ANALYSIS {
+                  return *(mDisplayTimingData.at(idA).*sortBy) <
+                          *(mDisplayTimingData.at(idB).*sortBy);
+              });
     return sortedDisplays;
 }
 
@@ -591,44 +798,50 @@ std::optional<hal::WorkDuration> PowerAdvisor::estimateWorkDuration() {
     // used to accumulate gpu time as we iterate over the active displays
     std::optional<TimePoint> estimatedGpuEndTime;
 
-    std::vector<DisplayId>&& displayIds =
-            getOrderedDisplayIds(&DisplayTimingData::hwcPresentStartTime);
     DisplayTimeline displayTiming;
     std::optional<GpuTimeline> firstGpuTimeline;
 
-    // Iterate over the displays that use hwc in the same order they are presented
-    for (DisplayId displayId : displayIds) {
-        if (mDisplayTimingData.count(displayId) == 0) {
-            continue;
-        }
+    {
+        std::scoped_lock lock{mDisplayTimingMutex};
+        ftl::SmallVector<DisplayId, 8> displayIds =
+                getOrderedDisplayIds(&DisplayTimingData::hwcPresentStartTime);
 
-        auto& displayData = mDisplayTimingData.at(displayId);
-
-        displayTiming = displayData.calculateDisplayTimeline(mLastPresentFenceTime);
-
-        // Update predicted present finish time with this display's present time
-        estimatedHwcEndTime = displayTiming.hwcPresentEndTime;
-
-        // Track how long we spent waiting for the fence, can be excluded from the timing estimate
-        idleDuration += displayTiming.probablyWaitsForPresentFence
-                ? mLastPresentFenceTime - displayTiming.presentFenceWaitStartTime
-                : 0ns;
-
-        // Track how long we spent waiting to present, can be excluded from the timing estimate
-        idleDuration += displayTiming.hwcPresentDelayDuration;
-
-        // Estimate the reference frame's gpu timing
-        auto gpuTiming = displayData.estimateGpuTiming(previousValidGpuEndTime);
-        if (gpuTiming.has_value()) {
-            if (!firstGpuTimeline.has_value()) {
-                firstGpuTimeline = gpuTiming;
+        // Iterate over the displays that use hwc in the same order they are presented
+        for (DisplayId displayId : displayIds) {
+            auto it = mDisplayTimingData.find(displayId);
+            if (it == mDisplayTimingData.end()) {
+                continue;
             }
-            previousValidGpuEndTime = gpuTiming->startTime + gpuTiming->duration;
 
-            // Estimate the prediction frame's gpu end time from the reference frame
-            estimatedGpuEndTime = std::max(displayTiming.hwcPresentStartTime,
-                                           estimatedGpuEndTime.value_or(TimePoint{0ns})) +
-                    gpuTiming->duration;
+            auto& displayData = it->second;
+
+            displayTiming = displayData.calculateDisplayTimeline(mLastPresentFenceTime);
+
+            // Update predicted present finish time with this display's present time
+            estimatedHwcEndTime = displayTiming.hwcPresentEndTime;
+
+            // Track how long we spent waiting for the fence, can be excluded from the timing
+            // estimate
+            idleDuration += displayTiming.probablyWaitsForPresentFence
+                    ? mLastPresentFenceTime - displayTiming.presentFenceWaitStartTime
+                    : 0ns;
+
+            // Track how long we spent waiting to present, can be excluded from the timing estimate
+            idleDuration += displayTiming.hwcPresentDelayDuration;
+
+            // Estimate the reference frame's gpu timing
+            auto gpuTiming = displayData.estimateGpuTiming(previousValidGpuEndTime);
+            if (gpuTiming.has_value()) {
+                if (!firstGpuTimeline.has_value()) {
+                    firstGpuTimeline = gpuTiming;
+                }
+                previousValidGpuEndTime = gpuTiming->startTime + gpuTiming->duration;
+
+                // Estimate the prediction frame's gpu end time from the reference frame
+                estimatedGpuEndTime = std::max(displayTiming.hwcPresentStartTime,
+                                               estimatedGpuEndTime.value_or(TimePoint{0ns})) +
+                        gpuTiming->duration;
+            }
         }
     }
 
@@ -650,7 +863,8 @@ std::optional<hal::WorkDuration> PowerAdvisor::estimateWorkDuration() {
     Duration flingerDuration =
             estimatedFlingerEndTime + mLastPostcompDuration - mCommitStartTimes.back();
     Duration estimatedGpuDuration = firstGpuTimeline.has_value()
-            ? estimatedGpuEndTime.value_or(TimePoint{0ns}) - firstGpuTimeline->startTime
+            ? std::max(0ns,
+                       estimatedGpuEndTime.value_or(TimePoint{0ns}) - firstGpuTimeline->startTime)
             : Duration::fromNs(0);
 
     // Combine the two timings into a single normalized one
@@ -661,8 +875,8 @@ std::optional<hal::WorkDuration> PowerAdvisor::estimateWorkDuration() {
             .timeStampNanos = TimePoint::now().ns(),
             .durationNanos = combinedDuration.ns(),
             .workPeriodStartTimestampNanos = mCommitStartTimes.back().ns(),
-            .cpuDurationNanos = supportsGpuReporting() ? cpuDuration.ns() : 0,
-            .gpuDurationNanos = supportsGpuReporting() ? estimatedGpuDuration.ns() : 0,
+            .cpuDurationNanos = cpuDuration.ns(),
+            .gpuDurationNanos = estimatedGpuDuration.ns(),
     };
     if (sTraceHintSessionData) {
         SFTRACE_INT64("Idle duration", idleDuration.ns());
@@ -675,12 +889,14 @@ std::optional<hal::WorkDuration> PowerAdvisor::estimateWorkDuration() {
 Duration PowerAdvisor::combineTimingEstimates(Duration totalDuration, Duration flingerDuration) {
     Duration targetDuration{0ns};
     targetDuration = mTargetDuration;
-    if (!mTotalFrameTargetDuration.has_value()) return flingerDuration;
+    if (!mTotalFrameTargetDuration.has_value() || mTotalFrameTargetDuration->ns() <= 0)
+        return flingerDuration;
 
     // Normalize total to the flinger target (vsync period) since that's how often we actually send
     // hints
-    Duration normalizedTotalDuration = Duration::fromNs((targetDuration.ns() * totalDuration.ns()) /
-                                                        mTotalFrameTargetDuration->ns());
+    Duration normalizedTotalDuration = Duration::fromNs(
+            static_cast<int64_t>((static_cast<double>(targetDuration.ns()) * totalDuration.ns()) /
+                                 mTotalFrameTargetDuration->ns()));
     return std::max(flingerDuration, normalizedTotalDuration);
 }
 
@@ -754,6 +970,9 @@ const Duration PowerAdvisor::sTargetSafetyMargin = std::chrono::microseconds(
 const bool PowerAdvisor::sUseReportActualDuration =
         base::GetBoolProperty(std::string("debug.adpf.use_report_actual_duration"), true);
 
+const bool PowerAdvisor::sOnlySendCompositionDataOnFPSChange =
+        base::GetBoolProperty(std::string("debug.adpf.timeline_only_send_on_fps_change"), false);
+
 power::PowerHalController& PowerAdvisor::getPowerHal() {
     static std::once_flag halFlag;
     std::call_once(halFlag, [this] { mPowerHal->init(); });
@@ -810,7 +1029,8 @@ void PowerAdvisor::setCommittedWorkload(ftl::Flags<Workload> workload) {
 
         // Provides a load up hint only for effects that require client
         // composition, such as blur or shadows.
-        if (mCommittedWorkload.any(adpf::Workload::EFFECTS)) {
+        if (!FlagManager::getInstance().workload_hints_disabled() &&
+            mCommittedWorkload.any(adpf::Workload::EFFECTS)) {
             notifyCpuLoadUp();
         }
     }

@@ -27,6 +27,7 @@
 #include <ui/DisplayMode.h>
 #include <ui/Size.h>
 #include <utils/Timers.h>
+#include <optional>
 
 #include <common/FlagManager.h>
 #include <scheduler/Fps.h>
@@ -60,7 +61,13 @@ class DisplayMode {
 public:
     class Builder {
     public:
-        explicit Builder(hal::HWConfigId id) : mDisplayMode(new DisplayMode(id)) {}
+        // Constructor for Physical Displays, requiring a valid HWC configuration ID.
+        Builder(PhysicalDisplayId id, hal::HWConfigId hwcId)
+              : mDisplayMode(new DisplayMode(id, hwcId)) {}
+
+        // Constructor for Virtual Displays, which operate at a fixed rate and lack HWC configs.
+        explicit Builder(VirtualDisplayIdVariant id)
+              : mDisplayMode(new DisplayMode(toVariant(id))) {}
 
         DisplayModePtr build() {
             return std::const_pointer_cast<const DisplayMode>(std::move(mDisplayMode));
@@ -68,11 +75,6 @@ public:
 
         Builder& setId(DisplayModeId id) {
             mDisplayMode->mId = id;
-            return *this;
-        }
-
-        Builder& setPhysicalDisplayId(PhysicalDisplayId id) {
-            mDisplayMode->mPhysicalDisplayId = id;
             return *this;
         }
 
@@ -134,13 +136,17 @@ public:
             }
         }
 
+        static DisplayIdVariant toVariant(VirtualDisplayIdVariant id) {
+            return ftl::match(id, [](auto id) -> DisplayIdVariant { return id; });
+        }
+
         std::shared_ptr<DisplayMode> mDisplayMode;
     };
 
     DisplayModeId getId() const { return mId; }
 
-    hal::HWConfigId getHwcId() const { return mHwcId; }
-    PhysicalDisplayId getPhysicalDisplayId() const { return mPhysicalDisplayId; }
+    std::optional<hal::HWConfigId> getHwcId() const { return mHwcId; }
+    DisplayIdVariant getDisplayIdVariant() const { return mDisplayIdVariant; }
 
     ui::Size getResolution() const { return mResolution; }
     int32_t getWidth() const { return mResolution.getWidth(); }
@@ -172,12 +178,12 @@ public:
     hal::OutputType getHdrOutputType() const { return mHdrOutputType; }
 
 private:
-    explicit DisplayMode(hal::HWConfigId id) : mHwcId(id) {}
+    explicit DisplayMode(DisplayIdVariant id, std::optional<hal::HWConfigId> hwcId = std::nullopt)
+          : mHwcId(hwcId), mDisplayIdVariant(id) {}
 
-    const hal::HWConfigId mHwcId;
+    const std::optional<hal::HWConfigId> mHwcId;
+    const DisplayIdVariant mDisplayIdVariant;
     DisplayModeId mId;
-
-    PhysicalDisplayId mPhysicalDisplayId;
 
     ui::Size mResolution;
     Fps mVsyncRate;
@@ -196,11 +202,17 @@ inline bool equalsExceptDisplayModeId(const DisplayMode& lhs, const DisplayMode&
 }
 
 inline std::string to_string(const DisplayMode& mode) {
-    return base::StringPrintf("{id=%d, hwcId=%d, resolution=%dx%d, vsyncRate=%s, "
+    return base::StringPrintf("{id=%d, hwcId=%s, resolution=%dx%d, vsyncRate=%s, "
                               "dpi=%.2fx%.2f, group=%d, vrrConfig=%s, hdrOutputType=%s}",
-                              ftl::to_underlying(mode.getId()), mode.getHwcId(), mode.getWidth(),
-                              mode.getHeight(), to_string(mode.getVsyncRate()).c_str(),
-                              mode.getDpi().x, mode.getDpi().y, mode.getGroup(),
+                              ftl::to_underlying(mode.getId()),
+                              mode.getHwcId()
+                                      .transform(
+                                              [](hal::HWConfigId id) { return std::to_string(id); })
+                                      .value_or(std::string("nullopt"))
+                                      .c_str(),
+                              mode.getWidth(), mode.getHeight(),
+                              to_string(mode.getVsyncRate()).c_str(), mode.getDpi().x,
+                              mode.getDpi().y, mode.getGroup(),
                               to_string(mode.getVrrConfig()).c_str(),
                               toString(mode.getHdrOutputType()).c_str());
 }

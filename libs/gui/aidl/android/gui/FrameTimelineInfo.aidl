@@ -54,4 +54,9 @@ parcelable FrameTimelineInfo {
     // 0 is first frame of animation / non-animated frame.
     // -1 means animation time is absent/unknown.
     long animationTime = -1;
+
+    // Animation ID counter that changes for each animation.
+    // -1 should be used by clients to mean unknown/absent, but treated as a
+    // regular ID by consumers.
+    long animationCounter = -1;
 }

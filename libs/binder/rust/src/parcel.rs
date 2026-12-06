@@ -17,7 +17,7 @@
 //! Container for messages that are sent via binder.
 
 use crate::binder::AsNative;
-use crate::error::{status_result, Result, StatusCode};
+use crate::error::{Result, StatusCode, status_result};
 use crate::proxy::SpIBinder;
 use crate::sys;
 
@@ -34,8 +34,9 @@ mod parcelable_holder;
 
 pub use self::file_descriptor::ParcelFileDescriptor;
 pub use self::parcelable::{
-    Deserialize, DeserializeArray, DeserializeOption, Parcelable, Serialize, SerializeArray,
-    SerializeOption, UnstructuredParcelable, NON_NULL_PARCELABLE_FLAG, NULL_PARCELABLE_FLAG,
+    Deserialize, DeserializeArray, DeserializeOption, NON_NULL_PARCELABLE_FLAG,
+    NULL_PARCELABLE_FLAG, Parcelable, Serialize, SerializeArray, SerializeOption,
+    UnstructuredParcelable,
 };
 pub use self::parcelable_holder::{ParcelableHolder, ParcelableMetadata};
 
@@ -916,9 +917,11 @@ mod tests {
         }
 
         assert!(parcel.write(&["str1", "str2", "str3"][..]).is_ok());
-        assert!(parcel
-            .write(&[String::from("str4"), String::from("str5"), String::from("str6"),][..])
-            .is_ok());
+        assert!(
+            parcel
+                .write(&[String::from("str4"), String::from("str5"), String::from("str6"),][..])
+                .is_ok()
+        );
 
         let s1 = "Hello, Binder!";
         let s2 = "This is a utf8 string.";

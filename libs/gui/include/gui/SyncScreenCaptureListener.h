@@ -34,7 +34,7 @@ public:
     ScreenCaptureResults waitForResults() {
         std::future<ScreenCaptureResults> resultsFuture = resultsPromise.get_future();
         const auto screenCaptureResults = resultsFuture.get();
-        if (screenCaptureResults.fenceResult.ok()) {
+        if (screenCaptureResults.fenceResult.has_value()) {
             screenCaptureResults.fenceResult.value()->waitForever("");
         }
         return screenCaptureResults;

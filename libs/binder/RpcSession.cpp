@@ -286,15 +286,8 @@ status_t RpcSession::transact(const sp<IBinder>& binder, uint32_t code, const Pa
 }
 
 status_t RpcSession::sendDecStrong(const BpBinder* binder) {
-    // target is 0 because this is used to free BpBinder objects
-    return sendDecStrongToTarget(binder->getPrivateAccessor().rpcAddress(), 0 /*target*/);
-}
-
-status_t RpcSession::sendDecStrongToTarget(uint64_t address, size_t target) {
-    ExclusiveConnection connection;
-    status_t status = ExclusiveConnection::find(this, ConnectionUse::CLIENT_REFCOUNT, &connection);
-    if (status != OK) return status;
-    return state()->sendDecStrongToTarget(*connection.get(), *this, address, target);
+    // count is SIZE_MAX because this is used to free BpBinder objects
+    return state()->maybeSendDecStrong(*this, binder->getPrivateAccessor().rpcAddress(), SIZE_MAX);
 }
 
 status_t RpcSession::readId() {
@@ -857,14 +850,14 @@ sp<RpcSession::RpcConnection> RpcSession::assignIncomingConnectionToThisThread(
         return nullptr;
     }
 
-    sp<RpcConnection> session = sp<RpcConnection>::make();
-    session->rpcTransport = std::move(rpcTransport);
-    session->exclusiveTid = binder::os::GetThreadId();
+    sp<RpcConnection> connection = sp<RpcConnection>::make();
+    connection->rpcTransport = std::move(rpcTransport);
+    connection->exclusiveTid = binder::os::GetThreadId();
 
-    mConnections.mIncoming.push_back(session);
+    mConnections.mIncoming.push_back(connection);
     mConnections.mMaxIncoming = mConnections.mIncoming.size();
 
-    return session;
+    return connection;
 }
 
 bool RpcSession::removeIncomingConnection(const sp<RpcConnection>& connection) {

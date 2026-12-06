@@ -19,26 +19,26 @@
 #include <NotifyArgsBuilders.h>
 #include <android-base/logging.h>
 #include <android-base/stringprintf.h>
+#include <frameworks/native/tracing/frameworks_native_trace_packet.pb.h>
+#include <frameworks/native/tracing/winscope/frameworks_native_winscope.pb.h>
 #include <gtest/gtest.h>
 #include <input/InputEventLabels.h>
 #include <input/PrintTools.h>
-#include <perfetto/trace/android/android_input_event.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions_impl.pbzero.h>
-#include <perfetto/trace/evdev.pbzero.h>
-
+#include <protos/perfetto/common/builtin_clock.pb.h>
+#include <protos/perfetto/trace/trace_packet.pb.h>
 #include <utility>
 
 namespace android {
 
-using perfetto::protos::pbzero::AndroidInputEvent;
+using com::android::internal::AndroidInputEvent;
+using com::android::internal::AndroidKeyEvent;
+using com::android::internal::AndroidMotionEvent;
+using com::android::internal::AndroidWindowInputDispatchEvent;
+using com::android::internal::EvdevEvent;
+using com::android::internal::FrameworksNativeWinscopeExtensions;
+using com::android::internal::FrameworksNativeWinscopeTracePacket;
+using com::android::internal::WinscopeExtensions;
 using perfetto::protos::pbzero::AndroidInputEventConfig;
-using perfetto::protos::pbzero::AndroidKeyEvent;
-using perfetto::protos::pbzero::AndroidMotionEvent;
-using perfetto::protos::pbzero::AndroidWindowInputDispatchEvent;
-using perfetto::protos::pbzero::EvdevEvent;
-using perfetto::protos::pbzero::WinscopeExtensions;
-using perfetto::protos::pbzero::WinscopeExtensionsImpl;
 
 // These operator<< definitions must be in the global namespace for them to be accessible to the
 // GTEST library. They cannot be in the anonymous namespace.
@@ -86,37 +86,36 @@ std::string stopTrace(std::unique_ptr<perfetto::TracingSession> tracingSession) 
 // Decodes the trace, and returns all of the traced input events, and whether they were each
 // traced as a redacted event.
 auto decodeTrace(const std::string& rawTrace) {
-    using namespace perfetto::protos::pbzero;
+    ArrayMap<AndroidMotionEvent, bool /*redacted*/> tracedMotions;
+    ArrayMap<AndroidKeyEvent, bool /*redacted*/> tracedKeys;
+    ArrayMap<AndroidWindowInputDispatchEvent, bool /*redacted*/> tracedWindowDispatches;
+    std::vector<EvdevEvent> tracedRawEvents;
 
-    ArrayMap<AndroidMotionEvent::Decoder, bool /*redacted*/> tracedMotions;
-    ArrayMap<AndroidKeyEvent::Decoder, bool /*redacted*/> tracedKeys;
-    ArrayMap<AndroidWindowInputDispatchEvent::Decoder, bool /*redacted*/> tracedWindowDispatches;
-    std::vector<EvdevEvent::Decoder> tracedRawEvents;
-
-    Trace::Decoder trace{rawTrace};
-    if (trace.has_packet()) {
-        for (auto it = trace.packet(); it; it++) {
-            TracePacket::Decoder packet{it->as_bytes()};
-            if (packet.has_evdev_event()) {
-                tracedRawEvents.emplace_back(packet.evdev_event());
+    perfetto::protos::Trace trace;
+    if (trace.ParseFromString(rawTrace)) {
+        for (const perfetto::protos::TracePacket& packet : trace.packet()) {
+            if (packet.HasExtension(
+                        com::android::internal::FrameworksNativeTracePacket::evdev_event)) {
+                tracedRawEvents.emplace_back(packet.GetExtension(
+                        com::android::internal::FrameworksNativeTracePacket::evdev_event));
             }
-            if (!packet.has_winscope_extensions()) {
+            if (!packet.HasExtension(FrameworksNativeWinscopeTracePacket::winscope_extensions)) {
                 continue;
             }
 
-            WinscopeExtensions::Decoder extensions{packet.winscope_extensions()};
-            const auto& field =
-                    extensions.Get(WinscopeExtensionsImpl::kAndroidInputEventFieldNumber);
-            if (!field.valid()) {
+            const WinscopeExtensions& extensions =
+                    packet.GetExtension(FrameworksNativeWinscopeTracePacket::winscope_extensions);
+            if (!extensions.HasExtension(FrameworksNativeWinscopeExtensions::android_input_event)) {
                 continue;
             }
 
             EXPECT_TRUE(packet.has_timestamp());
             EXPECT_TRUE(packet.has_timestamp_clock_id());
             EXPECT_EQ(packet.timestamp_clock_id(),
-                      static_cast<uint32_t>(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC));
+                      static_cast<uint32_t>(perfetto::protos::BUILTIN_CLOCK_MONOTONIC));
 
-            AndroidInputEvent::Decoder event{field.as_bytes()};
+            const AndroidInputEvent& event = extensions.GetExtension(
+                    FrameworksNativeWinscopeExtensions::android_input_event);
             if (event.has_dispatcher_motion_event()) {
                 tracedMotions.emplace_back(event.dispatcher_motion_event(),
                                            /*redacted=*/false);
@@ -148,34 +147,34 @@ auto decodeTrace(const std::string& rawTrace) {
                       std::move(tracedWindowDispatches), std::move(tracedRawEvents)};
 }
 
-bool eventMatches(const MotionEvent& expected, const AndroidMotionEvent::Decoder& traced) {
+bool eventMatches(const MotionEvent& expected, const AndroidMotionEvent& traced) {
     return static_cast<uint32_t>(expected.getId()) == traced.event_id();
 }
 
-bool eventMatches(const KeyEvent& expected, const AndroidKeyEvent::Decoder& traced) {
+bool eventMatches(const KeyEvent& expected, const AndroidKeyEvent& traced) {
     return static_cast<uint32_t>(expected.getId()) == traced.event_id();
 }
 
 bool eventMatches(const InputTraceSession::WindowDispatchEvent& expected,
-                  const AndroidWindowInputDispatchEvent::Decoder& traced) {
+                  const AndroidWindowInputDispatchEvent& traced) {
     return static_cast<uint32_t>(getId(expected.event)) == traced.event_id() &&
             expected.window->getId() == traced.window_id();
 }
 
-static std::ostream& operator<<(std::ostream& out, const AndroidMotionEvent::Decoder& motion) {
+static std::ostream& operator<<(std::ostream& out, const AndroidMotionEvent& motion) {
     out << "MotionEvent(id=" << motion.event_id()
         << ", action=" << MotionEvent::actionToString(motion.action()) << ")";
     return out;
 }
 
-static std::ostream& operator<<(std::ostream& out, const AndroidKeyEvent::Decoder& key) {
+static std::ostream& operator<<(std::ostream& out, const AndroidKeyEvent& key) {
     out << "KeyEvent(id=" << key.event_id() << ", action=" << KeyEvent::actionToString(key.action())
         << ", key_code=" << key.key_code() << ")";
     return out;
 }
 
 static std::ostream& operator<<(std::ostream& out,
-                                const AndroidWindowInputDispatchEvent::Decoder& dispatch) {
+                                const AndroidWindowInputDispatchEvent& dispatch) {
     out << "WindowDispatch(event_id=" << dispatch.event_id()
         << ", window_id=" << dispatch.window_id() << ")";
     return out;
@@ -274,7 +273,7 @@ void InputTraceSession::verifyExpectations(const std::string& rawTrace) {
     verifyRawEvents(tracedRawEvents);
 }
 
-void InputTraceSession::verifyRawEvents(const std::vector<EvdevEvent::Decoder>& tracedRawEvents) {
+void InputTraceSession::verifyRawEvents(const std::vector<EvdevEvent>& tracedRawEvents) {
     // TODO(b/394861376): tests that check raw event tracing currently fail if an evdev event from
     //   a real input device comes in during the run (e.g. from a real finger on the touchscreen).
     //   We should filter the raw events from the trace and only consider ones from devices
@@ -289,9 +288,9 @@ void InputTraceSession::verifyRawEvents(const std::vector<EvdevEvent::Decoder>& 
         SCOPED_TRACE(::testing::Message()
                      << "Expected raw event " << i << " (" << expectedLabels.type << " "
                      << expectedLabels.code << " " << expectedLabels.value << ")");
-        const EvdevEvent::Decoder& traced = tracedRawEvents[i];
+        const EvdevEvent& traced = tracedRawEvents[i];
         ASSERT_TRUE(traced.has_input_event());
-        const EvdevEvent::InputEvent::Decoder& tracedInputEvent{traced.input_event()};
+        const EvdevEvent::InputEvent& tracedInputEvent = traced.input_event();
         const EvdevEventLabel tracedLabels =
                 InputEventLookup::getLinuxEvdevLabel(tracedInputEvent.type(),
                                                      tracedInputEvent.code(),

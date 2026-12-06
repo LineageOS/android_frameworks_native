@@ -127,11 +127,11 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     SFTRACE_CALL();
     compositionengine::LayerFE::LayerSettings layerSettings;
     layerSettings.geometry.originalBounds = mSnapshot->geomLayerBounds;
-
+    layerSettings.uniqueLayerId = mSnapshot->uniqueSequence;
     if (mSnapshot->parentRoundedCorner.hasRequestedRadius()) {
         layerSettings.geometry.otherRoundedCornersRadii =
-                mSnapshot->parentRoundedCorner.sfDrawnRadii;
-        layerSettings.geometry.otherCrop = mSnapshot->parentRoundedCorner.cropRect;
+                mSnapshot->parentRoundedCorner.sfDrawnRadii.get();
+        layerSettings.geometry.otherCrop = mSnapshot->parentRoundedCorner.cropRect.get();
     } else {
         layerSettings.geometry.otherCrop = mSnapshot->parentGeomLayerCrop;
     }
@@ -140,22 +140,24 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
             (FlagManager::getInstance().disable_transparent_region_hint())
             ? mSnapshot->geomLayerBounds
             : reduce(mSnapshot->geomLayerBounds, mSnapshot->transparentRegionHint);
-    layerSettings.geometry.positionTransform = mSnapshot->geomLayerTransform.asMatrix4();
+    layerSettings.geometry.positionTransform = mSnapshot->geomLayerTransform.get().asMatrix4();
 
     // skip drawing content if the targetSettings indicate the content will be occluded
     const bool drawContent = targetSettings.realContentIsVisible || targetSettings.clearContent;
     layerSettings.skipContentDraw = !drawContent;
 
     if (!mSnapshot->colorTransformIsIdentity) {
-        layerSettings.colorTransform = mSnapshot->colorTransform;
+        layerSettings.colorTransform = mSnapshot->colorTransform.get();
     }
 
     const auto& roundedCornerState = mSnapshot->roundedCorner;
-    layerSettings.geometry.roundedCornersRadii = roundedCornerState.sfDrawnRadii;
-    layerSettings.geometry.roundedCornersCrop = roundedCornerState.cropRect;
+    layerSettings.geometry.roundedCornersRadii = roundedCornerState.sfDrawnRadii.get();
+    layerSettings.geometry.roundedCornersCrop = roundedCornerState.cropRect.get();
+    layerSettings.isOpaqueWithClientRoundedCorners = roundedCornerState.wouldBeOpaque;
+    layerSettings.geometry.clientDrawnCornersRadii = roundedCornerState.clientDrawnRadii.get();
 
     layerSettings.alpha = mSnapshot->alpha;
-    layerSettings.sourceDataspace = mSnapshot->dataspace;
+    layerSettings.sourceDataspace = mSnapshot->dataspace.get();
 
     // Override the dataspace transfer from 170M to sRGB if the device configuration requests this.
     // We do this here instead of in buffer info so that dumpsys can still report layers that are
@@ -170,15 +172,16 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     }
 
     layerSettings.whitePointNits = targetSettings.whitePointNits;
+    layerSettings.blurThrottlingTargetFps = mSnapshot->blurThrottlingTargetFps;
     switch (targetSettings.blurSetting) {
         case LayerFE::ClientCompositionTargetSettings::BlurSetting::Enabled:
-            layerSettings.backgroundBlurRadius = mSnapshot->backgroundBlurRadius;
+            layerSettings.backgroundBlurRadius = mSnapshot->backgroundBlurRadius.get();
             layerSettings.backgroundBlurScale = mSnapshot->backgroundBlurScale;
             layerSettings.blurRegions = mSnapshot->blurRegions;
             layerSettings.blurRegionTransform = mSnapshot->localTransformInverse.asMatrix4();
             break;
         case LayerFE::ClientCompositionTargetSettings::BlurSetting::BackgroundBlurOnly:
-            layerSettings.backgroundBlurRadius = mSnapshot->backgroundBlurRadius;
+            layerSettings.backgroundBlurRadius = mSnapshot->backgroundBlurRadius.get();
             layerSettings.backgroundBlurScale = mSnapshot->backgroundBlurScale;
             break;
         case LayerFE::ClientCompositionTargetSettings::BlurSetting::BlurRegionsOnly:
@@ -195,12 +198,20 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     layerSettings.name = mSnapshot->name;
     layerSettings.luts = mSnapshot->luts ? mSnapshot->luts : targetSettings.luts;
 
-    layerSettings.renderCommandBuffer = mSnapshot->renderCommandBuffer;
-    layerSettings.renderResourceCache = mSnapshot->renderResourceCache;
+    layerSettings.renderCommandBufferConsumer = mSnapshot->renderCommandBufferConsumer;
+    layerSettings.ooprCache = mSnapshot->ooprCache;
     layerSettings.renderCommandBufferFrameId = mSnapshot->renderCommandBufferFrameId;
 
+    if (fillsColor() && !hasBufferOrSidebandStream()) {
+        // If fill bounds are occluded or the fill color is invalid skip the fill settings.
+        if (targetSettings.realContentIsVisible) {
+            layerSettings.source.solidColor = mSnapshot->color.get().rgb;
+        }
+        return layerSettings;
+    }
+
     if (hasEffect() && !hasBufferOrSidebandStream()) {
-        prepareEffectsClientComposition(layerSettings, targetSettings);
+        layerSettings.skipContentDraw = true;
         return layerSettings;
     }
 
@@ -211,6 +222,9 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
 void LayerFE::prepareClearClientComposition(LayerFE::LayerSettings& layerSettings,
                                             bool blackout) const {
     layerSettings.source.buffer.buffer = nullptr;
+    layerSettings.renderCommandBufferConsumer = nullptr;
+    layerSettings.ooprCache = nullptr;
+    layerSettings.renderCommandBufferFrameId = 0;
     layerSettings.source.solidColor = half3(0.0f, 0.0f, 0.0f);
     layerSettings.disableBlending = true;
     layerSettings.bufferId = 0;
@@ -222,29 +236,26 @@ void LayerFE::prepareClearClientComposition(LayerFE::LayerSettings& layerSetting
     layerSettings.name = mSnapshot->name;
 }
 
-void LayerFE::prepareEffectsClientComposition(
-        compositionengine::LayerFE::LayerSettings& layerSettings,
-        compositionengine::LayerFE::ClientCompositionTargetSettings& targetSettings) const {
-    // If fill bounds are occluded or the fill color is invalid skip the fill settings.
-    if (targetSettings.realContentIsVisible && fillsColor()) {
-        // Set color for color fill settings.
-        layerSettings.source.solidColor = mSnapshot->color.rgb;
-    } else if (hasBlur() || drawShadows() || hasBorderSettings() || hasBoxShadowSettings()) {
-        layerSettings.skipContentDraw = true;
-    }
-}
-
 void LayerFE::prepareBufferStateClientComposition(
         compositionengine::LayerFE::LayerSettings& layerSettings,
         compositionengine::LayerFE::ClientCompositionTargetSettings& targetSettings) const {
     SFTRACE_CALL();
+    const bool blackOutLayer =
+            (mSnapshot->hasProtectedContent.get() && !targetSettings.isProtected) ||
+            (mSnapshot->isSecure && !targetSettings.isSecure);
+
+    if (mSnapshot->renderCommandBufferFrameId) {
+        if (blackOutLayer) {
+            prepareClearClientComposition(layerSettings, true /* blackout */);
+        }
+        return;
+    }
+
     if (CC_UNLIKELY(!mSnapshot->externalTexture)) {
         // If there is no buffer for the layer or we have sidebandstream where there is no
         // activeBuffer, then we need to return LayerSettings.
         return;
     }
-    bool blackOutLayer = (mSnapshot->hasProtectedContent && !targetSettings.isProtected) ||
-                (mSnapshot->isSecure && !targetSettings.isSecure);
     const bool bufferCanBeUsedAsHwTexture =
             mSnapshot->externalTexture->getUsage() & GraphicBuffer::USAGE_HW_TEXTURE;
     if (blackOutLayer || !bufferCanBeUsedAsHwTexture) {
@@ -255,7 +266,7 @@ void LayerFE::prepareBufferStateClientComposition(
     }
 
     layerSettings.source.buffer.buffer = mSnapshot->externalTexture;
-    layerSettings.source.buffer.isOpaque = mSnapshot->contentOpaque;
+    layerSettings.source.buffer.isOpaque = mSnapshot->contentOpaque.get();
     layerSettings.source.buffer.fence = mSnapshot->acquireFence;
     layerSettings.source.buffer.usePremultipliedAlpha = mSnapshot->premultipliedAlpha;
     bool hasSmpte2086 = mSnapshot->hdrMetadata.validTypes & HdrMetadata::SMPTE2086;
@@ -280,10 +291,10 @@ void LayerFE::prepareBufferStateClientComposition(
     layerSettings.source.buffer.maxLuminanceNits = maxLuminance;
     layerSettings.frameNumber = mSnapshot->frameNumber;
     layerSettings.bufferId = mSnapshot->externalTexture->getId();
-    layerSettings.sequence = mSnapshot->sequence;
+    layerSettings.sequence = mSnapshot->sequence.get();
 
     const bool useFiltering = targetSettings.needsFiltering ||
-                              mSnapshot->geomLayerTransform.needsBilinearFiltering();
+            mSnapshot->geomLayerTransform.get().needsBilinearFiltering();
 
     // Query the texture matrix given our current filtering mode.
     float textureMatrix[16];
@@ -405,16 +416,17 @@ void LayerFE::setWasClientComposed(const sp<Fence>& fence) {
 }
 
 bool LayerFE::hasBufferOrSidebandStream() const {
-    return mSnapshot->externalTexture || mSnapshot->sidebandStream;
+    return mSnapshot->externalTexture || mSnapshot->sidebandStream ||
+            mSnapshot->renderCommandBufferFrameId;
 }
 
 bool LayerFE::fillsColor() const {
-    return mSnapshot->color.r >= 0.0_hf && mSnapshot->color.g >= 0.0_hf &&
-            mSnapshot->color.b >= 0.0_hf;
+    return mSnapshot->color.get().r >= 0.0_hf && mSnapshot->color.get().g >= 0.0_hf &&
+            mSnapshot->color.get().b >= 0.0_hf;
 }
 
 bool LayerFE::hasBlur() const {
-    return mSnapshot->backgroundBlurRadius > 0 || mSnapshot->blurRegions.size() > 0;
+    return mSnapshot->backgroundBlurRadius.get() > 0 || mSnapshot->blurRegions.size() > 0;
 }
 
 bool LayerFE::hasBorderSettings() const {
@@ -471,6 +483,10 @@ ftl::Future<FenceResult> LayerFE::createReleaseFenceFuture() {
 
 LayerFE::ReleaseFencePromiseStatus LayerFE::getReleaseFencePromiseStatus() {
     return mReleaseFencePromiseStatus;
+}
+
+bool LayerFE::hasPreviousBuffer() const {
+    return mSnapshot->hasPreviousBuffer;
 }
 
 void LayerFE::setReleasedBuffer(sp<GraphicBuffer> buffer) {

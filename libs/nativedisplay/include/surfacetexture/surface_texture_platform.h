@@ -87,8 +87,9 @@ AHardwareBuffer* ASurfaceTexture_dequeueBuffer(
         ASurfaceTexture* st, int* outSlotid, android_dataspace* outDataspace,
         AHdrMetadataType* outHdrType, android_cta861_3_metadata* outCta861_3,
         android_smpte2086_metadata* outSmpte2086, float* outTransformMatrix, uint32_t* outTransform,
-        bool* outNewContent, ASurfaceTexture_createReleaseFence createFence,
-        ASurfaceTexture_fenceWait fenceWait, void* fencePassThroughHandle, ARect* currentCrop);
+        uint32_t* outScalingMode, bool* outNewContent,
+        ASurfaceTexture_createReleaseFence createFence, ASurfaceTexture_fenceWait fenceWait,
+        void* fencePassThroughHandle, ARect* currentCrop);
 
 } // namespace android
 

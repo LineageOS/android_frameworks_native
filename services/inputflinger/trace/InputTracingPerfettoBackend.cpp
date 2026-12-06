@@ -21,13 +21,18 @@
 #include "AndroidInputEventProtoConverter.h"
 
 #include <android-base/logging.h>
+#include <android/tracing/frameworks_native_trace_packet.pbzero.h>
+#include <android/tracing/winscope/android_input_event.pbzero.h>
+#include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
 #include <binder/IServiceManager.h>
 #include <input/Input.h>
-#include <perfetto/trace/android/android_input_event.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions_impl.pbzero.h>
+#include <perfetto/tracing/data_source.h>
 #include <private/android_filesystem_config.h>
 #include <utils/String16.h>
+
+#include <flat_map>
+#include <mutex>
+#include <vector>
 
 namespace android::input_trace::impl {
 
@@ -37,8 +42,9 @@ constexpr auto INPUT_EVENT_TRACE_DATA_SOURCE_NAME = "android.input.inputevent";
 
 using ProtoConverter =
         AndroidInputEventProtoConverter<proto::AndroidMotionEvent, proto::AndroidKeyEvent,
-                                        proto::AndroidWindowInputDispatchEvent, proto::EvdevEvent,
-                                        proto::AndroidInputEventConfig::Decoder>;
+                                        proto::AndroidWindowInputDispatchEvent,
+                                        com::android::internal::pbzero::EvdevEvent,
+                                        perfetto_proto::AndroidInputEventConfig::Decoder>;
 
 bool isPermanentlyAllowed(gui::Uid uid) {
     switch (uid.val()) {
@@ -103,6 +109,17 @@ void PerfettoBackend::InputEventDataSource::OnStop(const InputEventDataSource::S
     LOG(INFO) << "Stopping perfetto trace for: " << INPUT_EVENT_TRACE_DATA_SOURCE_NAME
               << ", instanceId: " << mInstanceId;
     InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) { ctx.Flush(); });
+}
+
+void PerfettoBackend::InputEventDataSource::WillClearIncrementalState(
+        const ClearIncrementalStateArgs&) {
+    std::scoped_lock lock(sCallbacksLock);
+    LOG(INFO) << "Incremental state cleared for: " << INPUT_EVENT_TRACE_DATA_SOURCE_NAME
+              << ", instanceId: " << mInstanceId << ". Calling "
+              << sIncrementalStateClearedCallbacks.size() << " callbacks.";
+    for (const auto& [owner, callback] : sIncrementalStateClearedCallbacks) {
+        callback();
+    }
 }
 
 void PerfettoBackend::InputEventDataSource::initializeUidMap() {
@@ -202,6 +219,11 @@ std::once_flag PerfettoBackend::sDataSourceRegistrationFlag{};
 
 std::atomic<int32_t> PerfettoBackend::sNextInstanceId{1};
 
+std::mutex PerfettoBackend::sCallbacksLock{};
+
+std::flat_map<void*, InputTracingBackendInterface::IncrementalStateClearedCallback>
+        PerfettoBackend::sIncrementalStateClearedCallbacks{};
+
 PerfettoBackend::PerfettoBackend() {
     // Use a once-flag to ensure that the data source is only registered once per boot, since
     // we never unregister the InputEventDataSource.
@@ -218,6 +240,17 @@ PerfettoBackend::PerfettoBackend() {
         LOG(INFO) << "InputTracer initialized for data source: "
                   << INPUT_EVENT_TRACE_DATA_SOURCE_NAME;
     });
+}
+
+void PerfettoBackend::registerIncrementalStateClearedCallback(
+        void* owner, IncrementalStateClearedCallback callback) {
+    std::scoped_lock lock(sCallbacksLock);
+    sIncrementalStateClearedCallbacks.emplace(owner, std::move(callback));
+}
+
+void PerfettoBackend::deregisterIncrementalStateClearedCallback(void* owner) {
+    std::scoped_lock lock(sCallbacksLock);
+    sIncrementalStateClearedCallbacks.erase(owner);
 }
 
 void PerfettoBackend::traceMotionEvent(const TracedMotionEvent& event,
@@ -239,9 +272,14 @@ void PerfettoBackend::traceMotionEvent(const TracedMotionEvent& event,
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(metadata.processingTimestamp);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* winscopeExtensions = static_cast<perfetto::protos::pbzero::WinscopeExtensionsImpl*>(
-                tracePacket->set_winscope_extensions());
-        auto* inputEvent = winscopeExtensions->set_android_input_event();
+        auto* winscopeExtensions =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket*>(
+                        tracePacket.get())
+                        ->set_winscope_extensions();
+        auto* inputEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeExtensions*>(
+                        winscopeExtensions)
+                        ->set_android_input_event();
         auto* dispatchMotion = isRedacted ? inputEvent->set_dispatcher_motion_event_redacted()
                                           : inputEvent->set_dispatcher_motion_event();
         ProtoConverter::toProtoMotionEvent(event, *dispatchMotion, isRedacted);
@@ -267,9 +305,14 @@ void PerfettoBackend::traceKeyEvent(const TracedKeyEvent& event,
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(metadata.processingTimestamp);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* winscopeExtensions = static_cast<perfetto::protos::pbzero::WinscopeExtensionsImpl*>(
-                tracePacket->set_winscope_extensions());
-        auto* inputEvent = winscopeExtensions->set_android_input_event();
+        auto* winscopeExtensions =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket*>(
+                        tracePacket.get())
+                        ->set_winscope_extensions();
+        auto* inputEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeExtensions*>(
+                        winscopeExtensions)
+                        ->set_android_input_event();
         auto* dispatchKey = isRedacted ? inputEvent->set_dispatcher_key_event_redacted()
                                        : inputEvent->set_dispatcher_key_event();
         ProtoConverter::toProtoKeyEvent(event, *dispatchKey, isRedacted);
@@ -295,9 +338,14 @@ void PerfettoBackend::traceWindowDispatch(const WindowDispatchArgs& dispatchArgs
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(dispatchArgs.deliveryTime);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* winscopeExtensions = static_cast<perfetto::protos::pbzero::WinscopeExtensionsImpl*>(
-                tracePacket->set_winscope_extensions());
-        auto* inputEvent = winscopeExtensions->set_android_input_event();
+        auto* winscopeExtensions =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket*>(
+                        tracePacket.get())
+                        ->set_winscope_extensions();
+        auto* inputEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeExtensions*>(
+                        winscopeExtensions)
+                        ->set_android_input_event();
         auto* dispatchEvent = isRedacted
                 ? inputEvent->set_dispatcher_window_dispatch_event_redacted()
                 : inputEvent->set_dispatcher_window_dispatch_event();
@@ -308,17 +356,20 @@ void PerfettoBackend::traceWindowDispatch(const WindowDispatchArgs& dispatchArgs
 void PerfettoBackend::traceRawEvent(const RawEvent& event, const TracedEventMetadata& metadata) {
     InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
         auto dataSource = ctx.GetDataSourceLocked();
-        if (!dataSource.valid()) {
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
             return;
         }
-        // TODO(b/394861376): check whether evdev tracing is enabled in the trace configuration.
+        dataSource->initializeUidMap();
         if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
             return;
         }
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(event.readTime);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* evdevEvent = tracePacket->set_evdev_event();
+        com::android::internal::pbzero::EvdevEvent* evdevEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeTracePacket*>(
+                        tracePacket.get())
+                        ->set_evdev_event();
         ProtoConverter::toProtoEvdevEvent(event, *evdevEvent);
     });
 }
@@ -327,17 +378,20 @@ void PerfettoBackend::traceEvdevDeviceAddition(const TracedEvdevDevice& device,
                                                const TracedEventMetadata& metadata) {
     InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
         auto dataSource = ctx.GetDataSourceLocked();
-        if (!dataSource.valid()) {
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
             return;
         }
-        // TODO(b/394861376): check whether evdev tracing is enabled in the trace configuration.
+        dataSource->initializeUidMap();
         if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
             return;
         }
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(metadata.processingTimestamp);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* evdevEvent = tracePacket->set_evdev_event();
+        com::android::internal::pbzero::EvdevEvent* evdevEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeTracePacket*>(
+                        tracePacket.get())
+                        ->set_evdev_event();
         ProtoConverter::toProtoEvdevDeviceAdditionEvent(device, *evdevEvent);
     });
 }
@@ -346,18 +400,44 @@ void PerfettoBackend::traceEvdevDeviceRemoval(RawDeviceId deviceId,
                                               const TracedEventMetadata& metadata) {
     InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
         auto dataSource = ctx.GetDataSourceLocked();
-        if (!dataSource.valid()) {
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
             return;
         }
-        // TODO(b/394861376): check whether evdev tracing is enabled in the trace configuration.
+        dataSource->initializeUidMap();
         if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
             return;
         }
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(metadata.processingTimestamp);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* evdevEvent = tracePacket->set_evdev_event();
+        com::android::internal::pbzero::EvdevEvent* evdevEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeTracePacket*>(
+                        tracePacket.get())
+                        ->set_evdev_event();
         ProtoConverter::toProtoEvdevDeviceRemovalEvent(deviceId, *evdevEvent);
+    });
+}
+
+void PerfettoBackend::traceEvdevDevicesSnapshot(
+        std::unique_ptr<const std::vector<TracedEvdevDevice>> devices,
+        const TracedEventMetadata& metadata) {
+    InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
+        auto dataSource = ctx.GetDataSourceLocked();
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
+            return;
+        }
+        dataSource->initializeUidMap();
+        if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
+            return;
+        }
+        auto tracePacket = ctx.NewTracePacket();
+        tracePacket->set_timestamp(metadata.processingTimestamp);
+        tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
+        com::android::internal::pbzero::EvdevEvent* evdevEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeTracePacket*>(
+                        tracePacket.get())
+                        ->set_evdev_event();
+        ProtoConverter::toProtoEvdevDevicesSnapshotEvent(*devices, *evdevEvent);
     });
 }
 

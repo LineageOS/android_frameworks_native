@@ -57,6 +57,7 @@ public:
             compositionengine::LayerFE::ClientCompositionTargetSettings&) const;
     CompositionResult stealCompositionResult();
     ftl::Future<FenceResult> createReleaseFenceFuture() override;
+    bool hasPreviousBuffer() const override;
     void setReleaseFence(const FenceResult& releaseFence) override;
     LayerFE::ReleaseFencePromiseStatus getReleaseFencePromiseStatus() override;
     void setReleasedBuffer(sp<GraphicBuffer> buffer) override;
@@ -81,13 +82,9 @@ private:
     void prepareBufferStateClientComposition(
             compositionengine::LayerFE::LayerSettings&,
             compositionengine::LayerFE::ClientCompositionTargetSettings&) const;
-    void prepareEffectsClientComposition(
-            compositionengine::LayerFE::LayerSettings&,
-            compositionengine::LayerFE::ClientCompositionTargetSettings&) const;
 
     bool hasEffect() const {
-        return fillsColor() || drawShadows() || hasBlur() || hasBorderSettings() ||
-                hasBoxShadowSettings();
+        return drawShadows() || hasBlur() || hasBorderSettings() || hasBoxShadowSettings();
     }
     bool hasBufferOrSidebandStream() const;
 

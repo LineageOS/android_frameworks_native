@@ -2,6 +2,9 @@
   "presubmit": [
     {
       "name": "libvulkan_test"
+    },
+    {
+      "name": "libvulkan_layers_test"
     }
   ]
 }

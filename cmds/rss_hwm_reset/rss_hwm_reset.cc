@@ -28,12 +28,14 @@
 #define LOG_TAG "rss_hwm_reset"
 
 #include <dirent.h>
-
-#include <string>
+#include <fcntl.h>
+#include <string.h>
 #include <unistd.h>
 
-#include <android-base/file.h>
+#include <string>
+
 #include <android-base/stringprintf.h>
+#include <android-base/unique_fd.h>
 #include <log/log.h>
 
 namespace {
@@ -68,8 +70,19 @@ void reset_dmabuf_rss_hwm(const char* pid) {
         dmabuf_rss_hwm_state = EXISTS;
     }
 
-    if (!::android::base::WriteStringToFile("0", dmabuf_rss_hwm_path)) {
-        ALOGE("unable to write %s", dmabuf_rss_hwm_path.c_str());
+    android::base::unique_fd fd(
+            TEMP_FAILURE_RETRY(open(dmabuf_rss_hwm_path.c_str(), O_WRONLY | O_CLOEXEC)));
+    if (fd == -1) {
+        if (errno != ENOENT && errno != ESRCH) {
+            ALOGE("unable to open %s: %s", dmabuf_rss_hwm_path.c_str(), strerror(errno));
+        }
+        return;
+    }
+
+    if (TEMP_FAILURE_RETRY(write(fd.get(), "0", 1)) < 0) {
+        if (errno != ENOENT && errno != ESRCH) {
+            ALOGE("unable to write %s: %s", dmabuf_rss_hwm_path.c_str(), strerror(errno));
+        }
     }
 }
 
@@ -78,7 +91,11 @@ void reset_dmabuf_rss_hwm(const char* pid) {
 void reset_rss_hwm(const char* pid) {
     std::string clear_refs_path =
             ::android::base::StringPrintf("/proc/%s/clear_refs", pid);
-    ::android::base::WriteStringToFile("5", clear_refs_path);
+    android::base::unique_fd fd(
+            TEMP_FAILURE_RETRY(open(clear_refs_path.c_str(), O_WRONLY | O_CLOEXEC)));
+    if (fd != -1) {
+        TEMP_FAILURE_RETRY(write(fd.get(), "5", 1));
+    }
 }
 }
 

@@ -22,7 +22,6 @@
 #include "input/DisplayViewport.h"
 #include "input/Input.h"
 
-#include <android-base/stringprintf.h>
 #include <android/log.h>
 #include <ftl/enum.h>
 
@@ -31,8 +30,6 @@
 #define INDENT3 "      "
 #define INDENT4 "        "
 #define INDENT5 "          "
-
-using android::base::StringPrintf;
 
 namespace android {
 
@@ -114,7 +111,7 @@ void InputReaderConfiguration::dump(std::string& dump) const {
 
 void InputReaderConfiguration::dumpViewport(std::string& dump, const DisplayViewport& viewport)
         const {
-    dump += StringPrintf(INDENT4 "%s\n", viewport.toString().c_str());
+    dump += INDENT4 + viewport.toString() + "\n";
 }
 
 

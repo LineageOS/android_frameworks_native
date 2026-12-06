@@ -21,23 +21,23 @@ mod surface;
 
 pub use ffi::{AHardwareBuffer_Format, AHardwareBuffer_UsageFlags};
 pub use handle::NativeHandle;
-pub use surface::{buffer::Buffer, Surface};
+pub use surface::{Surface, buffer::Buffer};
 
 use binder::{
+    StatusCode,
     binder_impl::{BorrowedParcel, UnstructuredParcelable},
     impl_deserialize_for_unstructured_parcelable, impl_serialize_for_unstructured_parcelable,
-    unstable_api::{status_result, AsNative},
-    StatusCode,
+    unstable_api::{AsNative, status_result},
 };
 use ffi::{
     AHardwareBuffer, AHardwareBuffer_Desc, AHardwareBuffer_Plane, AHardwareBuffer_Planes,
     AHardwareBuffer_readFromParcel, AHardwareBuffer_writeToParcel, ARect,
 };
 use std::fmt::{self, Debug, Formatter};
-use std::mem::{forget, size_of, ManuallyDrop};
+use std::mem::{ManuallyDrop, forget, size_of};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::raw::c_int;
-use std::ptr::{self, null_mut, NonNull};
+use std::ptr::{self, NonNull, null_mut};
 use std::{ffi::c_void, rc::Rc};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Ref};
 
@@ -548,9 +548,11 @@ impl Debug for HardwareBuffer {
 
 impl Clone for HardwareBuffer {
     fn clone(&self) -> Self {
-        // SAFETY: ptr is guaranteed to be non-null and the acquire can not fail.
-        unsafe { ffi::AHardwareBuffer_acquire(self.0.as_ptr()) };
-        Self(self.0)
+        // SAFETY: The AHardwareBuffer pointer we pass is guaranteed to be non-null and valid
+        // because it must have been allocated by `AHardwareBuffer_allocate`,
+        // `AHardwareBuffer_readFromParcel` or the caller of `from_raw` and we have not yet
+        // released it.
+        unsafe { Self::clone_from_raw(self.0) }
     }
 }
 

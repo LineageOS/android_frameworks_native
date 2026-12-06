@@ -221,7 +221,7 @@ TEST_F(EventHubTest, MapKey) {
     ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_A);
     ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_A);
     ASSERT_EQ(mappedKey->metaState, 0);
-    ASSERT_EQ(mappedKey->flags, 0u);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
 
     mappedKey = mEventHub->mapKey(mDeviceId, BTN_EAST, 0, 0);
 
@@ -229,7 +229,7 @@ TEST_F(EventHubTest, MapKey) {
     ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_B);
     ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_B);
     ASSERT_EQ(mappedKey->metaState, 0);
-    ASSERT_EQ(mappedKey->flags, 0u);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
 }
 
 TEST_F(EventHubTest, MapKey_withKeyRemapping) {
@@ -243,14 +243,14 @@ TEST_F(EventHubTest, MapKey_withKeyRemapping) {
     ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_X);
     ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_A);
     ASSERT_EQ(mappedKey->metaState, 0);
-    ASSERT_EQ(mappedKey->flags, 0u);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
 
     mappedKey = mEventHub->mapKey(mDeviceId, BTN_EAST, 0, 0);
     ASSERT_TRUE(mappedKey);
     ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_Y);
     ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_B);
     ASSERT_EQ(mappedKey->metaState, 0);
-    ASSERT_EQ(mappedKey->flags, 0u);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
 
     mEventHub->setKeyRemapping(mDeviceId, {{AKEYCODE_BUTTON_A, AKEYCODE_BUTTON_L1}});
 
@@ -259,14 +259,14 @@ TEST_F(EventHubTest, MapKey_withKeyRemapping) {
     ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_L1);
     ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_A);
     ASSERT_EQ(mappedKey->metaState, 0);
-    ASSERT_EQ(mappedKey->flags, 0u);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
 
     mappedKey = mEventHub->mapKey(mDeviceId, BTN_EAST, 0, 0);
     ASSERT_TRUE(mappedKey);
     ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_B);
     ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_B);
     ASSERT_EQ(mappedKey->metaState, 0);
-    ASSERT_EQ(mappedKey->flags, 0u);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
 }
 
 // --- BitArrayTest ---

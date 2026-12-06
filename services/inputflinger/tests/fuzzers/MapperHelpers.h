@@ -185,7 +185,7 @@ public:
                     .originalKeyCode = static_cast<KeyCode>(
                             mFdp->ConsumeIntegral<std::underlying_type_t<KeyCode>>()),
                     .metaState = mFdp->ConsumeIntegral<int32_t>(),
-                    .flags = mFdp->ConsumeIntegral<uint32_t>(),
+                    .flags = ftl::Flags<PolicyFlag>(mFdp->ConsumeIntegral<uint32_t>()),
             };
         }
         return std::nullopt;
@@ -294,6 +294,10 @@ public:
     void cancelVibrate(int32_t deviceId) override {}
 
     std::vector<int32_t> getVibratorIds(int32_t deviceId) const override { return {}; };
+    std::optional<int32_t> registerHapticWaveform(int32_t deviceId, int32_t hidUsage,
+                                                  uint16_t intensity) override {
+        return std::nullopt;
+    }
 
     /* Query battery level. */
     std::optional<int32_t> getBatteryCapacity(int32_t deviceId, int32_t batteryId) const override {
@@ -305,7 +309,6 @@ public:
         return std::nullopt;
     };
 
-    void requestReopenDevices() override {}
     void wake() override {}
     void dump(std::string& dump) const override {}
     void monitor() const override {}
@@ -316,6 +319,11 @@ public:
     void sysfsNodeChanged(const std::string& sysfsNodePath) override {}
     bool setKernelWakeEnabled(int32_t deviceId, bool enabled) override {
         return mFdp->ConsumeBool();
+    }
+
+    /* Get the wakeup event count for an input device, if it is available. */
+    std::optional<int64_t> getKernelWakeupEventCount(RawDeviceId deviceId) const override {
+        return std::nullopt;
     }
 };
 
@@ -358,6 +366,8 @@ public:
 class FuzzInputListener : public virtual InputListenerInterface {
 public:
     void notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) override {}
+    void notifyWindowInfos(const NotifyWindowInfosArgs& args) override {}
+    void notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) override {}
     void notifyKey(const NotifyKeyArgs& args) override {}
     void notifyMotion(const NotifyMotionArgs& args) override {}
     void notifySwitch(const NotifySwitchArgs& args) override {}
@@ -403,6 +413,9 @@ public:
 
     void setLastKeyDownTimestamp(nsecs_t when) { mLastKeyDownTimestamp = when; };
     nsecs_t getLastKeyDownTimestamp() { return mLastKeyDownTimestamp; };
+    int32_t getSwitchState(int32_t switchCode) const override {
+        return mFdp->ConsumeIntegral<int32_t>();
+    }
     KeyboardClassifier& getKeyboardClassifier() override { return *mClassifier; }
 
 private:

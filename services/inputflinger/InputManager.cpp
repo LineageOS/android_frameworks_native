@@ -127,13 +127,15 @@ std::shared_ptr<IInputFlingerRust> createInputFlingerRust() {
  *     -> InputProcessor
  *     -> InputDeviceMetricsCollector
  *     -> InteractionReporter
+ *     -> MotionButtonInterceptor
  *     -> InputDispatcher
  */
 InputManager::InputManager(const sp<InputReaderPolicyInterface>& readerPolicy,
                            InputDispatcherPolicyInterface& dispatcherPolicy,
                            PointerChoreographerPolicyInterface& choreographerPolicy,
-                           InputFilterPolicyInterface& inputFilterPolicy, JavaVM* vm,
-                           bool createInteractionReporter) {
+                           InputFilterPolicyInterface& inputFilterPolicy,
+                           MotionButtonInterceptorPolicyInterface& motionButtonInterceptorPolicy,
+                           JavaVM* vm, bool createInteractionReporter) {
     mInputFlingerRust = createInputFlingerRust();
 
     std::shared_ptr<input_trace::InputTracingBackendInterface> tracingBackend =
@@ -142,6 +144,13 @@ InputManager::InputManager(const sp<InputReaderPolicyInterface>& readerPolicy,
                                                                      tracingBackend, vm);
     mTracingStages.emplace_back(
             std::make_unique<TracedInputListener>("InputDispatcher", *mDispatcher));
+
+    mMotionButtonInterceptor =
+            std::make_unique<MotionButtonInterceptor>(*mTracingStages.back(),
+                                                      motionButtonInterceptorPolicy);
+    mTracingStages.emplace_back(
+            std::make_unique<TracedInputListener>("MotionButtonInterceptor",
+                                                 *mMotionButtonInterceptor));
 
     if (createInteractionReporter) {
         // On devices without the Attention service, we can skip the InteractionReporter stage.
@@ -246,6 +255,10 @@ InteractionReporterInterface& InputManager::getInteractionReporter() {
     return *mInteractionReporter;
 }
 
+void InputManager::requestPolicyInterceptionForButtons(DeviceId deviceId, int32_t buttonMask) {
+    return mMotionButtonInterceptor->requestPolicyInterceptionForButtons(deviceId, buttonMask);
+}
+
 void InputManager::monitor() {
     mReader->monitor();
     mBlocker->monitor();
@@ -271,6 +284,8 @@ void InputManager::dump(std::string& dump) {
     }
     mInputFilter->dump(dump);
     dump += '\n';
+    mMotionButtonInterceptor->dump(dump);
+    dump += '\n';
     mDispatcher->dump(dump);
     dump += '\n';
 }
@@ -289,7 +304,7 @@ binder::Status InputManager::createInputChannel(const std::string& name,
     }
 
     base::Result<std::unique_ptr<InputChannel>> channel = mDispatcher->createInputChannel(name);
-    if (!channel.ok()) {
+    if (!channel.has_value()) {
         return binder::Status::fromExceptionCode(exceptionCodeFromStatusT(channel.error().code()),
                                                  channel.error().message().c_str());
     }

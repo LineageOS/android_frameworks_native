@@ -4,21 +4,11 @@ package: "com.android.graphics.surfaceflinger.flags"
 container: "system"
 
 flag {
-  name: "adpf_gpu_sf"
-  namespace: "game"
-  description: "Guards use of the sending ADPF GPU duration hint and load hints from SurfaceFlinger to Power HAL"
-  bug: "284324521"
-} # adpf_gpu_sf
-
-flag {
-  name: "align_adpf_with_sf_opt_policy"
+  name: "adpf_timeline_api"
   namespace: "window_surfaces"
-  description: "Align ADPF with SF optimization policy"
-  bug: "477953599"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-} # align_adpf_with_sf_opt_policy
+  description: "Enables ADPF Timeline API and telemetry reporting to PowerHAL"
+  bug: "360908317"
+} # adpf_timeline_api
 
 flag {
   name: "arr_setframerate_api"
@@ -39,14 +29,63 @@ flag {
 } # arr_surfacecontrol_setframerate_api
 
 flag {
-  name: "bugfix_layer_caching_color_inversion_flickering"
+  name: "blur_outline_regions"
   namespace: "core_graphics"
-  description: "Fixes the flickering when turning on color inversion and the layer caching"
-  bug: "404903019"
+  description: "Enables setting blur outline regions (including paths) on SurfaceView."
+  bug: "505936232"
+  is_exported: true
+} # blur_outline_regions
+
+flag {
+  name: "bugfix_apply_selected_mode_on_hotplug"
+  namespace: "core_graphics"
+  description: "Fix a bug where the mode selected as default if none was set, is not applied"
+  bug: "510418462"
   metadata {
     purpose: PURPOSE_BUGFIX
   }
-} # bugfix_layer_caching_color_inversion_flickering
+} # bugfix_clear_content_requirements
+
+flag {
+  name: "bugfix_clear_content_requirements"
+  namespace: "core_graphics"
+  description: "Fix a bug where clearContentRequirements is set but shouldn't"
+  bug: "502175839"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # bugfix_clear_content_requirements
+
+flag {
+  name: "bugfix_clear_present_fence_when_display_off"
+  namespace: "core_graphics"
+  description: "Clear the last present fence when the display transitions to OFF."
+  bug: "450351988"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # bugfix_clear_present_fence_when_display_off
+
+flag {
+  name: "bugfix_force_recompute_content_requirements"
+  namespace: "core_graphics"
+  description: "Resolves foldable idle timer race condition by forcing recompute of content requirements"
+  bug: "502175839"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # bugfix_force_recompute_content_requirements
+
+
+flag {
+  name: "bugfix_on_display_mode_changed_display_id"
+  namespace: "core_graphics"
+  description: "Fix a bug to send the correct display id from onDisplayModeAndFrameRateOverridesChanged"
+  bug: "495945720"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # bugfix_on_display_mode_changed_display_id
 
 flag {
   name: "bugfix_resize_virtual_display_surfaces"
@@ -59,14 +98,14 @@ flag {
 } # bugfix_resize_virtual_display_surfaces
 
 flag {
-  name: "bugfix_virtual_display_refresh_rate"
+  name: "bugfix_vsync_predictor_phase_mismatch"
   namespace: "core_graphics"
-  description: "Fixes Virtual Display setRequestedRefreshRate api"
-  bug: "478905638"
+  description: "Fix VSyncPredictor phase mismatch on frame rate override changes"
+  bug: "525760168"
   metadata {
     purpose: PURPOSE_BUGFIX
   }
-} # bugfix_virtual_display_refresh_rate
+} # bugfix_vsync_predictor_phase_mismatch
 
 flag {
   name: "color_transform_box_shadows_and_border"
@@ -87,13 +126,6 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 } # color_transform_translation
-
-flag {
-  name: "configure_work_duration"
-  namespace: "window_surfaces"
-  description: "Enable the work duration configuration via DisplayModeSpecs."
-  bug: "399491928"
-} # configure_work_duration
 
 flag {
   name: "connected_display_hdr_v2"
@@ -142,6 +174,13 @@ flag {
 } # disable_transparent_region_hint
 
 flag {
+  name: "enable_always_on_layer_tracing"
+  namespace: "windowing_tools"
+  description: "Enabled always on layer tracing using ProtoVM"
+  bug: "503670243"
+} # enable_always_on_layer_tracing
+
+flag {
   name: "enable_color_correction_bugfix"
   namespace: "accessibility"
   description: "Enable a corrected color correction (daltonization) algorithm matching the one used in ChromeOS"
@@ -152,11 +191,52 @@ flag {
 } # enable_color_correction_bugfix
 
 flag {
+  name: "enable_focus_navigator"
+  namespace: "window_surfaces"
+  description: "Enable the new component FocusNavigator"
+  bug: "523291899"
+} # enable_focus_navigator
+
+flag {
+  name: "early_rt_boost"
+  namespace: "watch_software_performance"
+  description: "Immediately boost SurfaceFlinger main thread to SCHED_FIFO when PowerMode::ON request is received"
+  bug: "503817748"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # early_rt_boost
+
+flag {
+  name: "improve_color_correction_non_desktop"
+  namespace: "accessibility"
+  description: "Improve color correction for non-desktop"
+  bug: "512356609"
+} # improve_color_correction_non_desktop
+
+flag {
+  name: "isolate_display_refresh"
+  namespace: "core_graphics"
+  description: "Isolate display refreshes so that a refresh on one display does not force others to refresh"
+  bug: "382316478"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # isolate_display_refresh
+
+flag {
   name: "display_command_modeset"
   namespace: "core_graphics"
   description: "Guards use of the new display command modeset"
   bug: "373900661"
 } # display_command_modeset
+
+flag {
+  name: "exempt_cursor_layer_caching"
+  namespace: "core_graphics"
+  description: "Exempt cursor layers from being part of layer caching."
+  bug: "490128621"
+} # exempt_cursor_layer_caching
 
 flag {
   name: "fence_handling"
@@ -215,14 +295,6 @@ flag {
 } # force_slower_follower_gpu_composition_platform
 
 flag {
-  name: "force_compile_graphite_renderengine"
-  namespace: "core_graphics"
-  description: "Compile Skia's Graphite Vulkan backend in RenderEngine, but do NOT enable it, unless graphite_renderengine is also set. It can also be enabled with the debug.renderengine.graphite system property for testing. In contrast, the graphite_renderengine flag both compiles AND enables Graphite in RenderEngine."
-  bug: "293371537"
-  is_fixed_read_only: true
-} # force_compile_graphite_renderengine
-
-flag {
   name: "frame_rate_category_mrr"
   namespace: "core_graphics"
   description: "Enable to use frame rate category and newer frame rate votes such as GTE in SurfaceFlinger scheduler, to guard dVRR changes from MRR devices"
@@ -232,16 +304,6 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 } # frame_rate_category_mrr
-
-flag {
-  name: "frametimeline_boottime_in_lambda"
-  namespace: "core_graphics"
-  description: "Converts monotonic boottime timestamps to wallclock time in FrameTimeline"
-  bug: "477947066"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-} # frametimeline_boottime_in_lambda
 
 flag {
   name: "frontend_caching_v0"
@@ -268,7 +330,7 @@ flag {
   name: "graphite_renderengine_preview2_rollout"
   namespace: "core_graphics"
   description: "Second wave R/W flag to enable Skia's Graphite Vulkan backend in RenderEngine, if the device-specific debug.renderengine.graphite_preview2_optin sysprop also is set to true."
-  bug: "293371537"
+  bug: "520020956"
 } # graphite_renderengine_preview2_rollout
 
 flag {
@@ -289,32 +351,93 @@ flag {
 } # hwc_buffer_override_skip
 
 flag {
-  name: "local_tonemap_screenshots"
+  name: "kawase2_off_critical_path"
   namespace: "core_graphics"
-  description: "Enables local tonemapping when capturing screenshots"
-  bug: "329464641"
-  is_fixed_read_only: true
-} # local_tonemap_screenshots
+  description: "Pipelining Kawase blur passes off the critical composition path"
+  bug: "407753603"
+  metadata {
+    purpose: PURPOSE_FEATURE
+  }
+} # kawase2_off_critical_path
 
 flag {
-  name: "md_degrade_hdr"
+  name: "late_vsync_dispatch_immediate_wakeup"
   namespace: "core_graphics"
-  description: "Degrades displays from HDR to SDR during multidisplay mirroring"
-  bug: "443315364"
+  description: "Allow VSyncDispatch to target the immediate next VSYNC when scheduled slightly late if enough lead time remains"
+  bug: "350010959"
   metadata {
     purpose: PURPOSE_BUGFIX
   }
-} # md_degrade_hdr
+} # late_vsync_dispatch_immediate_wakeup
+
 
 flag {
-  name: "mrr_full_frame_rate_list"
+  name: "layer_caching_allow_excluded_protected_layers"
   namespace: "core_graphics"
-  description: "Enables all native refresh rates in the full frame rate list for MRR devices"
-  bug: "453004817"
+  description: "Allow layer caching when protected layers exist but exclude them from the cache itself"
+  bug: "500751387"
   metadata {
     purpose: PURPOSE_BUGFIX
   }
-} # mrr_full_frame_rate_list
+} # layer_caching_allow_excluded_protected_layers
+
+flag {
+  name: "layer_caching_defer_low_priority"
+  namespace: "window_surfaces"
+  description: "Defer layer caching for low priority layer updates"
+  bug: "526705215"
+  metadata {
+    purpose: PURPOSE_FEATURE
+  }
+} # layer_caching_defer_low_priority
+
+flag {
+  name: "layer_caching_desktop_rollout"
+  namespace: "core_graphics"
+  description: "R/W flag to enable layer caching for Desktop devices, IF the debug.sf.layer_caching_desktop_rollout_optin sysprop is set to true."
+  bug: "488006412"
+} # layer_caching_desktop_rollout
+
+flag {
+  name: "layer_caching_geometry_changes"
+  namespace: "core_graphics"
+  description: "Optimize layer caching for geometry changes"
+  bug: "330161045"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # layer_caching_geometry_changes
+
+flag {
+  name: "layer_caching_new_layer_exclusion"
+  namespace: "core_graphics"
+  description: "Optimize layer caching by excluding new layers from planning for a tunable duration"
+  bug: "507891064"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # layer_caching_new_layer_exclusion
+
+flag {
+  name: "lower_blur_fps"
+  namespace: "core_graphics"
+  description: "R/W flag to enable RenderEngine's capability to limit blur generation to the fps requested by the client."
+  bug: "372489580"
+} # lower_blur_fps
+
+flag {
+  name: "main_thread_idle_timer"
+  namespace: "core_graphics"
+  description: "Consolidate the idle detection logic into the SurfaceFlinger main thread's event loop."
+  bug: "498049795"
+} # main_thread_idle_timer
+
+flag {
+  name: "migrate_display_events_to_binder"
+  namespace: "core_graphics"
+  description: "Migrate display events from BitTube to Binder"
+  bug: "518816068"
+} # migrate_display_events_to_binder
 
 flag {
   name: "mirror_uid_filtering"
@@ -334,18 +457,8 @@ flag {
   name: "modeset_multi_display"
   namespace: "core_graphics"
   description: "Allows multiple display to be modeset at the same time."
-  bug: "460127976"
+  bug: "373900661"
 } # modeset_multi_display
-
-flag {
-  name: "modeset_state_machine"
-  namespace: "core_graphics"
-  description: "Prevent data races causing modeset failures and deadlocks"
-  bug: "434757601"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-} # modeset_state_machine
 
 flag {
   name: "monitor_buffer_fences"
@@ -353,6 +466,23 @@ flag {
   description: "Monitors fences for each buffer"
   bug: "360932099"
 } # monitor_buffer_fences
+
+flag {
+  name: "move_focus_resolver"
+  namespace: "window_surfaces"
+  description: "Move FocusResolver from input dispatcher to surface flinger"
+  bug: "523291899"
+} # move_focus_resolver
+
+flag {
+  name: "no_release_on_noop_setbuffer"
+  namespace: "window_surfaces"
+  description: "Ensure SF does not call the release callback when replacing a Layer's buffer with the same buffer and frame number"
+  bug: "536084699"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # no_release_on_noop_setbuffer
 
 flag {
   name: "no_vsyncs_on_screen_off"
@@ -369,6 +499,20 @@ flag {
   bug: "428611036"
   is_fixed_read_only: true
 } # offload_gpu_composition
+
+flag {
+  name: "optimize_region_sampling"
+  namespace: "core_graphics"
+  description: "Consolidate Region Sampling stale-luma idle timer into SF main thread looper and add listener short-circuiting."
+  bug: "495876978"
+} # optimize_region_sampling
+
+flag {
+  name: "optimize_signaled_fence"
+  namespace: "core_graphics"
+  description: "Optimize sending signaled fences to HWC"
+  bug: "505721421"
+} # optimize_signaled_fence
 
 flag {
   name: "parse_edid_version_and_input_type_v2"
@@ -397,6 +541,42 @@ flag {
 } # readback_screenshot
 
 flag {
+  name: "renderengine_gpu_stats_desktop_rollout"
+  namespace: "core_graphics"
+  description: "R/W flag to enable RenderEngine GPU stats for Desktop devices, IF the debug.sf.renderengine_gpu_stats_desktop_rollout sysprop is set to true."
+  bug: "487935517"
+} # renderengine_gpu_stats_desktop_rollout
+
+flag {
+    name: "renderengine_track_vulkan_gpu_memory"
+    namespace: "core_graphics"
+    description: "Track GPU memory allocated by the Vulkan driver from RenderEngine/Skia calls. Adds reports to dumpsys, on certain crashes, and causes unrecoverable allocation failures to crash earlier (with more context)."
+    bug: "503031507"
+} # renderengine_track_vulkan_gpu_memory
+
+flag {
+    name: "renderengine_vulkan_single_device_with_multi_queue"
+    namespace: "core_graphics"
+    description: "Consolidate unprotected and protected queues under one VkDevice."
+    bug: "538126285"
+} # renderengine_vulkan_single_device_with_multi_queue
+
+flag {
+  name: "rounded_corner_opaque_optimization"
+  namespace: "window_surfaces"
+  description: "Accurately calculate opaque region for rounded corner layers to enable skip-layer optimization."
+  bug: "504717765"
+} # rounded_corner_opaque_optimization
+
+flag {
+  name: "screen_capture_tm_drm_oneshot_capture"
+  namespace: "core_graphics"
+  description: "Enable DRM and/or tunneled layer screen capture for oneshot capture"
+  bug: "502685194"
+} # screen_capture_tm_drm_oneshot_capture
+
+
+flag {
   name: "set_client_drawn_corner_radii"
   namespace: "window_surfaces"
   description: "Add support for API to set distinct radii for each corner"
@@ -416,12 +596,7 @@ flag {
   }
 } # set_power_mode_async
 
-flag {
-  name: "shader_disk_cache"
-  namespace: "core_graphics"
-  description: "Enable shader disk cache for RenderEngine"
-  bug: "428980914"
-} # shader_disk_cache
+
 
 flag {
   name: "small_blur_region_improvements"
@@ -444,13 +619,6 @@ flag {
   }
  } # skip_invisible_windows_in_input
 
-flag {
-  name: "stable_edid_ids"
-  namespace: "core_graphics"
-  description: "Guard use of the new stable EDID-based display IDs system."
-  bug: "352320847"
-  is_fixed_read_only: true
-} # stable_edid_ids
 
 flag {
   name: "synced_resolution_switch"
@@ -460,26 +628,11 @@ flag {
 } # synced_resolution_switch
 
 flag {
-  name: "true_hdr_screenshots"
+  name: "use_experimental_work_duration"
   namespace: "core_graphics"
-  description: "Enables screenshotting display content in HDR, sans tone mapping"
-  bug: "329470026"
-  is_fixed_read_only: true
-} # true_hdr_screenshots
-
-flag {
-    name: "use_content_priority_for_jank_classification"
-    namespace: "core_graphics"
-    description: "Use content priority for jank classification"
-    bug: "423713756"
-} # use_content_priority_for_jank_classification
-
-flag {
-    name: "use_experimental_jank_classification"
-    namespace: "core_graphics"
-    description: "Use experimental jank classification"
-    bug: "416904263"
-} # use_experimental_jank_classification
+  description: "Use experimental work duration properties: debug.sf...duration.experimental"
+  bug: "506226059"
+} # use_experimental_work_duration
 
 flag {
     name: "use_last_vsync_predict"
@@ -487,6 +640,13 @@ flag {
     description: "Use the latest VSYNC timestamp for prediction on ARR devices with stable VSYNC signals."
     bug: "362803698"
 } # use_last_vsync_predict
+
+flag {
+    name: "use_last_vsync_predict_v2"
+    namespace: "core_graphics"
+    description: "Optimized VSync prediction model with improved stability logic."
+    bug: "515850160"
+} # use_last_vsync_predict_v2
 
 flag {
   name: "vd_aware_scheduler"
@@ -503,6 +663,13 @@ flag {
 } # virtual_display_content_filtering
 
 flag {
+  name: "recompute_vsync_before_dispatch"
+  namespace: "core_graphics"
+  description: "Ensures target frame times are adjusted to the latest hardware model before dispatching to clients."
+  bug: "505477303"
+} # recompute_vsync_before_dispatch
+
+flag {
   name: "wb_framebuffersurface2"
   namespace: "core_graphics"
   description: "When enabled, use an updated FrameBufferSurface instead of the legacy one"
@@ -517,14 +684,11 @@ flag {
 } # wb_virtualdisplay2
 
 flag {
-  name: "window_blur_kawase2_preallocate_buffers"
-  namespace: "core_graphics"
-  description: "Flag for preallocating buffers for kawase2 window blur"
-  bug: "445059696"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-} # window_blur_kawase2_preallocate_buffers
+  name: "workload_hints_disabled"
+  namespace: "window_surfaces"
+  description: "Disabled load hints based on SF workload"
+  bug: "492168830"
+} # workload_hints_disabled
 
 # IMPORTANT - please keep alphabetize to reduce merge conflicts
 

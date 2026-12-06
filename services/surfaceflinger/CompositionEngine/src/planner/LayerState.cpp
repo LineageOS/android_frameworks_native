@@ -30,7 +30,7 @@ LayerState::LayerState(compositionengine::OutputLayer* layer)
         mColorTransform({[](auto layer) {
                              const auto state = layer->getLayerFE().getCompositionState();
                              return state->colorTransformIsIdentity ? mat4{}
-                                                                    : state->colorTransform;
+                                                                    : state->colorTransform.get();
                          },
                          [](const mat4& mat) {
                              using namespace std::string_literals;
@@ -179,7 +179,11 @@ bool operator==(const LayerState& lhs, const LayerState& rhs) {
 NonBufferHash getNonBufferHash(const std::vector<const LayerState*>& layers) {
     size_t hash = 0;
     for (const auto layer : layers) {
-        android::hashCombineSingleHashed(hash, layer->getHash());
+        if (layer->isMoving() || layer->isNewTopLayer()) {
+            android::hashCombineSingleHashed(hash, static_cast<size_t>(layer->getId()));
+        } else {
+            android::hashCombineSingleHashed(hash, layer->getHash());
+        }
     }
 
     return hash;

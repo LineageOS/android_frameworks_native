@@ -27,6 +27,7 @@
 #include <common/LayerFilter.h>
 #include <compositionengine/Display.h>
 #include <compositionengine/DisplaySurface.h>
+#include <gui/ISurfaceComposer.h>
 #include <gui/LayerState.h>
 #include <gui/Surface.h>
 #include <math/mat4.h>
@@ -237,11 +238,11 @@ public:
     void updateHdrSdrRatioOverlayRatio(float currentHdrSdrRatio);
     bool isHdrSdrRatioOverlayEnabled() const { return mHdrSdrRatioOverlay != nullptr; }
 
-    Fps getAdjustedRefreshRate() const { return mAdjustedRefreshRate; }
-
     // Round the requested refresh rate to match a divisor of the pacesetter
     // display's refresh rate. Only supported for virtual displays.
-    void adjustRefreshRate(Fps pacesetterDisplayRefreshRate);
+    Fps adjustRefreshRate(Fps pacesetterDisplayRefreshRate) const;
+
+    Fps getRequestedRefreshRate() const { return mRequestedRefreshRate; }
 
     // release HWC resources (if any) for removable displays
     void disconnect();
@@ -278,10 +279,6 @@ private:
     // when this value is non zero, SurfaceFlinger will try to drop frames
     // for virtual displays to match this requested refresh rate.
     const Fps mRequestedRefreshRate;
-
-    // Adjusted refresh rate, rounded to match a divisor of the pacesetter
-    // display's refresh rate. Only supported for virtual displays.
-    Fps mAdjustedRefreshRate = 0_Hz;
 
     std::vector<ui::Hdr> mOverrideHdrTypes;
 
@@ -337,6 +334,9 @@ struct DisplayDeviceState {
     std::string displayName;
     std::string uniqueId;
     bool isSecure = false;
+    gui::Uid ownerUid = gui::Uid::INVALID;
+    gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy =
+            gui::ISurfaceComposer::ContentAccessPolicy::AllUids;
 
     gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy =
             gui::ISurfaceComposer::OptimizationPolicy::optimizeForPerformance;
@@ -345,6 +345,7 @@ struct DisplayDeviceState {
     Fps requestedRefreshRate;
     hardware::graphics::composer::hal::PowerMode initialPowerMode{
             hardware::graphics::composer::hal::PowerMode::OFF};
+    uint32_t exclusionMask = 0;
 
     static int32_t getNextSequenceId() { return sNextSequenceId++; }
 

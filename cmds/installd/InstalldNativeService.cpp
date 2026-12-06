@@ -66,9 +66,7 @@
 #include <system/thread_defs.h>
 #include <utils/Trace.h>
 
-#include "dexopt.h"
 #include "globals.h"
-#include "installd_deps.h"
 #include "utils.h"
 
 #include "CacheTracker.h"
@@ -168,16 +166,34 @@ binder::Status checkUid(uid_t expectedUid) {
 }
 
 binder::Status checkArgumentUuid(const std::optional<std::string>& uuid) {
-    if (!uuid || is_valid_filename(*uuid)) {
+    if (!uuid) {
         return ok();
-    } else {
+    }
+    if (uuid->find('\0') != std::string::npos) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "UUID cannot contain null bytes");
+    }
+    // Reject "null" UUID explicitly. "null" is a reserved name used by the system
+    // to mount the primary storage mirror (/data_mirror/.../null). A compromised
+    // system_server could pass "null" to trigger operations on the primary storage,
+    // exploiting the fact that it is a bind mount to the live /data/user directory.
+    if (*uuid == "null") {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "UUID cannot be \"null\"");
+    }
+    if (!is_valid_filename(*uuid)) {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
                 StringPrintf("UUID %s is malformed", uuid->c_str()));
     }
+    return ok();
 }
 
 binder::Status checkArgumentUuidTestOrNull(const std::optional<std::string>& uuid) {
-    if (!uuid || strcmp(uuid->c_str(), kTestUuid) == 0) {
+    if (!uuid) {
+        return ok();
+    }
+    if (uuid->find('\0') != std::string::npos) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "UUID cannot contain null bytes");
+    }
+    if (*uuid == kTestUuid) {
         return ok();
     } else {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
@@ -194,9 +210,21 @@ binder::Status checkArgumentPackageName(const std::string& packageName) {
     }
 }
 
+binder::Status checkArgumentFileName(const std::string& path) {
+    if (is_valid_filename(path)) {
+        return ok();
+    } else {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("File name %s is malformed", path.c_str()));
+    }
+}
+
 binder::Status checkArgumentPath(const std::string& path) {
     if (path.empty()) {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "Missing path");
+    }
+    if (path.find('\0') != std::string::npos) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "Path cannot contain null bytes");
     }
     if (path[0] != '/') {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
@@ -206,32 +234,9 @@ binder::Status checkArgumentPath(const std::string& path) {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
                 StringPrintf("Path %s is shady", path.c_str()));
     }
-    for (const char& c : path) {
-        if (c == '\0' || c == '\n') {
-            return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
-                    StringPrintf("Path %s is malformed", path.c_str()));
-        }
-    }
-    return ok();
-}
-
-binder::Status checkArgumentPath(const std::optional<std::string>& path) {
-    if (path) {
-        return checkArgumentPath(*path);
-    } else {
-        return ok();
-    }
-}
-
-binder::Status checkArgumentFileName(const std::string& path) {
-    if (path.empty()) {
-        return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "Missing name");
-    }
-    for (const char& c : path) {
-        if (c == '\0' || c == '\n' || c == '/') {
-            return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
-                             StringPrintf("Name %s is malformed", path.c_str()));
-        }
+    if (path.find('\n') != std::string::npos) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Path %s is malformed", path.c_str()));
     }
     return ok();
 }
@@ -267,13 +272,6 @@ binder::Status checkArgumentAppIdsPccIds(const std::vector<int32_t>& appIds,
         if (static_cast<uid_t>(userId) >= std::numeric_limits<uid_t>::max() / AID_USER_OFFSET) { \
             return error("userId invalid: " + std::to_string(userId));                           \
         }                                                                                        \
-    }
-
-#define ENFORCE_VALID_USER_OR_NULL(userId)             \
-    {                                                  \
-        if (static_cast<uid_t>(userId) != USER_NULL) { \
-            ENFORCE_VALID_USER(userId);                \
-        }                                              \
     }
 
 #define CHECK_ARGUMENT_UUID(uuid) {                         \
@@ -486,12 +484,8 @@ status_t InstalldNativeService::dump(int fd, const Vector<String16>& /* args */)
         }
     }
 
-    dprintf(fd, "is_dexopt_blocked:%d\n", android::installd::is_dexopt_blocked());
-
     return NO_ERROR;
 }
-
-constexpr const char kXattrRestoreconInProgress[] = "user.restorecon_in_progress";
 
 static std::string lgetfilecon(const std::string& path) {
     char* context;
@@ -503,36 +497,6 @@ static std::string lgetfilecon(const std::string& path) {
     free(context);
     return result;
 }
-
-static bool getRestoreconInProgress(const std::string& path) {
-    bool inProgress = false;
-    if (getxattr(path.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress)) !=
-        sizeof(inProgress)) {
-        if (errno != ENODATA) {
-            PLOG(ERROR) << "Failed to check in-progress restorecon for " << path;
-        }
-        return false;
-    }
-    return inProgress;
-}
-
-struct RestoreconInProgress {
-    explicit RestoreconInProgress(const std::string& path) : mPath(path) {
-        bool inProgress = true;
-        if (setxattr(mPath.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress),
-                     0) != 0) {
-            PLOG(ERROR) << "Failed to set in-progress restorecon for " << path;
-        }
-    }
-    ~RestoreconInProgress() {
-        if (removexattr(mPath.c_str(), kXattrRestoreconInProgress) < 0) {
-            PLOG(ERROR) << "Failed to clear in-progress restorecon for " << mPath;
-        }
-    }
-
-private:
-    const std::string& mPath;
-};
 
 /**
  * Perform restorecon of the given path, but only perform recursive restorecon
@@ -1118,6 +1082,9 @@ binder::Status InstalldNativeService::reconcileSdkData(const std::optional<std::
     ENFORCE_VALID_USER(userId);
     CHECK_ARGUMENT_UUID(uuid);
     CHECK_ARGUMENT_PACKAGE_NAME(packageName);
+    for (const auto& subDirName : subDirNames) {
+        CHECK_ARGUMENT_FILE_NAME(subDirName);
+    }
     LOCK_PACKAGE_USER();
 
 #if SDK_DEBUG
@@ -1241,29 +1208,6 @@ binder::Status InstalldNativeService::migrateAppData(const std::optional<std::st
     return ok();
 }
 
-
-binder::Status InstalldNativeService::clearAppProfiles(const std::string& packageName,
-        const std::string& profileName) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_FILE_NAME(profileName);
-    if (!base::EndsWith(profileName, ".prof")) {
-        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
-                         StringPrintf("Profile name %s does not end with .prof",
-                                      profileName.c_str()));
-    }
-    LOCK_PACKAGE();
-
-    binder::Status res = ok();
-    if (!clear_primary_reference_profile(packageName, profileName)) {
-        res = error("Failed to clear reference profile for " + packageName);
-    }
-    if (!clear_primary_current_profiles(packageName, profileName)) {
-        res = error("Failed to clear current profiles for " + packageName);
-    }
-    return res;
-}
-
 binder::Status InstalldNativeService::clearAppData(const std::optional<std::string>& uuid,
                                                    const std::string& packageName, int32_t userId,
                                                    int32_t flags, int64_t ceDataInode,
@@ -1274,6 +1218,14 @@ binder::Status InstalldNativeService::clearAppData(const std::optional<std::stri
     CHECK_ARGUMENT_PACKAGE_NAME(packageName);
     LOCK_PACKAGE_USER();
 
+    return clearAppDataLocked(uuid, packageName, userId, flags, ceDataInode, pccCeDataInode);
+}
+
+binder::Status InstalldNativeService::clearAppDataLocked(const std::optional<std::string>& uuid,
+                                                         const std::string& packageName,
+                                                         int32_t userId, int32_t flags,
+                                                         int64_t ceDataInode,
+                                                         int64_t pccCeDataInode) {
     const char* uuid_ = uuid ? uuid->c_str() : nullptr;
     const char* pkgname = packageName.c_str();
 
@@ -1403,43 +1355,6 @@ static int destroy_app_current_profiles(const std::string& pkgname, userid_t use
     return delete_dir_contents_and_dir(
         create_primary_current_profile_package_dir_path(userid, pkgname),
         /*ignore_if_missing*/ true);
-}
-
-binder::Status InstalldNativeService::destroyAppProfiles(const std::string& packageName) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    LOCK_PACKAGE();
-
-    binder::Status res = ok();
-    std::vector<userid_t> users = get_known_users(/*volume_uuid*/ nullptr);
-    for (auto user : users) {
-        if (destroy_app_current_profiles(packageName, user) != 0) {
-            res = error("Failed to destroy current profiles for " + packageName);
-        }
-    }
-    if (destroy_app_reference_profile(packageName) != 0) {
-        res = error("Failed to destroy reference profile for " + packageName);
-    }
-    return res;
-}
-
-binder::Status InstalldNativeService::deleteReferenceProfile(const std::string& packageName,
-                                                             const std::string& profileName) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    LOCK_PACKAGE();
-
-    // This function only supports primary dex'es.
-    std::string path =
-            create_reference_profile_path(packageName, profileName, /*is_secondary_dex=*/false);
-    if (unlink(path.c_str()) != 0) {
-        if (errno == ENOENT) {
-            return ok();
-        } else {
-            return error("Failed to delete profile " + profileName + " for " + packageName);
-        }
-    }
-    return ok();
 }
 
 binder::Status InstalldNativeService::destroyAppData(const std::optional<std::string>& uuid,
@@ -1850,8 +1765,9 @@ binder::Status InstalldNativeService::snapshotAppData(const std::optional<std::s
 
     // ce_data_inode is not needed when FLAG_CLEAR_CACHE_ONLY is set.
     binder::Status clear_cache_result =
-            clearAppData(volumeUuid, packageName, userId, storageFlags | FLAG_CLEAR_CACHE_ONLY,
-                         /* ceDataInode=*/0, /*pccCeDataInode=*/0);
+            clearAppDataLocked(volumeUuid, packageName, userId,
+                               storageFlags | FLAG_CLEAR_CACHE_ONLY,
+                               /* ceDataInode=*/0, /*pccCeDataInode=*/0);
     if (!clear_cache_result.isOk()) {
         // It should be fine to continue snapshot if we for some reason failed
         // to clear cache.
@@ -1860,8 +1776,9 @@ binder::Status InstalldNativeService::snapshotAppData(const std::optional<std::s
 
     // ce_data_inode is not needed when FLAG_CLEAR_CODE_CACHE_ONLY is set.
     binder::Status clear_code_cache_result =
-            clearAppData(volumeUuid, packageName, userId, storageFlags | FLAG_CLEAR_CODE_CACHE_ONLY,
-                         /* ceDataInode=*/0, /*pccCeDataInode=*/0);
+            clearAppDataLocked(volumeUuid, packageName, userId,
+                               storageFlags | FLAG_CLEAR_CODE_CACHE_ONLY,
+                               /* ceDataInode=*/0, /*pccCeDataInode=*/0);
     if (!clear_code_cache_result.isOk()) {
         // It should be fine to continue snapshot if we for some reason failed
         // to clear code_cache.
@@ -1977,8 +1894,8 @@ binder::Status InstalldNativeService::restoreAppDataSnapshot(
     // It's fine to pass 0 as ceDataInode here, because restoreAppDataSnapshot
     // can only be called when user unlocks the phone, meaning that CE user data
     // is decrypted.
-    binder::Status res = clearAppData(volumeUuid, packageName, userId, storageFlags,
-                                      0 /* ceDataInode */, 0 /* pccCeDataInode */);
+    binder::Status res = clearAppDataLocked(volumeUuid, packageName, userId, storageFlags,
+                                            0 /* ceDataInode */, 0 /* pccCeDataInode */);
     if (!res.isOk()) {
         return res;
     }
@@ -2036,15 +1953,15 @@ binder::Status InstalldNativeService::restoreAppDataSnapshot(
     }
 
     // Finally, restore the SELinux label on the app data.
-    res = restoreconAppData(volumeUuid, packageName, userId, storageFlags, appId, seInfo);
+    res = restoreconAppDataLocked(volumeUuid, packageName, userId, storageFlags, appId, seInfo);
 
     if (!res.isOk()) {
         return res;
     }
 
     if (pccId > 0) {
-        auto pccRes =
-                restoreconAppData(volumeUuid, pccPackageName, userId, storageFlags, pccId, seInfo);
+        auto pccRes = restoreconAppDataLocked(volumeUuid, pccPackageName, userId, storageFlags,
+                                              pccId, seInfo);
         if (!pccRes.isOk()) {
             return pccRes;
         }
@@ -2186,6 +2103,29 @@ static int rollbackAppDeDataForPackage(const char* to_uuid, userid_t userId,
     return res;
 }
 
+/**
+ * @brief Moves a complete application package and its associated private data from a source
+ * location to a target storage volume.
+ *
+ * This method copies the application code from `fromCodePath` into the target app directory
+ * and migrates CE, DE, and SDK sandbox data across all known users. If any failure occurs
+ * during the migration, all copied code and data on the target storage volume are rolled back.
+ *
+ * @param fromUuid The storage volume UUID of the source location (null for internal storage).
+ * @param toUuid The storage volume UUID of the target location (null for internal storage).
+ * @param packageName The package name of the application being moved.
+ * @param appId The application ID (UID offset) associated with the package.
+ * @param pccId The Private Compute Core ID associated with the package, or 0 if none.
+ * @param seInfo The SELinux label information used to restore security contexts.
+ * @param targetSdkVersion The target SDK version of the application.
+ * @param fromCodePath The absolute filesystem path to the source application code directory or APK.
+ *
+ * @return binder::Status
+ *         - ok() if the application code and data were successfully moved and relabeled.
+ *         - exception() with EX_ILLEGAL_ARGUMENT if any input argument fails validation
+ *           (e.g., malformed UUIDs, package names, SELinux info, or unauthorized code paths).
+ *         - error() if filesystem operations (copying, directory creation, or restorecon) fail.
+ */
 binder::Status InstalldNativeService::moveCompleteApp(const std::optional<std::string>& fromUuid,
                                                       const std::optional<std::string>& toUuid,
                                                       const std::string& packageName, int32_t appId,
@@ -2196,6 +2136,15 @@ binder::Status InstalldNativeService::moveCompleteApp(const std::optional<std::s
     CHECK_ARGUMENT_UUID(fromUuid);
     CHECK_ARGUMENT_UUID(toUuid);
     CHECK_ARGUMENT_PACKAGE_NAME(packageName);
+    CHECK_ARGUMENT_PATH(fromCodePath);
+    if (!is_valid_filename(seInfo)) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("seInfo %s is malformed", seInfo.c_str()));
+    }
+    if (validate_apk_path(fromCodePath.c_str()) != 0) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Invalid fromCodePath %s", fromCodePath.c_str()));
+    }
     LOCK_PACKAGE();
 
     const char* from_uuid = fromUuid ? fromUuid->c_str() : nullptr;
@@ -2206,8 +2155,19 @@ binder::Status InstalldNativeService::moveCompleteApp(const std::optional<std::s
     std::vector<userid_t> users = get_known_users(from_uuid);
 
     auto to_app_package_path_parent = create_data_app_path(to_uuid);
-    auto to_app_package_path = StringPrintf("%s/%s", to_app_package_path_parent.c_str(),
-                                            android::base::Basename(fromCodePath).c_str());
+    std::string from_code_basename = android::base::Basename(fromCodePath);
+    if (from_code_basename == "." || from_code_basename == "..") {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Invalid fromCodePath basename %s",
+                                      from_code_basename.c_str()));
+    }
+    auto to_app_package_path =
+            StringPrintf("%s/%s", to_app_package_path_parent.c_str(), from_code_basename.c_str());
+    if (validate_apk_path(to_app_package_path.c_str()) != 0) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Invalid to_app_package_path %s",
+                                      to_app_package_path.c_str()));
+    }
 
     // Copy app
     {
@@ -2612,35 +2572,6 @@ binder::Status InstalldNativeService::freeCache(const std::optional<std::string>
     } else {
         return ok();
     }
-}
-
-binder::Status InstalldNativeService::rmdex(const std::string& codePath,
-        const std::string& instructionSet) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PATH(codePath);
-
-    char dex_path[PKG_PATH_MAX];
-
-    const char* path = codePath.c_str();
-    const char* instruction_set = instructionSet.c_str();
-
-    if (validate_apk_path(path) && validate_system_app_path(path)) {
-        return error("Invalid path " + codePath);
-    }
-
-    if (!create_cache_path(dex_path, path, instruction_set)) {
-        return error("Failed to create cache path for " + codePath);
-    }
-
-    ALOGV("unlink %s\n", dex_path);
-    if (unlink(dex_path) < 0) {
-        // It's ok if we don't have a dalvik cache path. Report error only when the path exists
-        // but could not be unlinked.
-        if (errno != ENOENT) {
-            return error(StringPrintf("Failed to unlink %s", dex_path));
-        }
-    }
-    return ok();
 }
 
 struct stats {
@@ -3584,133 +3515,6 @@ binder::Status InstalldNativeService::setAppQuota(const std::optional<std::strin
     return ok();
 }
 
-// Dumps the contents of a profile file, using pkgname's dex files for pretty
-// printing the result.
-binder::Status InstalldNativeService::dumpProfiles(int32_t uid, const std::string& packageName,
-                                                   const std::string& profileName,
-                                                   const std::string& codePath,
-                                                   bool dumpClassesAndMethods, bool* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(codePath);
-    LOCK_PACKAGE();
-
-    *_aidl_return = dump_profiles(uid, packageName, profileName, codePath, dumpClassesAndMethods);
-    return ok();
-}
-
-// Copy the contents of a system profile over the data profile.
-binder::Status InstalldNativeService::copySystemProfile(const std::string& systemProfile,
-        int32_t packageUid, const std::string& packageName, const std::string& profileName,
-        bool* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PATH(systemProfile);
-    if (!base::EndsWith(systemProfile, ".prof")) {
-        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
-                         StringPrintf("System profile path %s does not end with .prof",
-                                      systemProfile.c_str()));
-    }
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_FILE_NAME(profileName);
-    if (!base::EndsWith(profileName, ".prof")) {
-        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
-                         StringPrintf("Profile name %s does not end with .prof",
-                                      profileName.c_str()));
-    }
-    LOCK_PACKAGE();
-    *_aidl_return = copy_system_profile(systemProfile, packageUid, packageName, profileName);
-    return ok();
-}
-
-// TODO: Consider returning error codes.
-binder::Status InstalldNativeService::mergeProfiles(int32_t uid, const std::string& packageName,
-        const std::string& profileName, int* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    LOCK_PACKAGE();
-
-    *_aidl_return = analyze_primary_profiles(uid, packageName, profileName);
-    return ok();
-}
-
-binder::Status InstalldNativeService::createProfileSnapshot(int32_t appId,
-        const std::string& packageName, const std::string& profileName,
-        const std::string& classpath, bool* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    LOCK_PACKAGE();
-
-    *_aidl_return = create_profile_snapshot(appId, packageName, profileName, classpath);
-    return ok();
-}
-
-binder::Status InstalldNativeService::destroyProfileSnapshot(const std::string& packageName,
-        const std::string& profileName) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    LOCK_PACKAGE();
-
-    std::string snapshot = create_snapshot_profile_path(packageName, profileName);
-    if ((unlink(snapshot.c_str()) != 0) && (errno != ENOENT)) {
-        return error("Failed to destroy profile snapshot for " + packageName + ":" + profileName);
-    }
-    return ok();
-}
-
-static const char* getCStr(const std::optional<std::string>& data,
-        const char* default_value = nullptr) {
-    return data ? data->c_str() : default_value;
-}
-binder::Status InstalldNativeService::dexopt(
-        const std::string& apkPath, int32_t uid, const std::string& packageName,
-        const std::string& instructionSet, int32_t dexoptNeeded,
-        const std::optional<std::string>& outputPath, int32_t dexFlags,
-        const std::string& compilerFilter, const std::optional<std::string>& uuid,
-        const std::optional<std::string>& classLoaderContext,
-        const std::optional<std::string>& seInfo, bool downgrade, int32_t targetSdkVersion,
-        const std::optional<std::string>& profileName,
-        const std::optional<std::string>& dexMetadataPath,
-        const std::optional<std::string>& compilationReason, bool* aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_UUID(uuid);
-    CHECK_ARGUMENT_PATH(apkPath);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(outputPath);
-    CHECK_ARGUMENT_PATH(dexMetadataPath);
-    const auto userId = multiuser_get_user_id(uid);
-    LOCK_PACKAGE_USER();
-
-    const char* oat_dir = getCStr(outputPath);
-    const char* instruction_set = instructionSet.c_str();
-    if (oat_dir != nullptr && !createOatDirs(packageName, oat_dir, {instruction_set}).isOk()) {
-        // Can't create oat dir - let dexopt use cache dir.
-        oat_dir = nullptr;
-    }
-
-    const char* apk_path = apkPath.c_str();
-    const char* pkgname = packageName.c_str();
-    const char* compiler_filter = compilerFilter.c_str();
-    const char* volume_uuid = getCStr(uuid);
-    const char* class_loader_context = getCStr(classLoaderContext);
-    const char* se_info = getCStr(seInfo);
-    const char* profile_name = getCStr(profileName);
-    const char* dm_path = getCStr(dexMetadataPath);
-    const char* compilation_reason = getCStr(compilationReason);
-    std::string error_msg;
-    bool completed = false; // not necessary but for compiler
-    int res = android::installd::dexopt(apk_path, uid, pkgname, instruction_set, dexoptNeeded,
-            oat_dir, dexFlags, compiler_filter, volume_uuid, class_loader_context, se_info,
-            downgrade, targetSdkVersion, profile_name, dm_path, compilation_reason, &error_msg,
-            &completed);
-    *aidl_return = completed;
-    return res ? error(res, error_msg) : ok();
-}
-
-binder::Status InstalldNativeService::controlDexOptBlocking(bool block) {
-    android::installd::control_dexopt_blocking(block);
-    return ok();
-}
-
 binder::Status InstalldNativeService::linkNativeLibraryDirectory(
         const std::optional<std::string>& uuid, const std::string& packageName,
         const std::string& nativeLibPath32, int32_t userId) {
@@ -3983,10 +3787,73 @@ binder::Status InstalldNativeService::destroyPccData(const std::optional<std::st
     return res;
 }
 
+/**
+ * @brief Safely clears the contents of a directory after performing security checks.
+ *
+ * This function verifies that the target path exists, is readable, and is a
+ * genuine directory (not a symbolic link) before proceeding with the deletion.
+ * This is a critical security measure to prevent symlink traversal attacks.
+ *
+ * @param path The absolute path of the directory to clear.
+ *
+ * @return binder::Status
+ *         - ok() if the contents were successfully deleted, if the directory
+ *           did not exist (ENOENT), or if the path was skipped for security reasons.
+ *         - error() if the target is a valid directory but the deletion operation failed.
+ */
+static binder::Status clearDirectorySecureLocked(const std::string& path) {
+    struct stat st;
+
+    // Does the path exist, and is it readable?
+    if (lstat(path.c_str(), &st) != 0) {
+        if (errno != ENOENT) {
+            PLOG(WARNING) << "Failed to stat " << path;
+        }
+
+        return ok(); // Skip deletion, but report success to the OS.
+    }
+
+    // Is it actually a directory?
+    if (!S_ISDIR(st.st_mode)) {
+        LOG(WARNING) << "Refusing to clear " << path
+                     << " because it is not a directory (possible symlink attack).";
+        return ok(); // Skip deletion, but report success to the OS.
+    }
+
+    if (delete_dir_contents(path) != 0) {
+        return error("Failed to delete contents of " + path);
+    }
+
+    return ok();
+}
+
+/**
+ * @brief Clears the contents of an app's Credential Encrypted (CE) directory.
+ *
+ * Depending on the provided flags, this will either clear the entire CE
+ * directory, or selectively clear the cache or code_cache directories. It uses
+ * extended attributes (xattrs) to quickly locate cache directories.
+ *
+ * @note This function includes security measures to prevent symlink traversal
+ * attacks. If the target path is found to be a symlink rather than a regular
+ * directory, the deletion is aborted, a warning is logged, and the function
+ * exits safely.
+ *
+ * @warning As indicated by the `Locked` suffix, the caller must hold the
+ * appropriate thread lock before invoking this method to prevent race conditions.
+ *
+ * @param path The root path of the app's Credential Encrypted (CE) directory.
+ * @param flags A bitmask determining the scope of the clearance
+ *              (e.g., FLAG_CLEAR_CACHE_ONLY, FLAG_CLEAR_CODE_CACHE_ONLY).
+ *              If no cache flags are set, a full directory clear is performed.
+ *
+ * @return binder::Status
+ *         - ok() if the contents were successfully deleted, if the directory
+ *           did not exist (ENOENT), or if the path was skipped for security reasons.
+ *         - error() if the target is a valid directory but the deletion operation failed.
+ */
 binder::Status InstalldNativeService::clearCeDirectoryLocked(const std::string& path,
                                                              int32_t flags) {
-    binder::Status res = ok();
-
     auto pathToClear = path;
     if (flags & FLAG_CLEAR_CACHE_ONLY) {
         pathToClear = read_path_inode(path, "cache", kXattrInodeCache);
@@ -3994,32 +3861,49 @@ binder::Status InstalldNativeService::clearCeDirectoryLocked(const std::string& 
         pathToClear = read_path_inode(path, "code_cache", kXattrInodeCodeCache);
     }
 
-    if (access(pathToClear.c_str(), F_OK) == 0) {
-        if (delete_dir_contents(pathToClear) != 0) {
-            res = error("Failed to delete contents of " + pathToClear);
-        } else if ((flags & (FLAG_CLEAR_CACHE_ONLY | FLAG_CLEAR_CODE_CACHE_ONLY)) == 0) {
-            // For a full clear, remove the remembered cache inodes.
-            remove_path_xattr(path, kXattrInodeCache);
-            remove_path_xattr(path, kXattrInodeCodeCache);
-        }
+    binder::Status res = clearDirectorySecureLocked(pathToClear);
+    if (!res.isOk()) {
+        return res;
     }
 
-    return res;
+    // Cleanup xattrs if it was a full clear
+    if ((flags & (FLAG_CLEAR_CACHE_ONLY | FLAG_CLEAR_CODE_CACHE_ONLY)) == 0) {
+        // For a full clear, remove the remembered cache inodes.
+        remove_path_xattr(path, kXattrInodeCache);
+        remove_path_xattr(path, kXattrInodeCodeCache);
+    }
+
+    return ok();
 }
 
-// Helper to clear Device Encrypted (DE) storage for a given base path and suffix.
+/**
+ * @brief Clears the contents of an app's Device Encrypted (DE) directory.
+ *
+ * This method constructs the target directory path by appending a suffix to
+ * the base path and deletes all of its contents. Device Encrypted storage
+ * is available during Direct Boot (before the user unlocks the device).
+ *
+ * @note This function includes security measures to prevent symlink traversal
+ * attacks. If the target path is found to be a symlink rather than a regular
+ * directory, the deletion is aborted, a warning is logged, and the function
+ * exits safely.
+ *
+ * @warning As indicated by the `Locked` suffix, the caller must hold the
+ * appropriate thread lock before invoking this method to prevent race conditions.
+ *
+ * @param path The base path of the app's Device Encrypted (DE) directory.
+ * @param suffix A string appended to the base path to specify the exact
+ *               directory to clear (e.g., "/cache"). If empty, the base
+ *               directory itself is cleared.
+ *
+ * @return binder::Status
+ *         - ok() if the contents were successfully deleted, if the directory
+ *           did not exist (ENOENT), or if the path was skipped for security reasons.
+ *         - error() if the target is a valid directory but the deletion operation failed.
+ */
 binder::Status InstalldNativeService::clearDeDirectoryLocked(const std::string& path,
                                                              const std::string& suffix) {
-    binder::Status res = ok();
-
-    auto pathToClear = path + suffix;
-    if (access(pathToClear.c_str(), F_OK) == 0) {
-        if (delete_dir_contents(pathToClear) != 0) {
-            res = error("Failed to delete contents of " + pathToClear);
-        }
-    }
-
-    return res;
+    return clearDirectorySecureLocked(path + suffix);
 }
 
 binder::Status InstalldNativeService::createOatDirs(const std::string& packageName,
@@ -4109,75 +3993,6 @@ binder::Status InstalldNativeService::linkFile(const std::string& packageName,
     return ok();
 }
 
-binder::Status InstalldNativeService::moveAb(const std::string& packageName,
-                                             const std::string& apkPath,
-                                             const std::string& instructionSet,
-                                             const std::string& outputPath) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(apkPath);
-    CHECK_ARGUMENT_PATH(outputPath);
-    LOCK_PACKAGE();
-
-    const char* apk_path = apkPath.c_str();
-    const char* instruction_set = instructionSet.c_str();
-    const char* oat_dir = outputPath.c_str();
-
-    bool success = move_ab(apk_path, instruction_set, oat_dir);
-    return success ? ok() : error();
-}
-
-binder::Status InstalldNativeService::deleteOdex(const std::string& packageName,
-                                                 const std::string& apkPath,
-                                                 const std::string& instructionSet,
-                                                 const std::optional<std::string>& outputPath,
-                                                 int64_t* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(apkPath);
-    CHECK_ARGUMENT_PATH(outputPath);
-    LOCK_PACKAGE();
-
-    const char* apk_path = apkPath.c_str();
-    const char* instruction_set = instructionSet.c_str();
-    const char* oat_dir = outputPath ? outputPath->c_str() : nullptr;
-
-    *_aidl_return = delete_odex(apk_path, instruction_set, oat_dir);
-    return *_aidl_return == -1 ? error() : ok();
-}
-
-binder::Status InstalldNativeService::reconcileSecondaryDexFile(
-        const std::string& dexPath, const std::string& packageName, int32_t uid,
-        const std::vector<std::string>& isas, const std::optional<std::string>& volumeUuid,
-        int32_t storage_flag, bool* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_UUID(volumeUuid);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(dexPath);
-    const auto userId = multiuser_get_user_id(uid);
-    LOCK_PACKAGE_USER();
-
-    bool result = android::installd::reconcile_secondary_dex_file(
-            dexPath, packageName, uid, isas, volumeUuid, storage_flag, _aidl_return);
-    return result ? ok() : error();
-}
-
-binder::Status InstalldNativeService::hashSecondaryDexFile(
-        const std::string& dexPath, const std::string& packageName, int32_t uid,
-        const std::optional<std::string>& volumeUuid, int32_t storageFlag,
-        std::vector<uint8_t>* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_UUID(volumeUuid);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(dexPath);
-
-    // mLock is not taken here since we will never modify the file system.
-    // If a file is modified just as we are reading it this may result in an
-    // anomalous hash, but that's ok.
-    bool result = android::installd::hash_secondary_dex_file(
-        dexPath, packageName, uid, volumeUuid, storageFlag, _aidl_return);
-    return result ? ok() : error();
-}
 /**
  * Returns true if ioctl feature (F2FS_IOC_FS{GET,SET}XATTR) is supported as
  * these were introduced in Linux 4.14, so kernel versions before that will fail
@@ -4369,6 +4184,7 @@ binder::Status InstalldNativeService::onPrivateVolumeRemoved(
     const char* uuid_ = uuid->c_str();
 
     binder::Status res = ok();
+    int umount_res = 0;
 
     std::string mirrorCeVolPath(StringPrintf("%s/%s", kDataMirrorCePath, uuid_));
     std::string mirrorDeVolPath(StringPrintf("%s/%s", kDataMirrorDePath, uuid_));
@@ -4378,47 +4194,85 @@ binder::Status InstalldNativeService::onPrivateVolumeRemoved(
     std::lock_guard<std::recursive_mutex> lock(mMountsLock);
 
     // Unmount CE storage
-    if (TEMP_FAILURE_RETRY(umount(mirrorCeVolPath.c_str())) != 0) {
-        if (errno != ENOENT) {
-            res = error(StringPrintf("Failed to umount %s %s", mirrorCeVolPath.c_str(),
-                                strerror(errno)));
+    // We use MNT_DETACH (lazy unmount) to safely detach the mount point even if it is busy.
+    // This prevents the path from pointing to the active volume.
+    // We then verify that the path is indeed on tmpfs (meaning it was successfully
+    // unmounted/detached and we are looking at the underlying tmpfs directory)
+    // before attempting to delete it. This prevents recursive deletion of live data
+    // if the unmount failed.
+    //
+    // We only perform the tmpfs safety check and deletion if the unmount succeeded (0)
+    // or if the path was not a mount point (EINVAL). If the path doesn't exist (ENOENT),
+    // we silently skip it to avoid spurious statfs/safety-check errors.
+    umount_res = TEMP_FAILURE_RETRY(umount2(mirrorCeVolPath.c_str(), MNT_DETACH));
+    if (umount_res != 0 && errno != ENOENT && errno != EINVAL) {
+        res = error(
+                StringPrintf("Failed to umount %s %s", mirrorCeVolPath.c_str(), strerror(errno)));
+    } else if (umount_res == 0 || errno == EINVAL) {
+        if (is_tmpfs(mirrorCeVolPath)) {
+            if (delete_dir_contents_and_dir(mirrorCeVolPath, true) != 0) {
+                res = error("Failed to delete " + mirrorCeVolPath);
+            }
+        } else {
+            LOG(ERROR) << "Safety check failed: " << mirrorCeVolPath
+                       << " is not on tmpfs after umount. Skipping deletion to prevent data loss.";
+            res = error(StringPrintf("Safety check failed: %s is not on tmpfs after umount",
+                                     mirrorCeVolPath.c_str()));
         }
-    }
-    if (delete_dir_contents_and_dir(mirrorCeVolPath, true) != 0) {
-        res = error("Failed to delete " + mirrorCeVolPath);
     }
 
     // Unmount DE storage
-    if (TEMP_FAILURE_RETRY(umount(mirrorDeVolPath.c_str())) != 0) {
-        if (errno != ENOENT) {
-            res = error(StringPrintf("Failed to umount %s %s", mirrorDeVolPath.c_str(),
-                                strerror(errno)));
+    umount_res = TEMP_FAILURE_RETRY(umount2(mirrorDeVolPath.c_str(), MNT_DETACH));
+    if (umount_res != 0 && errno != ENOENT && errno != EINVAL) {
+        res = error(
+                StringPrintf("Failed to umount %s %s", mirrorDeVolPath.c_str(), strerror(errno)));
+    } else if (umount_res == 0 || errno == EINVAL) {
+        if (is_tmpfs(mirrorDeVolPath)) {
+            if (delete_dir_contents_and_dir(mirrorDeVolPath, true) != 0) {
+                res = error("Failed to delete " + mirrorDeVolPath);
+            }
+        } else {
+            LOG(ERROR) << "Safety check failed: " << mirrorDeVolPath
+                       << " is not on tmpfs after umount. Skipping deletion to prevent data loss.";
+            res = error(StringPrintf("Safety check failed: %s is not on tmpfs after umount",
+                                     mirrorDeVolPath.c_str()));
         }
-    }
-    if (delete_dir_contents_and_dir(mirrorDeVolPath, true) != 0) {
-        res = error("Failed to delete " + mirrorDeVolPath);
     }
 
     // Unmount misc CE storage
-    if (TEMP_FAILURE_RETRY(umount(mirrorMiscCeVolPath.c_str())) != 0) {
-        if (errno != ENOENT) {
-            res = error(StringPrintf("Failed to umount %s %s", mirrorMiscCeVolPath.c_str(),
-                                     strerror(errno)));
+    umount_res = TEMP_FAILURE_RETRY(umount2(mirrorMiscCeVolPath.c_str(), MNT_DETACH));
+    if (umount_res != 0 && errno != ENOENT && errno != EINVAL) {
+        res = error(StringPrintf("Failed to umount %s %s", mirrorMiscCeVolPath.c_str(),
+                                 strerror(errno)));
+    } else if (umount_res == 0 || errno == EINVAL) {
+        if (is_tmpfs(mirrorMiscCeVolPath)) {
+            if (delete_dir_contents_and_dir(mirrorMiscCeVolPath, true) != 0) {
+                res = error("Failed to delete " + mirrorMiscCeVolPath);
+            }
+        } else {
+            LOG(ERROR) << "Safety check failed: " << mirrorMiscCeVolPath
+                       << " is not on tmpfs after umount. Skipping deletion to prevent data loss.";
+            res = error(StringPrintf("Safety check failed: %s is not on tmpfs after umount",
+                                     mirrorMiscCeVolPath.c_str()));
         }
-    }
-    if (delete_dir_contents_and_dir(mirrorMiscCeVolPath, true) != 0) {
-        res = error("Failed to delete " + mirrorMiscCeVolPath);
     }
 
     // Unmount misc DE storage
-    if (TEMP_FAILURE_RETRY(umount(mirrorMiscDeVolPath.c_str())) != 0) {
-        if (errno != ENOENT) {
-            res = error(StringPrintf("Failed to umount %s %s", mirrorMiscDeVolPath.c_str(),
-                                     strerror(errno)));
+    umount_res = TEMP_FAILURE_RETRY(umount2(mirrorMiscDeVolPath.c_str(), MNT_DETACH));
+    if (umount_res != 0 && errno != ENOENT && errno != EINVAL) {
+        res = error(StringPrintf("Failed to umount %s %s", mirrorMiscDeVolPath.c_str(),
+                                 strerror(errno)));
+    } else if (umount_res == 0 || errno == EINVAL) {
+        if (is_tmpfs(mirrorMiscDeVolPath)) {
+            if (delete_dir_contents_and_dir(mirrorMiscDeVolPath, true) != 0) {
+                res = error("Failed to delete " + mirrorMiscDeVolPath);
+            }
+        } else {
+            LOG(ERROR) << "Safety check failed: " << mirrorMiscDeVolPath
+                       << " is not on tmpfs after umount. Skipping deletion to prevent data loss.";
+            res = error(StringPrintf("Safety check failed: %s is not on tmpfs after umount",
+                                     mirrorMiscDeVolPath.c_str()));
         }
-    }
-    if (delete_dir_contents_and_dir(mirrorMiscDeVolPath, true) != 0) {
-        res = error("Failed to delete " + mirrorMiscDeVolPath);
     }
 
     return res;
@@ -4440,20 +4294,6 @@ std::string InstalldNativeService::findDataMediaPath(
 binder::Status InstalldNativeService::isQuotaSupported(
         const std::optional<std::string>& uuid, bool* _aidl_return) {
     *_aidl_return = IsQuotaSupported(uuid.value_or(""));
-    return ok();
-}
-
-binder::Status InstalldNativeService::prepareAppProfile(const std::string& packageName,
-        int32_t userId, int32_t appId, const std::string& profileName, const std::string& codePath,
-        const std::optional<std::string>& dexMetadata, bool* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    ENFORCE_VALID_USER_OR_NULL(userId);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(codePath);
-    LOCK_PACKAGE_USER();
-
-    *_aidl_return = prepare_app_profile(packageName, userId, appId, profileName, codePath,
-        dexMetadata);
     return ok();
 }
 
@@ -4490,24 +4330,6 @@ binder::Status InstalldNativeService::cleanupInvalidPackageDirs(
     }
 
     return ok();
-}
-
-binder::Status InstalldNativeService::getOdexVisibility(
-        const std::string& packageName, const std::string& apkPath,
-        const std::string& instructionSet, const std::optional<std::string>& outputPath,
-        int32_t* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(apkPath);
-    CHECK_ARGUMENT_PATH(outputPath);
-    LOCK_PACKAGE();
-
-    const char* apk_path = apkPath.c_str();
-    const char* instruction_set = instructionSet.c_str();
-    const char* oat_dir = outputPath ? outputPath->c_str() : nullptr;
-
-    *_aidl_return = get_odex_visibility(apk_path, instruction_set, oat_dir);
-    return *_aidl_return == -1 ? error() : ok();
 }
 
 // Creates an auth token to be used in enableFsverity. This token is really to store a proof that

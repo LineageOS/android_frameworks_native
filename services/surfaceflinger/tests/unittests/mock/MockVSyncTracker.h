@@ -41,6 +41,8 @@ public:
     MOCK_METHOD(void, resetModel, (), (override));
     MOCK_METHOD(bool, needsMoreSamples, (), (const, override));
     MOCK_METHOD(bool, isVSyncInPhase, (nsecs_t, Fps), (override));
+    MOCK_METHOD(bool, isVsyncValid, (TimePoint, uid_t), (override));
+    MOCK_METHOD(void, setFrameRateOverrides, (std::vector<FrameRateOverride>), (override));
     MOCK_METHOD(void, setDisplayModePtr, (ftl::NonNull<DisplayModePtr>), (override));
     MOCK_METHOD(void, setRenderRate, (Fps, bool, std::vector<FrameRateOverride>), (override));
     MOCK_METHOD(void, onFrameBegin, (TimePoint, scheduler::FrameTime), (override));

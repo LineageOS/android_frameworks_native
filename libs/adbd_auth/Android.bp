@@ -53,6 +53,40 @@ cc_library {
         "libbase",
         "libcutils",
         "liblog",
+        "libadbd_auth_proto",
+        "libprotobuf-cpp-lite",
+    ],
+}
+
+cc_library_static {
+    name: "libadbd_auth_proto",
+    proto: {
+        type: "lite",
+        export_proto_headers: true,
+    },
+    srcs: ["adbd_auth.proto"],
+    host_supported: true,
+    recovery_available: true,
+    min_sdk_version: "31",
+    apex_available: [
+        "//apex_available:platform",
+        "com.android.adbd",
+    ],
+}
+
+java_library_static {
+    name: "adbd_auth_proto_java",
+    proto: {
+        type: "lite",
+    },
+    srcs: ["adbd_auth.proto"],
+    sdk_version: "core_current",
+    // We must jarjar protobuf classes. This library gets statically linked into
+    // the system server (services.jar), and the StrictJavaPackagesTest fails without it.
+    jarjar_rules: "jarjar-rules.txt",
+    apex_available: [
+        "//apex_available:platform",
+        "com.android.adbd",
     ],
 }
 
@@ -63,39 +97,13 @@ cc_test {
     ],
     static_libs: [
         "libadbd_auth",
+        "libadbd_auth_proto",
+        "libprotobuf-cpp-lite",
         "libbase",
         "libcutils",
         "liblog",
     ],
     test_suites: [
         "general-tests",
-    ],
-}
-
-aconfig_declarations {
-    name: "aconfig_adbdauth_flags",
-    package: "com.android.adbdauth.flags",
-    container: "system",
-    srcs: [
-        "adbdauth_flags.aconfig",
-    ],
-}
-
-cc_aconfig_library {
-    name: "android_adbdauth_flags_cc_lib",
-    aconfig_declarations: "aconfig_adbdauth_flags",
-    apex_available: [
-        "//apex_available:platform",
-        "com.android.adbd",
-    ],
-    min_sdk_version: "apex_inherit",
-}
-
-java_aconfig_library {
-    name: "aconfig_adbdauth_flags_java_lib",
-    aconfig_declarations: "aconfig_adbdauth_flags",
-    apex_available: [
-        "//apex_available:platform",
-        "com.android.adbd",
     ],
 }

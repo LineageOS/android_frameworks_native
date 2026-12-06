@@ -25,6 +25,7 @@
 #include <ui/Rect.h>
 #include <utils/StrongPointer.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -80,6 +81,11 @@ public:
     void removeListener(const sp<IRegionSamplingListener>& listener);
     // Gets all listeners that are receiving median luma notifications.
     const std::vector<gui::RegionSamplingDescriptor> getListeners();
+    bool hasListeners() const { return mHasListeners.load(); }
+    void onIdleTimeout();
+    std::chrono::nanoseconds getSamplingTimerTimeout() const {
+        return mTunables.mSamplingTimerTimeout;
+    }
 
     // Notifies sampling engine that composition is done and new content is
     // available, and the deadline for the sampling work on the main thread to
@@ -121,6 +127,7 @@ private:
 
     std::mutex mSamplingMutex;
     std::unordered_map<wp<IBinder>, Descriptor, WpHash> mDescriptors GUARDED_BY(mSamplingMutex);
+    std::atomic<bool> mHasListeners{false};
     std::shared_ptr<renderengine::ExternalTexture> mCachedBuffer GUARDED_BY(mSamplingMutex) =
             nullptr;
 };

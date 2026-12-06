@@ -19,6 +19,7 @@
 
 #include <stdint.h>
 #include <sys/types.h>
+#include <optional>
 #include <span>
 
 #include <android/gui/BorderSettings.h>
@@ -33,10 +34,13 @@
 #include <gui/DisplayLuts.h>
 #include <gui/IGraphicBufferProducer.h>
 #include <gui/ITransactionCompletedListener.h>
-#include <gui/RenderCommandBufferConsumer.h>
-#include <gui/RenderCommandBufferProducer.h>
 #include <gui/view/Surface.h>
 #include <math/mat4.h>
+
+namespace android {
+class RenderCommandBufferProducer;
+class RenderCommandBufferConsumer;
+} // namespace android
 
 #include <android/gui/DropInputMode.h>
 #include <android/gui/EdgeExtensionParameters.h>
@@ -64,6 +68,10 @@
 #include <utils/Errors.h>
 
 namespace android {
+
+namespace gui {
+constexpr uint32_t UNSET_FOCUS_GROUP = 0;
+} // namespace gui
 
 class Parcel;
 
@@ -168,19 +176,49 @@ public:
     status_t readFromParcel(const Parcel* parcel) override;
 };
 
+/**
+ * Data structure for an asynchronous transparency verification request.
+ * Contains information about the surface to be verified and whether input should be dispatched
+ * to the resulting verified region.
+ */
+struct TransparencyVerificationRequest : public Parcelable {
+    // The surface whose transparent regions should be verified.
+    sp<SurfaceControl> surfaceControl = nullptr;
+    // Whether to dispatch input to the verified region. This distinguishes between
+    // security-only TPL checks (false) and explicit opt-in for input delivery (true).
+    bool dispatchInput = false;
+
+    TransparencyVerificationRequest() = default;
+    TransparencyVerificationRequest(sp<SurfaceControl> sc, bool di)
+          : surfaceControl(std::move(sc)), dispatchInput(di) {}
+
+    status_t writeToParcel(Parcel* parcel) const override;
+    status_t readFromParcel(const Parcel* parcel) override;
+
+    bool operator==(const TransparencyVerificationRequest& rhs) const {
+        if (dispatchInput != rhs.dispatchInput) return false;
+        if (surfaceControl == rhs.surfaceControl) return true;
+        return SurfaceControl::isSameSurface(surfaceControl, rhs.surfaceControl);
+    }
+
+    bool operator!=(const TransparencyVerificationRequest& rhs) const { return !operator==(rhs); }
+};
+
 /*
  * Used to communicate layer information between SurfaceFlinger and its clients.
  */
 struct layer_state_t {
-    using LayerChangedSet = BitSet<65>;
+    using LayerChangedSet = BitSet<69>;
 
     enum Permission {
         ACCESS_SURFACE_FLINGER = 0x1,
         ROTATE_SURFACE_FLINGER = 0x2,
         INTERNAL_SYSTEM_WINDOW = 0x4,
         READ_FRAME_BUFFER = 0x8,
+        ACCESS_OUT_OF_PROCESS_RENDERING = 0x10,
     };
 
+    // LINT.IfChange
     enum {
         eLayerHidden = 0x01,         // SURFACE_HIDDEN in SurfaceControl.java
         eLayerOpaque = 0x02,         // SURFACE_OPAQUE
@@ -207,7 +245,9 @@ struct layer_state_t {
         // Disables the client-drawn rounded corners optimization by sending a zero radius
         // to the client.
         eRoundedCornerOptDisabled = 0x4000,
+        eWouldBeOpaqueIfNotForClientRoundedCorners = 0x8000,
     };
+    // LINT.ThenChange(/platform_testing/libraries/flicker/utils/src/android/tools/traces/surfaceflinger/Flag.kt,/frameworks/native/tracing/winscope/surfaceflinger_transactions.proto)
 
     static constexpr auto ePositionChanged = LayerChangedSet{0};
     static constexpr auto eLayerChanged = LayerChangedSet{1};
@@ -274,6 +314,10 @@ struct layer_state_t {
     static constexpr auto eDesiredMaxHdrHeadroomChanged = LayerChangedSet{62};
     static constexpr auto eCompositionFilterFlagChanged = LayerChangedSet{63};
     static constexpr auto ePostProcessChanged = LayerChangedSet{64};
+    static constexpr auto eBlurThrottlingTargetFpsChanged = LayerChangedSet{65};
+    static constexpr auto eSurfaceControlsToVerifyTransparencyChanged = LayerChangedSet{66};
+    static constexpr auto eFocusGroupChanged = LayerChangedSet{67};
+    static constexpr auto eParentTokenChanged = LayerChangedSet{68};
     // When adding a change flag, update LayerChangedSet to reflect new size requirement
 
     layer_state_t();
@@ -285,6 +329,8 @@ struct layer_state_t {
     // states that are different.
     LayerChangedSet diff(const layer_state_t& other) const;
     bool hasBufferChanges() const;
+    std::optional<uint64_t> getFrameNumber() const;
+    bool hasFrameUpdate() const { return getFrameNumber().has_value(); }
 
     // Layer hierarchy updates.
     static constexpr auto HIERARCHY_CHANGES = layer_state_t::eLayerChanged |
@@ -315,6 +361,7 @@ struct layer_state_t {
     static constexpr auto CONTENT_CHANGES = layer_state_t::BUFFER_CHANGES |
             layer_state_t::eAlphaChanged | layer_state_t::eAutoRefreshChanged |
             layer_state_t::eBackgroundBlurRadiusChanged |
+            layer_state_t::eBlurThrottlingTargetFpsChanged |
             layer_state_t::eBackgroundBlurScaleChanged | layer_state_t::eBackgroundColorChanged |
             layer_state_t::eBlurRegionsChanged | layer_state_t::eColorChanged |
             layer_state_t::eColorSpaceAgnosticChanged | layer_state_t::eColorTransformChanged |
@@ -348,7 +395,9 @@ struct layer_state_t {
     // Changes affecting data sent to input.
     static constexpr auto INPUT_CHANGES = layer_state_t::eAlphaChanged |
             layer_state_t::eInputInfoChanged | layer_state_t::eDropInputModeChanged |
-            layer_state_t::eTrustedOverlayChanged | layer_state_t::eLayerStackChanged;
+            layer_state_t::eTrustedOverlayChanged | layer_state_t::eLayerStackChanged |
+            layer_state_t::eSurfaceControlsToVerifyTransparencyChanged |
+            layer_state_t::eFocusGroupChanged;
 
     // Changes that affect the visible region on a display.
     static constexpr auto VISIBLE_REGION_CHANGES = layer_state_t::GEOMETRY_CHANGES |
@@ -371,6 +420,9 @@ struct layer_state_t {
 
     void updateTransparentRegion(const Region& transparentRegion);
     const Region& getTransparentRegion() const { return mNotDefCmpState.transparentRegion; }
+    void updateSurfaceControlsToVerifyTransparency(
+            const std::vector<TransparencyVerificationRequest>& requests);
+
     void updateSurfaceDamageRegion(const Region& surfaceDamageRegion);
     const Region& getSurfaceDamageRegion() const { return mNotDefCmpState.surfaceDamageRegion; }
     // Do not update state flags.  Used to set up test state.
@@ -390,6 +442,7 @@ struct layer_state_t {
         return mNotDefCmpState.relativeLayerSurfaceControl;
     }
 
+
     bool operator==(const layer_state_t&) const = default;
     bool operator!=(const layer_state_t&) const = default;
 
@@ -407,7 +460,9 @@ struct layer_state_t {
         inline bool operator!=(const matrix22_t& other) const { return !(*this == other); }
     };
     sp<IBinder> surface;
+    sp<IBinder> parentToken{nullptr};
     int32_t layerId;
+    int32_t focusGroup = gui::UNSET_FOCUS_GROUP;
     LayerChangedSet what;
     float x;
     float y;
@@ -421,6 +476,7 @@ struct layer_state_t {
     gui::CornerRadii clientDrawnCornerRadii;
     FloatRect clientDrawnCornerRadiusCrop;
     uint32_t backgroundBlurRadius;
+    int32_t blurThrottlingTargetFps = 0;
     float backgroundBlurScale;
 
     half4 color;
@@ -536,7 +592,7 @@ struct layer_state_t {
 
     std::shared_ptr<RenderCommandBufferProducer> renderCommandBufferProducer;
     std::shared_ptr<RenderCommandBufferConsumer> renderCommandBufferConsumer;
-    uint64_t renderCommandBufferFrameId;
+    uint64_t renderCommandBufferFrameId = 0;
     nsecs_t renderCommandBufferFrameIdQueueTime = 0;
     sp<IBinder> renderResourceToken;
     // Composition filter flag contains additional metadata of a layer, which affects its
@@ -551,6 +607,8 @@ struct layer_state_t {
         Behind,
     };
     SampleTarget postProcessTarget;
+
+    std::vector<TransparencyVerificationRequest> surfaceControlsToVerifyTransparency;
 
 protected:
     struct NotDefaultComparableState {
@@ -582,6 +640,7 @@ struct DisplayState {
         eDisplayProjectionChanged = 0x04,
         eDisplaySizeChanged = 0x08,
         eFlagsChanged = 0x10,
+        eExclusionMaskChanged = 0x20,
 
         eAllChanged = ~0u
     };
@@ -628,6 +687,8 @@ struct DisplayState {
     //
     uint32_t width = 0;
     uint32_t height = 0;
+
+    uint32_t exclusionMask = 0;
 
     // For virtual displays, this is the sink surface into which the virtual display is rendered.
     view::Surface surface;

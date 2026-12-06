@@ -751,6 +751,89 @@ TEST_F(MirrorLayerTest, MirrorLayerWithCropAndDifferentTransforms) {
     }
 }
 
+TEST_F(MirrorLayerTest, MirrorLayerWithCropFullScreen) {
+    if (!mMirrorWithCropSupported) {
+        GTEST_SKIP() << "Skipping test because mirror_with_crop flag is not enabled.";
+    }
+
+    const auto ids = SurfaceComposerClient::getPhysicalDisplayIds();
+    ASSERT_FALSE(ids.empty());
+    const auto display = SurfaceComposerClient::getPhysicalDisplayToken(ids.front());
+    ui::DisplayMode mode;
+    SurfaceComposerClient::getActiveDisplayMode(display, &mode);
+    const ui::Size& size = mode.resolution;
+
+    // Create a fullscreen source layer (offscreen)
+    sp<SurfaceControl> sourceLayer = createColorLayer("Source layer", Color::BLUE);
+    asTransaction([&](Transaction& t) {
+        t.setCrop(sourceLayer, Rect(0, 0, size.getWidth(), size.getHeight()));
+        t.setPosition(sourceLayer, 0, 0);
+        t.setFlags(sourceLayer, layer_state_t::eLayerOpaque, layer_state_t::eLayerOpaque);
+        t.show(sourceLayer);
+    });
+
+    // Create a crop layer 100x200
+    sp<SurfaceControl> cropLayer = createColorLayer("Crop layer", Color::RED, mParentLayer.get());
+    asTransaction([&](Transaction& t) {
+        t.setAlpha(cropLayer, 0.0f); // Invisible
+        t.setCrop(cropLayer, Rect(0, 0, 100, 200));
+        t.setPosition(cropLayer, 0, 0);
+        t.show(cropLayer);
+    });
+
+    sp<SurfaceControl> mirrorLayer;
+    {
+        UIDFaker f(AID_SYSTEM);
+        mirrorLayer = mClient->mirrorSurface(sourceLayer.get(), nullptr, cropLayer.get());
+    }
+    ASSERT_NE(mirrorLayer, nullptr);
+
+    asTransaction([&](Transaction& t) {
+        t.hide(mChildLayer); // Hide mChildLayer so it doesn't interfere
+        t.reparent(mirrorLayer, mParentLayer);
+        t.setPosition(mirrorLayer, 0, 0); // Put at 0,0
+        t.setLayer(mirrorLayer, INT32_MAX - 1);
+        t.show(mirrorLayer);
+    });
+
+    auto mirrorRegion = Rect(0, 0, 100, 200);
+
+    {
+        SCOPED_TRACE("Mirror with crop 100x200");
+        auto shot = screenshot();
+        // Since source is BLUE, mirror should be BLUE in mirrorRegion
+        shot->expectColor(mirrorRegion, Color::BLUE);
+        // The rest of the screen should be RED (from mParentLayer)
+        shot->expectColor(Rect(100, 0, size.getWidth(), 200), Color::RED);
+        shot->expectColor(Rect(0, 200, size.getWidth(), size.getHeight()), Color::RED);
+    }
+
+    // Now cropBy increases to same w x h as full screen
+    asTransaction([&](Transaction& t) {
+        t.setCrop(cropLayer, Rect(0, 0, size.getWidth(), size.getHeight()));
+    });
+
+    {
+        SCOPED_TRACE("Mirror with fullscreen crop");
+        auto shot = screenshot();
+        // The mirror layer should now cover the entire screen with BLUE
+        shot->expectColor(Rect(0, 0, size.getWidth(), size.getHeight()), Color::BLUE);
+    }
+
+    // Now clear the crop completely. It should inherit the max display bounds
+    // and trigger the "unbounded" condition in LayerSnapshotBuilder.
+    asTransaction([&](Transaction& t) {
+        t.setCrop(cropLayer, Rect::INVALID_RECT);
+    });
+
+    {
+        SCOPED_TRACE("Mirror with unbounded crop");
+        auto shot = screenshot();
+        // The mirror layer should still cover the entire screen with BLUE
+        shot->expectColor(Rect(0, 0, size.getWidth(), size.getHeight()), Color::BLUE);
+    }
+}
+
 TEST_F(MirrorLayerTest, MirrorLayerWithCropUnsupported) {
     if (mMirrorWithCropSupported) {
         GTEST_SKIP() << "Skipping test because mirror_with_crop flag is enabled.";

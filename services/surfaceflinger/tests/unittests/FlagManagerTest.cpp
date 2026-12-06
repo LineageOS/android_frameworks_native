@@ -83,15 +83,15 @@ TEST_F(FlagManagerTest, legacyReturnsValue) {
 TEST_F(FlagManagerTest, returnsOverrideTrue) {
     mFlagManager.markBootCompleted();
 
-    SET_FLAG_FOR_TEST(flags::refresh_rate_overlay_on_external_display, false);
+    SET_FLAG_FOR_TEST(flags::readback_screenshot, false);
 
     // This is stored in a static variable, so this test depends on the fact
     // that this flag has not been read in this process.
     EXPECT_CALL(mFlagManager, getBoolProperty).WillOnce(Return(true));
-    EXPECT_TRUE(mFlagManager.refresh_rate_overlay_on_external_display());
+    EXPECT_TRUE(mFlagManager.readback_screenshot());
 
     // Further calls will not result in further calls to getBoolProperty.
-    EXPECT_TRUE(mFlagManager.refresh_rate_overlay_on_external_display());
+    EXPECT_TRUE(mFlagManager.readback_screenshot());
 }
 
 // disabling this test since we need to use a unique flag for this test,
@@ -100,12 +100,12 @@ TEST_F(FlagManagerTest, returnsOverrideTrue) {
 TEST_F(FlagManagerTest, DISABLED_returnsOverrideFalse) {
     mFlagManager.markBootCompleted();
 
-    SET_FLAG_FOR_TEST(flags::refresh_rate_overlay_on_external_display, true);
+    SET_FLAG_FOR_TEST(flags::readback_screenshot, true);
 
     // This is stored in a static variable, so this test depends on the fact
     // that this flag has not been read in this process.
     EXPECT_CALL(mFlagManager, getBoolProperty).WillOnce(Return(false));
-    EXPECT_FALSE(mFlagManager.refresh_rate_overlay_on_external_display());
+    EXPECT_FALSE(mFlagManager.readback_screenshot());
 }
 
 TEST_F(FlagManagerTest, ignoresOverrideInUnitTestMode) {
@@ -126,13 +126,13 @@ TEST_F(FlagManagerTest, returnsValue) {
     EXPECT_CALL(mFlagManager, getBoolProperty).WillRepeatedly(Return(std::nullopt));
 
     {
-        SET_FLAG_FOR_TEST(flags::refresh_rate_overlay_on_external_display, true);
-        EXPECT_EQ(true, mFlagManager.refresh_rate_overlay_on_external_display());
+        SET_FLAG_FOR_TEST(flags::readback_screenshot, true);
+        EXPECT_EQ(true, mFlagManager.readback_screenshot());
     }
 
     {
-        SET_FLAG_FOR_TEST(flags::refresh_rate_overlay_on_external_display, false);
-        EXPECT_EQ(false, mFlagManager.refresh_rate_overlay_on_external_display());
+        SET_FLAG_FOR_TEST(flags::readback_screenshot, false);
+        EXPECT_EQ(false, mFlagManager.readback_screenshot());
     }
 }
 

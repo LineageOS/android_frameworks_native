@@ -45,13 +45,13 @@
 #include "QuotaUtils.h"
 #include "binder/Status.h"
 #include "binder_test_utils.h"
-#include "dexopt.h"
 #include "globals.h"
-#include "unique_file.h"
 #include "utils.h"
 
 using android::base::StringPrintf;
 using android::base::unique_fd;
+using android::os::IInstalld::FLAG_STORAGE_CE;
+using android::os::IInstalld::FLAG_STORAGE_DE;
 using android::os::ParcelFileDescriptor;
 using std::filesystem::is_empty;
 namespace flags = android::installd::flags;
@@ -108,28 +108,6 @@ const gid_t kTestCacheGid = multiuser_get_cache_gid(kTestUserId, kTestAppId);
 const uid_t kTestSdkSandboxUid = multiuser_get_sdk_sandbox_uid(kTestUserId, kTestAppId);
 
 #define FLAG_FORCE InstalldNativeService::FLAG_FORCE
-
-int get_property(const char *key, char *value, const char *default_value) {
-    return property_get(key, value, default_value);
-}
-
-bool calculate_oat_file_path(char path[PKG_PATH_MAX], const char *oat_dir, const char *apk_path,
-        const char *instruction_set) {
-    return calculate_oat_file_path_default(path, oat_dir, apk_path, instruction_set);
-}
-
-bool calculate_odex_file_path(char path[PKG_PATH_MAX], const char *apk_path,
-        const char *instruction_set) {
-    return calculate_odex_file_path_default(path, apk_path, instruction_set);
-}
-
-bool create_cache_path(char path[PKG_PATH_MAX], const char *src, const char *instruction_set) {
-    return create_cache_path_default(path, src, instruction_set);
-}
-
-bool force_compile_without_image() {
-    return false;
-}
 
 static std::string get_full_path(const std::string& path) {
     return StringPrintf("%s/%s", kTestPath.c_str(), path.c_str());
@@ -471,92 +449,6 @@ TEST_F(ServiceTest, CleanupInvalidPackageDirs) {
     }
 }
 
-TEST_F(ServiceTest, HashSecondaryDex) {
-    LOG(INFO) << "HashSecondaryDex";
-
-    mkdir("user/0/com.example", 10000, 10000, 0700);
-    mkdir("user/0/com.example/foo", 10000, 10000, 0700);
-    touch("user/0/com.example/foo/file", 10000, 20000, 0700);
-
-    std::vector<uint8_t> result;
-    std::string dexPath = get_full_path("user/0/com.example/foo/file");
-    EXPECT_BINDER_SUCCESS(service->hashSecondaryDexFile(
-        dexPath, "com.example", 10000, testUuid, FLAG_STORAGE_CE, &result));
-
-    EXPECT_EQ(result.size(), 32U);
-
-    std::ostringstream output;
-    output << std::hex << std::setfill('0');
-    for (auto b : result) {
-        output << std::setw(2) << +b;
-    }
-
-    // This is the SHA256 of an empty string (sha256sum /dev/null)
-    EXPECT_EQ(output.str(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-}
-
-TEST_F(ServiceTest, HashSecondaryDex_NoSuch) {
-    LOG(INFO) << "HashSecondaryDex_NoSuch";
-
-    std::vector<uint8_t> result;
-    std::string dexPath = get_full_path("user/0/com.example/foo/file");
-    EXPECT_BINDER_SUCCESS(service->hashSecondaryDexFile(
-        dexPath, "com.example", 10000, testUuid, FLAG_STORAGE_CE, &result));
-
-    EXPECT_EQ(result.size(), 0U);
-}
-
-TEST_F(ServiceTest, HashSecondaryDex_Unreadable) {
-    LOG(INFO) << "HashSecondaryDex_Unreadable";
-
-    mkdir("user/0/com.example", 10000, 10000, 0700);
-    mkdir("user/0/com.example/foo", 10000, 10000, 0700);
-    touch("user/0/com.example/foo/file", 10000, 20000, 0300);
-
-    std::vector<uint8_t> result;
-    std::string dexPath = get_full_path("user/0/com.example/foo/file");
-    EXPECT_BINDER_SUCCESS(service->hashSecondaryDexFile(
-        dexPath, "com.example", 10000, testUuid, FLAG_STORAGE_CE, &result));
-
-    EXPECT_EQ(result.size(), 0U);
-}
-
-TEST_F(ServiceTest, HashSecondaryDex_WrongApp) {
-    LOG(INFO) << "HashSecondaryDex_WrongApp";
-
-    mkdir("user/0/com.example", 10000, 10000, 0700);
-    mkdir("user/0/com.example/foo", 10000, 10000, 0700);
-    touch("user/0/com.example/foo/file", 10000, 20000, 0700);
-
-    std::vector<uint8_t> result;
-    std::string dexPath = get_full_path("user/0/com.example/foo/file");
-    EXPECT_BINDER_FAIL(service->hashSecondaryDexFile(
-        dexPath, "com.wrong", 10000, testUuid, FLAG_STORAGE_CE, &result));
-}
-
-TEST_F(ServiceTest, CalculateOat) {
-    char buf[PKG_PATH_MAX];
-
-    EXPECT_TRUE(calculate_oat_file_path(buf, "/path/to/oat", "/path/to/file.apk", "isa"));
-    EXPECT_EQ("/path/to/oat/isa/file.odex", std::string(buf));
-
-    EXPECT_FALSE(calculate_oat_file_path(buf, "/path/to/oat", "/path/to/file", "isa"));
-    EXPECT_FALSE(calculate_oat_file_path(buf, "/path/to/oat", "file", "isa"));
-}
-
-TEST_F(ServiceTest, CalculateOdex) {
-    char buf[PKG_PATH_MAX];
-
-    EXPECT_TRUE(calculate_odex_file_path(buf, "/path/to/file.apk", "isa"));
-    EXPECT_EQ("/path/to/oat/isa/file.odex", std::string(buf));
-}
-
-TEST_F(ServiceTest, CalculateCache) {
-    char buf[PKG_PATH_MAX];
-
-    EXPECT_TRUE(create_cache_path(buf, "/path/to/file.apk", "isa"));
-    EXPECT_EQ("/data/dalvik-cache/isa/path@to@file.apk@classes.dex", std::string(buf));
-}
 TEST_F(ServiceTest, GetAppSizeManualForMedia) {
     struct stat s;
 
@@ -1123,7 +1015,7 @@ protected:
 TEST_F(FsverityTest, enableFsverity) {
     const std::string path = kTestPath + "/foo";
     create_with_content(path, kTestAppUid, kTestAppUid, 0600, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Expect to fs-verity setup to succeed
     sp<IFsveritySetupAuthToken> authToken;
@@ -1141,7 +1033,7 @@ TEST_F(FsverityTest, enableFsverity) {
 TEST_F(FsverityTest, enableFsverity_nullAuthToken) {
     const std::string path = kTestPath + "/foo";
     create_with_content(path, kTestAppUid, kTestAppUid, 0600, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Verity null auth token fails
     sp<IFsveritySetupAuthToken> authToken;
@@ -1154,7 +1046,7 @@ TEST_F(FsverityTest, enableFsverity_nullAuthToken) {
 TEST_F(FsverityTest, enableFsverity_differentFile) {
     const std::string path = kTestPath + "/foo";
     create_with_content(path, kTestAppUid, kTestAppUid, 0600, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Expect to fs-verity setup to succeed
     sp<IFsveritySetupAuthToken> authToken;
@@ -1165,7 +1057,7 @@ TEST_F(FsverityTest, enableFsverity_differentFile) {
     // Verity auth token does not work for a different file
     const std::string anotherPath = kTestPath + "/bar";
     ASSERT_TRUE(android::base::WriteStringToFile("content", anotherPath));
-    UniqueFile raii2(/*fd=*/-1, anotherPath, &unlink_path);
+    auto guard2 = android::base::make_scope_guard([&anotherPath]() { unlink_path(anotherPath); });
     int32_t errno_local;
     status = service->enableFsverity(authToken, anotherPath, "fake.package.name", &errno_local);
     EXPECT_TRUE(status.isOk());
@@ -1175,7 +1067,7 @@ TEST_F(FsverityTest, enableFsverity_differentFile) {
 TEST_F(FsverityTest, enableFsverity_errnoBeforeAuthenticated) {
     const std::string path = kTestPath + "/foo";
     create_with_content(path, kTestAppUid, kTestAppUid, 0600, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Expect to fs-verity setup to succeed
     sp<IFsveritySetupAuthToken> authToken;
@@ -1194,7 +1086,7 @@ TEST_F(FsverityTest, enableFsverity_errnoBeforeAuthenticated) {
 TEST_F(FsverityTest, createFsveritySetupAuthToken_ReadonlyFdDoesNotAuthenticate) {
     const std::string path = kTestPath + "/foo";
     create_with_content(path, kTestAppUid, kTestAppUid, 0600, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Expect the fs-verity setup to fail
     sp<IFsveritySetupAuthToken> authToken;
@@ -1206,7 +1098,7 @@ TEST_F(FsverityTest, createFsveritySetupAuthToken_UnownedFile) {
     const std::string path = kTestPath + "/foo";
     // Simulate world-writable file owned by another app
     create_with_content(path, kTestAppUid + 1, kTestAppUid + 1, 0666, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Expect the fs-verity setup to fail
     sp<IFsveritySetupAuthToken> authToken;
@@ -1982,6 +1874,17 @@ TEST_F(SdkSandboxDataTest, ReconcileSdkData_ExtraCodeDirectoriesAreDeleted) {
     ASSERT_FALSE(exists("/data/local/tmp/misc_ce/0/sdksandbox/com.foo/bar@random1"));
 }
 
+TEST_F(SdkSandboxDataTest, ReconcileSdkData_InvalidSubDirNamesFail) {
+    // Test various invalid names: path traversal, empty, null bytes
+    std::vector<std::string> invalidNames = {"../bar", "baz/..", "", std::string("bar\0foo", 7)};
+    for (const auto& invalidName : invalidNames) {
+        android::os::ReconcileSdkDataArgs args = reconcileSdkDataArgs("com.foo", {invalidName});
+        binder::Status status = service->reconcileSdkData(args);
+        ASSERT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode())
+                << "Should fail for invalid subDirName: " << invalidName;
+    }
+}
+
 class DestroyAppDataTest : public SdkSandboxDataTest {};
 
 TEST_F(DestroyAppDataTest, DestroySdkSandboxDataDirectories_WithCeAndDeFlag) {
@@ -2520,6 +2423,33 @@ TEST_F(MoveCompleteAppTest, Move_Fail_RollsBackPreCreatedPcc) {
     // 5. Verify Rollback
     // The directory we manually created must be gone.
     EXPECT_FALSE(ExistsAbsolute(toPccCePath));
+}
+
+TEST_F(MoveCompleteAppTest, Move_Fail_PathTraversal) {
+    auto status =
+            service->moveCompleteApp(std::make_optional(fromUuid), std::make_optional(toUuid),
+                                     packageName, kTestAppId, pccId, "default", 30, "/dev/null/..");
+
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(status.exceptionCode(), binder::Status::EX_ILLEGAL_ARGUMENT);
+}
+
+TEST_F(MoveCompleteAppTest, Move_Fail_InvalidSeInfo) {
+    auto status = service->moveCompleteApp(std::make_optional(fromUuid), std::make_optional(toUuid),
+                                           packageName, kTestAppId, pccId, "../bad_seinfo", 30,
+                                           fromCodePath);
+
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(status.exceptionCode(), binder::Status::EX_ILLEGAL_ARGUMENT);
+}
+
+TEST_F(MoveCompleteAppTest, Move_Fail_UnauthorizedCodePath) {
+    auto status = service->moveCompleteApp(std::make_optional(fromUuid), std::make_optional(toUuid),
+                                           packageName, kTestAppId, pccId, "default", 30,
+                                           "/data/data/com.example.bad");
+
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(status.exceptionCode(), binder::Status::EX_ILLEGAL_ARGUMENT);
 }
 
 class DestroyPccDirectoriesTest : public ServiceTest {
@@ -3341,6 +3271,78 @@ TEST_F(ServiceTest, MoveAppDataPath_Fail_PermissionDenied_SymlinkOwner) {
     EXPECT_TRUE(S_ISLNK(st.st_mode));
 
     unlink(targetPath.c_str());
+}
+
+TEST_F(ServiceTest, ClearAppData_CacheSymlinkAttackBlocked) {
+    LOG(INFO) << "ClearAppData_CacheSymlinkAttackBlocked";
+    android::os::CreateAppDataResult result;
+    android::os::CreateAppDataArgs args;
+    args.packageName = "com.foo";
+    args.uuid = testUuid;
+    args.userId = kTestUserId;
+    args.appId = kTestAppId;
+    args.seInfo = "default";
+    args.flags = FLAG_STORAGE_CE;
+
+    // 1. Create app data (creates /data/local/tmp/user/0/com.foo and the cache dir)
+    ASSERT_BINDER_SUCCESS(service->createAppData(args, &result));
+
+    std::string packagePath = "user/0/com.foo";
+    std::string cachePath = packagePath + "/cache";
+    ASSERT_TRUE(exists(cachePath));
+
+    // 2. Create a target directory outside the app data to protect
+    std::string targetPath = "target_dir";
+    mkdir(targetPath, kTestAppUid, kTestAppUid, 0700);
+    int fd = create(targetPath + "/safe_file", kTestAppUid, kTestAppUid, 0600);
+    ASSERT_GE(fd, 0);
+    close(fd);
+    ASSERT_TRUE(exists(targetPath + "/safe_file"));
+
+    // Setup scope guard for cleanup
+    auto deleter = [&]() {
+        struct stat st;
+        if (lstat(get_full_path(cachePath).c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {
+            unlink(get_full_path(cachePath).c_str());
+        }
+        delete_dir_contents_and_dir(get_full_path(targetPath), true);
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // 3. Simulate app replacing its cache directory with a symlink to the target
+    ASSERT_EQ(0, rmdir(get_full_path(cachePath).c_str()));
+    ASSERT_FALSE(exists(cachePath));
+    ASSERT_EQ(0, symlink(get_full_path(targetPath).c_str(), get_full_path(cachePath).c_str()));
+    ASSERT_TRUE(exists(cachePath));
+
+    // 4. Call clearAppData. It should return success (ok()) but skip deletion.
+    ASSERT_BINDER_SUCCESS(service->clearAppData(testUuid, "com.foo", kTestUserId,
+                                                FLAG_STORAGE_CE | FLAG_CLEAR_CACHE_ONLY,
+                                                result.ceDataInode, -1));
+
+    // 5. Verify that the target file was NOT deleted
+    EXPECT_TRUE(exists(targetPath + "/safe_file"));
+}
+
+TEST_F(ServiceTest, RejectNullUuid) {
+    // 1. Exact "null" UUID must be rejected
+    std::optional<std::string> nullUuid = "null";
+    binder::Status status = service->onPrivateVolumeRemoved(nullUuid);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode());
+
+    // 2. "null" with embedded null byte (e.g., "null\0") must be rejected to prevent
+    // bypass of the "null" check.
+    std::optional<std::string> nullByteUuid = std::string("null\0", 5);
+    status = service->onPrivateVolumeRemoved(nullByteUuid);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode());
+
+    // 3. Directory traversal with embedded null byte (e.g., "..\0something") must be rejected.
+    std::optional<std::string> traversalUuid = std::string("..\0something", 12);
+    status = service->onPrivateVolumeRemoved(traversalUuid);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode());
 }
 
 }  // namespace installd

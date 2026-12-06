@@ -19,13 +19,11 @@
 
 #include "InputDeviceMetricsSource.h"
 
-#include <android-base/stringprintf.h>
 #include <input/Input.h>
 #include <input/PrintTools.h>
 
 namespace android {
 
-using android::base::StringPrintf;
 using std::chrono::nanoseconds;
 using std::chrono_literals::operator""ns;
 
@@ -136,6 +134,14 @@ void InputDeviceMetricsCollector::notifyInputDevicesChanged(
         onInputDevicesChanged(args.inputDeviceInfos);
     }
     mNextListener.notify(args);
+}
+
+void InputDeviceMetricsCollector::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
+    mNextListener.notify(args);
+}
+
+void InputDeviceMetricsCollector::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    mNextListener.notify(std::move(args));
 }
 
 void InputDeviceMetricsCollector::notifyKey(const NotifyKeyArgs& args) {

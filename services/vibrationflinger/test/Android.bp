@@ -35,7 +35,7 @@ cc_test {
         "-Wextra",
     ],
     shared_libs: [
-        "android.hardware.vibrator-V4-ndk",
+        "android.hardware.vibrator-V5-ndk",
         "libbase",
         "libbinder_ndk",
         "liblog",

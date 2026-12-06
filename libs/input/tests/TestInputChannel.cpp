@@ -27,6 +27,7 @@
 #include <android-base/logging.h>
 #include <android-base/unique_fd.h>
 #include <binder/IBinder.h>
+#include <ftl/enum.h>
 #include <utils/StrongPointer.h>
 
 namespace android {
@@ -49,8 +50,7 @@ base::unique_fd generateFileDescriptor() {
 
 // --- TestInputChannel ---
 
-TestInputChannel::TestInputChannel(const std::string& name)
-      : InputChannel{name, generateFileDescriptor(), sp<BBinder>::make()} {}
+TestInputChannel::TestInputChannel(const std::string& name) : mName(name) {}
 
 void TestInputChannel::enqueueMessage(const InputMessage& message) {
     mReceivedMessages.push(message);
@@ -64,9 +64,9 @@ status_t TestInputChannel::sendMessage(const InputMessage* message) {
     return OK;
 }
 
-base::Result<InputMessage> TestInputChannel::receiveMessage() {
+std::expected<InputMessage, status_t> TestInputChannel::receiveMessage() {
     if (mReceivedMessages.empty()) {
-        return base::Error(WOULD_BLOCK);
+        return std::unexpected(WOULD_BLOCK);
     }
     InputMessage message = mReceivedMessages.front();
     mReceivedMessages.pop();
@@ -96,7 +96,36 @@ void TestInputChannel::assertFinishMessage(uint32_t seq, bool handled) {
     mSentMessages.pop();
 }
 
+void TestInputChannel::assertTimelineMessage(int32_t inputEventId, nsecs_t gpuCompletedTime,
+                                             nsecs_t presentTime) {
+    ASSERT_FALSE(mSentMessages.empty())
+            << "TestInputChannel " << getName() << ". Cannot assert. mSentMessages is empty.";
+
+    const InputMessage& timelineMessage = mSentMessages.front();
+
+    EXPECT_EQ(timelineMessage.header.type, InputMessage::Type::TIMELINE)
+            << "TestInputChannel " << getName() << ". Expected TIMELINE message, got "
+            << ftl::enum_string(timelineMessage.header.type);
+
+    EXPECT_EQ(timelineMessage.body.timeline.eventId, inputEventId);
+    EXPECT_EQ(timelineMessage.body.timeline.graphicsTimeline[GraphicsTimeline::GPU_COMPLETED_TIME],
+              gpuCompletedTime);
+    EXPECT_EQ(timelineMessage.body.timeline.graphicsTimeline[GraphicsTimeline::PRESENT_TIME],
+              presentTime);
+
+    mSentMessages.pop();
+}
+
 void TestInputChannel::assertNoSentMessages() const {
     ASSERT_TRUE(mSentMessages.empty());
 }
+
+// --- DelegatedInputChannel ---
+
+DelegatedInputChannel::DelegatedInputChannel(std::shared_ptr<TestInputChannel> target)
+      : InputChannel(target->getName(), generateFileDescriptor(), sp<BBinder>::make()),
+        mTarget(std::move(target)) {
+    mTarget->setLooperFd(getFd());
+}
+
 } // namespace android

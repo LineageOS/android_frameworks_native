@@ -20,11 +20,25 @@
 use android_hardware_hid::aidl::android::hardware::hid::IHidManager::BnHidManager;
 use binder::BinderFeatures;
 use binder_random_parcel_rs::fuzz_service;
+use binder_tokio::TokioRuntime;
+use futures::stream::StreamExt;
 use hidservice::hid_manager::HidManager;
 use libfuzzer_sys::fuzz_target;
+use tokio::runtime::Builder;
 
 fuzz_target!(|data: &[u8]| {
-    let service = BnHidManager::new_binder(HidManager {}, BinderFeatures::default());
-
+    let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+    let service = BnHidManager::new_async_binder(
+        runtime.block_on(async move {
+            HidManager::new(
+                std::sync::Arc::new(hidservice::permission::MockPermissionChecker::new(true)),
+                futures::stream::pending().boxed(),
+                std::sync::Arc::new(hidservice::focus_tracker::FocusTracker::new()),
+            )
+            .await
+        }),
+        TokioRuntime(runtime),
+        BinderFeatures::default(),
+    );
     fuzz_service(&mut service.as_binder(), data);
 });

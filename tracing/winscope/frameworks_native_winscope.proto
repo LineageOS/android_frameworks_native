@@ -1,0 +1,65 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto2";
+
+// Wrapper message for native-owned Winscope payloads, extending TracePacket.
+// Named FrameworksNativeWinscopeTracePacket (precedent: FrameworksBaseWinscopeTracePacket).
+// Declared separately in frameworks/native because extension-number ownership is split between
+// repos depending on which repo owns the corresponding trace writer.
+//
+// NOTE on import style differences: The mirror files under external/perfetto/ use import public
+// and full external-path formats (e.g. import public "protos/third_party/..."), whereas the
+// canonical Android files under frameworks/ use plain imports and tree-rooted paths.
+// Both setups are required by their respective code generator environments; neither side
+// should be "fixed" to match the other.
+package com.android.internal;
+option java_package = "com.android.internal.tracing.winscope.protos";
+
+import public "protos/perfetto/trace/trace_packet.proto";
+import "frameworks/native/tracing/winscope/surfaceflinger_layers.proto";
+import "frameworks/native/tracing/winscope/surfaceflinger_transactions.proto";
+import "frameworks/native/tracing/winscope/android_input_event.proto";
+import "frameworks/native/tracing/winscope/protolog.proto";
+
+// The umbrella "socket". Base imports this file to extend it too.
+message WinscopeExtensions {
+  // FROZEN: legacy umbrella, range 1-8 only. Do NOT add fields here. These eight payloads
+  // are grandfathered to preserve archival wire compatibility; new winscope payloads get
+  // their own TracePacket extension hole. Field numbers MUST stay identical to perfetto's
+  // mirror winscope_extensions_impl.proto. (b/512378033)
+  extensions 1 to 8;
+}
+
+// Native-owned direct fields on TracePacket.
+message FrameworksNativeWinscopeTracePacket {
+  extend perfetto.protos.TracePacket {
+    optional LayersSnapshotProto    surfaceflinger_layers_snapshot = 93;
+    optional TransactionTraceEntry  surfaceflinger_transactions    = 94;
+    optional ProtoLogMessage       protolog_message               = 104;
+    optional ProtoLogViewerConfig  protolog_viewer_config         = 105;
+    optional WinscopeExtensions     winscope_extensions            = 112;
+  }
+}
+
+// Native-owned sub-fields inside WinscopeExtensions.
+message FrameworksNativeWinscopeExtensions {
+  // FROZEN: legacy umbrella, range 1-8 only. Do NOT add fields here. Field numbers MUST stay identical to perfetto's mirror.
+  extend WinscopeExtensions {
+    optional AndroidInputEvent  android_input_event         = 5;
+    optional LayersPatchProto   surfaceflinger_layers_patch = 7;
+  }
+}

@@ -1,15 +1,43 @@
+// Copyright 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package {
+    default_team: "trendy_team_desktop_input",
+}
+
 rust_defaults {
     name: "hidservice_defaults",
+    proc_macros: [
+        "libasync_trait",
+    ],
     rustlibs: [
+        "android.hardware.common.fmq-V1-rust",
+        "android.view.window_manager_native_aidl-rust",
         "android.hardware.hid-rust",
+        "framework-permission-aidl-rust",
+        "libandroid_hardware_input_flags_rust",
+        "libanyhow",
+        "libbinder_rs",
+        "libbinder_tokio_rs",
+        "libfmq_rust",
         "libfutures",
         "liblog_rust",
         "liblogger",
-        "libbinder_rs",
-        "libbinder_tokio_rs",
+        "libthiserror",
         "libtokio",
         "libtokio_stream",
-        "libanyhow",
+        "libxml_rust",
     ],
     shared_libs: [
         "libcutils",
@@ -24,6 +52,7 @@ rust_binary {
     rustlibs: [
         "libandroid_hardware_input_flags_rust",
         "libhidservice",
+        "libueventd",
     ],
     prefer_rlib: true,
 }
@@ -33,6 +62,11 @@ rust_library {
     crate_name: "hidservice",
     crate_root: "rust/lib.rs",
     defaults: ["hidservice_defaults"],
+    rustlibs: [
+        "libmockall",
+        "libnix",
+        "libueventd",
+    ],
 }
 
 rust_fuzz {
@@ -40,11 +74,32 @@ rust_fuzz {
     srcs: ["rust/service_fuzzer.rs"],
     defaults: [
         "service_fuzzer_defaults_rs",
+        "hidservice_defaults",
     ],
     rustlibs: [
         "libhidservice",
         "libbinder_rs",
         "libbinder_random_parcel_rs",
         "android.hardware.hid-rust",
+    ],
+}
+
+rust_test {
+    name: "hidservice_test",
+    crate_name: "hidservice",
+    crate_root: "rust/lib.rs",
+    defaults: ["hidservice_defaults"],
+    srcs: ["rust/*.rs"],
+    test_options: {
+        unit_test: true,
+    },
+    test_suites: ["device-tests"],
+    rustlibs: [
+        "libandroid_logger",
+        "libhidservice",
+        "libmockall",
+        "libnix",
+        "libtempfile",
+        "libueventd",
     ],
 }

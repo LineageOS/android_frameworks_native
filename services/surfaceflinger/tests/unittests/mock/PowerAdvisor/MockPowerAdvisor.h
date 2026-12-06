@@ -36,7 +36,6 @@ public:
     MOCK_METHOD(void, notifyDisplayUpdateImminentAndCpuReset, (), (override));
     MOCK_METHOD(bool, usePowerHintSession, (), (override));
     MOCK_METHOD(bool, supportsPowerHintSession, (), (override));
-    MOCK_METHOD(bool, supportsGpuReporting, (), (override));
     MOCK_METHOD(void, setOptimizeForPerformance, (bool), (override));
     MOCK_METHOD(void, updateTargetWorkDuration, (Duration targetDuration), (override));
     MOCK_METHOD(void, reportActualWorkDuration, (), (override));
@@ -58,18 +57,22 @@ public:
     MOCK_METHOD(void, setSfPresentTiming, (TimePoint presentFenceTime, TimePoint presentEndTime),
                 (override));
     MOCK_METHOD(void, setHwcPresentDelayedTime,
-                (DisplayId displayId, TimePoint earliestFrameStartTime));
+                (DisplayId displayId, TimePoint earliestFrameStartTime), (override));
     MOCK_METHOD(void, setFrameDelay, (Duration frameDelayDuration), (override));
     MOCK_METHOD(void, setCommitStart, (TimePoint commitStartTime), (override));
     MOCK_METHOD(void, setCompositeEnd, (TimePoint compositeEndTime), (override));
-    MOCK_METHOD(void, setDisplays, (std::vector<DisplayId> & displayIds), (override));
+    MOCK_METHOD(void, setDisplays, (std::span<const DisplayId> displayIds), (override));
     MOCK_METHOD(void, setTotalFrameTargetWorkDuration, (Duration targetDuration), (override));
     MOCK_METHOD(std::shared_ptr<SessionManager>, getSessionManager, (), (override));
-    MOCK_METHOD(sp<IBinder>, getOrCreateSessionManagerForBinder, (uid_t uid), (override));
     MOCK_METHOD(void, setQueuedWorkload, (ftl::Flags<Workload> workload), (override));
     MOCK_METHOD(void, setScreenshotWorkload, (), (override));
     MOCK_METHOD(void, setCommittedWorkload, (ftl::Flags<Workload> workload), (override));
     MOCK_METHOD(void, setCompositedWorkload, (ftl::Flags<Workload> workload), (override));
+    MOCK_METHOD(void, passFrameTimingInfo,
+                (const scheduler::FrameTargets& targets,
+                 const std::unique_ptr<scheduler::FrameTimeline>& frameTimeline),
+                (override));
+    MOCK_METHOD(void, updateSessionManagerActive, (), (override));
 };
 
 } // namespace android::adpf::mock

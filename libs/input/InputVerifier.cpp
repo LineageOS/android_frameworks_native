@@ -17,6 +17,7 @@
 #define LOG_TAG "InputVerifier"
 
 #include <android-base/logging.h>
+#include <ftl/flags.h>
 #include <input/Input.h>
 #include <input/InputVerifier.h>
 #include <input/PrintTools.h>
@@ -41,8 +42,9 @@ Result<bool> InputVerifier::processMovement(DeviceId deviceId, nsecs_t eventTime
                                             int32_t action, int32_t actionButton,
                                             uint32_t pointerCount,
                                             const PointerProperties* pointerProperties,
-                                            const PointerCoords* pointerCoords, int32_t flags,
-                                            int32_t buttonState, nsecs_t downTime) {
+                                            const PointerCoords* pointerCoords,
+                                            ftl::Flags<MotionFlag> flags, int32_t buttonState,
+                                            nsecs_t downTime) {
     std::vector<RustPointerProperties> rpp;
     for (size_t i = 0; i < pointerCount; i++) {
         rpp.emplace_back(RustPointerProperties{.id = pointerProperties[i].id});
@@ -51,7 +53,7 @@ Result<bool> InputVerifier::processMovement(DeviceId deviceId, nsecs_t eventTime
     const ProcessMovementResult result =
             android::input::verifier::process_movement(*mVerifier, deviceId, eventTime, source,
                                                        action, actionButton, properties,
-                                                       static_cast<uint32_t>(flags),
+                                                       static_cast<uint32_t>(flags.get()),
                                                        static_cast<uint32_t>(buttonState),
                                                        downTime);
     if (result.error.empty()) {

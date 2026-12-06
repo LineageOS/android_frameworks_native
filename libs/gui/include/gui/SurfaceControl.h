@@ -17,6 +17,7 @@
 #ifndef ANDROID_GUI_SURFACE_CONTROL_H
 #define ANDROID_GUI_SURFACE_CONTROL_H
 
+#include <com_android_graphics_libgui_flags.h>
 #include <stdint.h>
 #include <sys/types.h>
 #include <optional>
@@ -26,7 +27,6 @@
 
 #include <android/gui/ISurfaceComposerClient.h>
 
-#include <gui/Choreographer.h>
 #include <ui/FrameStats.h>
 #include <ui/PixelFormat.h>
 #include <ui/Region.h>
@@ -37,10 +37,15 @@ namespace android {
 
 // ---------------------------------------------------------------------------
 
+class BLASTBufferQueue;
+class Choreographer;
 class IGraphicBufferProducer;
 class Surface;
 class SurfaceComposerClient;
-class BLASTBufferQueue;
+
+namespace view {
+class SurfaceControl;
+}
 
 // ---------------------------------------------------------------------------
 
@@ -84,7 +89,10 @@ public:
     // TODO(b/267195698): Consider renaming.
     Choreographer* getChoreographer();
 
+#if !COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_SURFACECONTROL)
+    [[deprecated("Use getSurface() instead.")]]
     sp<IGraphicBufferProducer> getIGraphicBufferProducer();
+#endif
 
     status_t clearLayerFrameStats() const;
     status_t getLayerFrameStats(FrameStats* outStats) const;
@@ -112,6 +120,7 @@ private:
     SurfaceControl& operator = (SurfaceControl& rhs);
     SurfaceControl(const SurfaceControl& rhs);
 
+    friend class view::SurfaceControl;
     friend class SurfaceComposerClient;
     friend class Surface;
 
@@ -120,10 +129,10 @@ private:
     sp<Surface> generateSurfaceLocked();
     status_t validate() const;
 
-    sp<SurfaceComposerClient>   mClient;
+    sp<SurfaceComposerClient> mClient;
     sp<IBinder> mHandle;
-    mutable Mutex               mLock;
-    mutable sp<Surface>         mSurfaceData;
+    mutable Mutex mLock;
+    mutable sp<Surface> mSurfaceData;
     mutable sp<BLASTBufferQueue> mBbq;
     mutable sp<SurfaceControl> mBbqChild;
     int32_t mLayerId = 0;

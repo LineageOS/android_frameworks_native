@@ -23,10 +23,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "../../common/protolog_common.pzc.h"
 #include "perfetto/public/pb_macros.h"
 
 PERFETTO_PB_MSG_DECL(perfetto_protos_ProtoLogGroup);
+
+PERFETTO_PB_ENUM(perfetto_protos_ProtoLogLevel){
+        PERFETTO_PB_ENUM_ENTRY(perfetto_protos_PROTOLOG_LEVEL_UNDEFINED) = 0,
+        PERFETTO_PB_ENUM_ENTRY(perfetto_protos_PROTOLOG_LEVEL_DEBUG) = 1,
+        PERFETTO_PB_ENUM_ENTRY(perfetto_protos_PROTOLOG_LEVEL_VERBOSE) = 2,
+        PERFETTO_PB_ENUM_ENTRY(perfetto_protos_PROTOLOG_LEVEL_INFO) = 3,
+        PERFETTO_PB_ENUM_ENTRY(perfetto_protos_PROTOLOG_LEVEL_WARN) = 4,
+        PERFETTO_PB_ENUM_ENTRY(perfetto_protos_PROTOLOG_LEVEL_ERROR) = 5,
+        PERFETTO_PB_ENUM_ENTRY(perfetto_protos_PROTOLOG_LEVEL_WTF) = 6,
+};
 
 PERFETTO_PB_ENUM_IN_MSG(perfetto_protos_ProtoLogConfig, TracingMode){
     PERFETTO_PB_ENUM_IN_MSG_ENTRY(perfetto_protos_ProtoLogConfig, DEFAULT) = 0,

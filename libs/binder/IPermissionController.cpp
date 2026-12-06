@@ -101,6 +101,21 @@ public:
         if (reply.readExceptionCode() != 0) return false;
         return reply.readInt32();
     }
+
+    virtual int getPermissionInvalidationCacheFd() {
+        Parcel data, reply;
+        data.writeInterfaceToken(IPermissionController::getInterfaceDescriptor());
+        remote()->transact(GET_PERMISSION_INVALIDATION_CACHE_FD_TRANSACTION, data, &reply);
+        if (reply.readExceptionCode() != 0) return -1;
+
+        if (reply.readInt32() == 0) return -1;
+
+        binder::unique_fd fd;
+        if (reply.readUniqueParcelFileDescriptor(&fd) == OK) {
+            return fd.release();
+        }
+        return -1;
+    }
 };
 
 IMPLEMENT_META_INTERFACE(PermissionController, "android.os.IPermissionController")
@@ -165,6 +180,13 @@ status_t BnPermissionController::onTransact(
             reply->writeNoException();
             reply->writeInt32(uid);
             return NO_ERROR;
+        } break;
+
+        case GET_PERMISSION_INVALIDATION_CACHE_FD_TRANSACTION: {
+            CHECK_INTERFACE(IPermissionController, data, reply);
+            // Native libbinder doesn't implement this on the stub side.
+            // It is implemented in ActivityManagerService.
+            return INVALID_OPERATION;
         } break;
 
         default:

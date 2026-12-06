@@ -48,10 +48,10 @@ std::pair<std::optional<uint32_t>, std::unique_ptr<InputEvent>> FakeInputReceive
         auto [result, unfinishedInputMessages] =
                 mConsumer.consume(&mEventFactory, /*consumeBatches=*/true, -1, &consumeSeq,
                                   &rawEventPtr);
-        if (result.ok()) {
+        if (result.has_value()) {
             status = OK;
         } else {
-            status = result.error().code();
+            status = result.error();
         }
 
         event = std::unique_ptr<InputEvent>(rawEventPtr);
@@ -179,7 +179,8 @@ void FakeInputReceiver::consumeKeyEvent(const ::testing::Matcher<KeyEvent>& matc
     ASSERT_THAT(*keyEvent, matcher);
 }
 
-void FakeInputReceiver::consumeFocusEvent(bool hasFocus, bool inTouchMode) {
+void FakeInputReceiver::consumeFocusEvent(bool hasFocus,
+                                          std::optional<android::os::FocusDirection> direction) {
     std::unique_ptr<InputEvent> event = consume(CONSUME_TIMEOUT_EVENT_EXPECTED);
     ASSERT_NE(nullptr, event) << mName.c_str() << ": consumer should have returned non-NULL event.";
     ASSERT_EQ(InputEventType::FOCUS, event->getType()) << "Instead of FocusEvent, got " << *event;
@@ -189,6 +190,9 @@ void FakeInputReceiver::consumeFocusEvent(bool hasFocus, bool inTouchMode) {
 
     FocusEvent& focusEvent = static_cast<FocusEvent&>(*event);
     EXPECT_EQ(hasFocus, focusEvent.getHasFocus());
+    if (direction.has_value()) {
+        EXPECT_EQ(direction.value(), focusEvent.getDirection());
+    }
 }
 
 void FakeInputReceiver::consumeCaptureEvent(bool hasCapture) {
@@ -216,6 +220,21 @@ void FakeInputReceiver::consumeDragEvent(bool isExiting, float x, float y) {
     EXPECT_EQ(isExiting, dragEvent.isExiting());
     EXPECT_EQ(x, dragEvent.getX());
     EXPECT_EQ(y, dragEvent.getY());
+}
+
+void FakeInputReceiver::consumeDragEvent(const ::testing::Matcher<DragEvent>& matcher) {
+    std::unique_ptr<InputEvent> event = consume(CONSUME_TIMEOUT_EVENT_EXPECTED);
+    if (event == nullptr) {
+        FAIL() << mName << ": expected a DragEvent, but didn't get one.";
+        return;
+    }
+
+    if (event->getType() != InputEventType::DRAG) {
+        FAIL() << mName << ": expected a DragEvent, got " << *event;
+        return;
+    }
+    const auto dragEvent = std::unique_ptr<DragEvent>(static_cast<DragEvent*>(event.release()));
+    ASSERT_THAT(*dragEvent, matcher);
 }
 
 void FakeInputReceiver::consumeTouchModeEvent(bool inTouchMode) {
@@ -259,11 +278,11 @@ void FakeInputReceiver::assertNoEvents(std::chrono::milliseconds timeout) {
 }
 
 sp<IBinder> FakeInputReceiver::getToken() {
-    return mConsumer.getChannel()->getConnectionToken();
+    return mConsumer.getInputChannelToken();
 }
 
 int FakeInputReceiver::getChannelFd() {
-    return mConsumer.getChannel()->getFd();
+    return mConsumer.getInputChannelFd();
 }
 
 // --- FakeWindowHandle ---

@@ -135,12 +135,15 @@ protected:
                                                            mFakePolicy->getReaderConfiguration());
     }
 
-    // Mocks position and tracking Ids for the provided slots. Remaining slots will be marked
-    // unused.
-    void mockSlotValues(
-            const std::unordered_map<int32_t /*slotIndex*/,
-                                     std::pair<Point /*position*/, int32_t /*trackingId*/>>&
-                    slotValues) {
+    struct SlotValue {
+        Point position;
+        int32_t trackingId;
+        int32_t pressure;
+    };
+
+    // Mocks position, tracking Ids, and pressure for the provided slots. Remaining slots will be
+    // marked unused.
+    void mockSlotValues(const std::unordered_map<int32_t /*slotIndex*/, SlotValue>& slotValues) {
         EXPECT_CALL(mMockEventHub, getMtSlotValues(EVENTHUB_ID, _, SLOT_COUNT))
                 .WillRepeatedly([=](int32_t, int32_t axis,
                                     size_t slotCount) -> base::Result<std::vector<int32_t>> {
@@ -149,18 +152,23 @@ protected:
                     outMtSlotValues[0] = axis;
                     switch (axis) {
                         case ABS_MT_POSITION_X:
-                            for (const auto& [slotIndex, valuePair] : slotValues) {
-                                outMtSlotValues[slotIndex] = valuePair.first.x;
+                            for (const auto& [slotIndex, value] : slotValues) {
+                                outMtSlotValues[slotIndex] = value.position.x;
                             }
                             return outMtSlotValues;
                         case ABS_MT_POSITION_Y:
-                            for (const auto& [slotIndex, valuePair] : slotValues) {
-                                outMtSlotValues[slotIndex] = valuePair.first.y;
+                            for (const auto& [slotIndex, value] : slotValues) {
+                                outMtSlotValues[slotIndex] = value.position.y;
                             }
                             return outMtSlotValues;
                         case ABS_MT_TRACKING_ID:
-                            for (const auto& [slotIndex, valuePair] : slotValues) {
-                                outMtSlotValues[slotIndex] = valuePair.second;
+                            for (const auto& [slotIndex, value] : slotValues) {
+                                outMtSlotValues[slotIndex] = value.trackingId;
+                            }
+                            return outMtSlotValues;
+                        case ABS_MT_PRESSURE:
+                            for (const auto& [slotIndex, value] : slotValues) {
+                                outMtSlotValues[slotIndex] = value.pressure;
                             }
                             return outMtSlotValues;
                         default:
@@ -233,6 +241,62 @@ TEST_F(MultiTouchInputMapperUnitTest, ChangeAssociatedDisplayIdWhenTouchIsActive
             AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN), WithDisplayId(SECOND_DISPLAY_ID)));
 }
 
+TEST_F(MultiTouchInputMapperUnitTest, ChangeAssociatedDisplayIdWhenHoverIsActive) {
+    // Reconfigure device to support pressure axis so pressure=0 is treated as hover
+    setupAxis(ABS_MT_PRESSURE, /*valid=*/true, /*min=*/0, /*max=*/255, /*resolution=*/0);
+    mMapper = createInputMapper<MultiTouchInputMapper>(*mDeviceContext,
+                                                       mFakePolicy->getReaderConfiguration());
+
+    DisplayViewport secondViewport =
+            createViewport(SECOND_DISPLAY_ID, DISPLAY_WIDTH, DISPLAY_HEIGHT, ui::ROTATION_0,
+                           /*isActive=*/true, "local:1", NO_PORT, ViewportType::EXTERNAL);
+    mFakePolicy->addDisplayViewport(secondViewport);
+    std::optional<DisplayViewport> firstViewport =
+            mFakePolicy->getDisplayViewportByUniqueId("local:0");
+
+    ON_CALL((*mDevice), getAssociatedViewport).WillByDefault(Return(firstViewport));
+    reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
+                      InputReaderConfiguration::Change::DISPLAY_INFO);
+
+    // 1. Start hovering (pressure 0) on internal viewport (DISPLAY_ID)
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithDisplayId(DISPLAY_ID)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithDisplayId(DISPLAY_ID)));
+
+    // 2. Associate with the second viewport, and reconfigure.
+    ON_CALL((*mDevice), getAssociatedViewport).WillByDefault(Return(secondViewport));
+    EXPECT_CALL(mMockEventHub, getAbsoluteAxisValue(EVENTHUB_ID, ABS_MT_SLOT))
+            .WillRepeatedly(Return(0));
+    mockSlotValues({{1, {.position = Point{101, 202}, .trackingId = 1, .pressure = 0}}});
+
+    reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
+                      InputReaderConfiguration::Change::DISPLAY_INFO);
+
+    // Expect HOVER_EXIT to be sent to the old display ID (DISPLAY_ID)
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT), WithDisplayId(DISPLAY_ID)));
+    mFakeListener.expectDeviceReset(WithDeviceId(DEVICE_ID));
+
+    // 3. Ensure subsequent hovers are sent to the new display
+    process(EV_ABS, ABS_MT_POSITION_X, 101);
+    process(EV_ABS, ABS_MT_POSITION_Y, 202);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER),
+                                     WithDisplayId(SECOND_DISPLAY_ID)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
+                                     WithDisplayId(SECOND_DISPLAY_ID)));
+}
+
 // This test simulates a multi-finger gesture with unexpected reset in between. This might happen
 // due to buffer overflow and device with report a SYN_DROPPED. In this case we expect mapper to be
 // reset, MT slot state to be re-populated and the gesture should be cancelled and restarted.
@@ -274,7 +338,8 @@ TEST_F(MultiTouchInputMapperUnitTest, MultiFingerGestureWithUnexpectedReset) {
             .WillRepeatedly(Return(1));
 
     mockSlotValues(
-            {{1, {Point{x1, y1}, FIRST_TRACKING_ID}}, {2, {Point{x2, y2}, SECOND_TRACKING_ID}}});
+            {{1, {.position = Point{x1, y1}, .trackingId = FIRST_TRACKING_ID, .pressure = 1}},
+             {2, {.position = Point{x2, y2}, .trackingId = SECOND_TRACKING_ID, .pressure = 1}}});
 
     setScanCodeState(KeyState::DOWN, {BTN_TOUCH});
 
@@ -431,6 +496,131 @@ TEST_F(MultiTouchInputMapperUnitTest, OneToTwoPointersHovering) {
                                      WithPointerCount(1), WithPointerId(0, 1)));
     mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
                                      WithPointerCount(1), WithPointerId(0, 1)));
+}
+
+/**
+ * Start hovering with a tracking ID, and then change the tracking ID for the same slot.
+ * We should get a HOVER_EXIT for the old tracking ID and a HOVER_ENTER for the new one.
+ */
+TEST_F(MultiTouchInputMapperUnitTest, HoverPointerChangesTrackingIdInTheSameSlot) {
+    // Reconfigure the device to support pressure
+    setupAxis(ABS_MT_PRESSURE, /*valid=*/true, /*min=*/0, /*max=*/255, /*resolution=*/0);
+    mMapper = createInputMapper<MultiTouchInputMapper>(*mDeviceContext,
+                                                       mFakePolicy->getReaderConfiguration());
+
+    // Start hovering with tracking ID 1.
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE));
+
+    // Change the tracking ID to 2 for the same slot.
+    process(EV_ABS, ABS_MT_TRACKING_ID, 2);
+    process(EV_ABS, ABS_MT_POSITION_X, 101);
+    process(EV_ABS, ABS_MT_POSITION_Y, 201);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // We should get HOVER_EXIT for pointer id 0 and HOVER_ENTER for pointer id 1.
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 1)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithPointerId(0, 1)));
+}
+
+/**
+ * Start hovering with a tracking ID in slot 0. In a single frame, clear slot 0 and start hovering
+ * with a new tracking ID in slot 1. We should get a HOVER_EXIT for the old tracking ID and a
+ * HOVER_ENTER for the new one.
+ */
+TEST_F(MultiTouchInputMapperUnitTest, TwoHoveringPointersInTheSameFrameButDifferentSlots) {
+    // Reconfigure the device to support pressure
+    setupAxis(ABS_MT_PRESSURE, /*valid=*/true, /*min=*/0, /*max=*/255, /*resolution=*/0);
+    mMapper = createInputMapper<MultiTouchInputMapper>(*mDeviceContext,
+                                                       mFakePolicy->getReaderConfiguration());
+
+    // Start hovering with tracking ID 1 in slot 0.
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE));
+
+    // End tracking ID 1 in slot 0, start tracking ID 2 in slot 1 in the SAME frame.
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, -1);
+    process(EV_ABS, ABS_MT_SLOT, 1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 2);
+    process(EV_ABS, ABS_MT_POSITION_X, 101);
+    process(EV_ABS, ABS_MT_POSITION_Y, 201);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // We should get HOVER_EXIT for pointer id 0 and HOVER_ENTER for pointer id 1.
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 1)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithPointerId(0, 1)));
+}
+
+/**
+ * Resetting TouchInputMapper while a pointer is hovering should cause HOVER_EXIT to be generated.
+ */
+TEST_F(MultiTouchInputMapperUnitTest, ResetWhileHoveringShouldCauseHoverExit) {
+    SCOPED_FLAG_OVERRIDE(stop_sending_device_reset, true);
+
+    // Reconfigure device to support pressure axis so pressure=0 is treated as hover
+    setupAxis(ABS_MT_PRESSURE, /*valid=*/true, /*min=*/0, /*max=*/255, /*resolution=*/0);
+    mMapper = createInputMapper<MultiTouchInputMapper>(*mDeviceContext,
+                                                       mFakePolicy->getReaderConfiguration());
+
+    // 1. Start hovering (pressure 0)
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    // Mock kernel EVIOCGMTSLOTS to return active tracking ID 1 for slot 0 (1-indexed slot 1).
+    // Without this, the TouchInputMapper's reset will not function properly when the input device
+    // continues the event stream.
+    mockSlotValues(
+            {{/*slotIndex=*/1, {.position = Point{100, 200}, .trackingId = 1, .pressure = 0}}});
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER),
+                                     WithPointerCount(1), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
+                                     WithPointerCount(1), WithPointerId(0, 0)));
+
+    // 2. Reset mapper while hovering. It should emit HOVER_EXIT to clear hovering state.
+    resetMapper(systemTime(SYSTEM_TIME_MONOTONIC));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT),
+                                     WithPointerCount(1), WithPointerId(0, 0)));
+
+    // 3. Continue to move the pointer
+    // Mapper emits HOVER_ENTER and HOVER_MOVE since we stopped hovering earlier.
+    process(EV_ABS, ABS_MT_POSITION_X, 105);
+    process(EV_ABS, ABS_MT_POSITION_Y, 205);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER),
+                                     WithPointerCount(1), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
+                                     WithPointerCount(1), WithPointerId(0, 0)));
 }
 
 class ExternalMultiTouchInputMapperTest : public MultiTouchInputMapperUnitTest {

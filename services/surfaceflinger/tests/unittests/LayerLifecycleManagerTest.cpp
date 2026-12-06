@@ -626,8 +626,10 @@ TEST_F(LayerLifecycleManagerTest, updateLayerStates) {
     transactions.back().states.push_back({});
     transactions.back().states.front().state.backgroundBlurRadius = 22;
     transactions.back().states.front().state.backgroundBlurScale = 0.5f;
+    transactions.back().states.front().state.blurThrottlingTargetFps = 30;
     transactions.back().states.front().state.what |= layer_state_t::eBackgroundBlurRadiusChanged;
     transactions.back().states.front().state.what |= layer_state_t::eBackgroundBlurScaleChanged;
+    transactions.back().states.front().state.what |= layer_state_t::eBlurThrottlingTargetFpsChanged;
     transactions.back().states.front().layerId = 1;
     lifecycleManager.applyTransactions(transactions);
     EXPECT_FALSE(lifecycleManager.getGlobalChanges().test(RequestedLayerState::Changes::Hierarchy));
@@ -635,6 +637,7 @@ TEST_F(LayerLifecycleManagerTest, updateLayerStates) {
     EXPECT_FALSE(lifecycleManager.getGlobalChanges().test(RequestedLayerState::Changes::Hierarchy));
     EXPECT_EQ(managedLayers.front()->backgroundBlurRadius, 22u);
     EXPECT_EQ(managedLayers.front()->backgroundBlurScale, 0.5f);
+    EXPECT_EQ(managedLayers.front()->blurThrottlingTargetFps, 30);
 }
 
 TEST_F(LayerLifecycleManagerTest, layerWithoutHandleIsDestroyed) {
@@ -1165,6 +1168,132 @@ TEST_F(LayerLifecycleManagerTest, layerWithColorNeedsInputInfo) {
     mLifecycleManager.commitChanges();
 
     EXPECT_TRUE(getRequestedLayerState(mLifecycleManager, 4)->needsInputInfo());
+}
+
+TEST_F(LayerLifecycleManagerTest, updateLayerSurfaceControlsToVerifyTransparency) {
+    LayerLifecycleManager lifecycleManager;
+    std::vector<std::unique_ptr<RequestedLayerState>> layers;
+    layers.emplace_back(rootLayer(1));
+    lifecycleManager.addLayers(std::move(layers));
+
+    std::vector<QueuedTransactionState> transactions;
+    transactions.emplace_back();
+    transactions.back().states.push_back({});
+    transactions.back().states.front().state.what =
+            layer_state_t::eSurfaceControlsToVerifyTransparencyChanged;
+    transactions.back().states.front().layerId = 1;
+
+    std::vector<ResolvedTransparencyVerificationRequest> requests = {{2, true}};
+    transactions.back().states.front().layerIdsToVerifyTransparency = requests;
+
+    lifecycleManager.applyTransactions(transactions);
+
+    auto& managedLayers = lifecycleManager.getLayers();
+    ASSERT_EQ(managedLayers.size(), 1u);
+
+    EXPECT_EQ(managedLayers.front()->layerIdsToVerifyTransparency.size(), 1u);
+    EXPECT_EQ(managedLayers.front()->layerIdsToVerifyTransparency[0].layerId, 2u);
+    EXPECT_EQ(managedLayers.front()->layerIdsToVerifyTransparency[0].dispatchInput, true);
+    EXPECT_TRUE(managedLayers.front()->changes.test(RequestedLayerState::Changes::Input));
+}
+
+TEST_F(LayerLifecycleManagerTest, parentDestroyedUpdatesChildAndAddsToChangedLayers) {
+    LayerLifecycleManager lifecycleManager;
+    auto listener = std::make_shared<ExpectLayerLifecycleListener>();
+    lifecycleManager.addLifecycleListener(listener);
+
+    std::vector<std::unique_ptr<RequestedLayerState>> layers;
+    layers.emplace_back(rootLayer(1));
+    layers.emplace_back(childLayer(2, /*parentId=*/1));
+    lifecycleManager.addLayers(std::move(layers));
+
+    lifecycleManager.commitChanges();
+    EXPECT_THAT(lifecycleManager.getChangedLayers(), IsEmpty());
+
+    lifecycleManager.onHandlesDestroyed({{1, "1"}});
+
+    const auto& changedLayers = lifecycleManager.getChangedLayers();
+    ASSERT_EQ(changedLayers.size(), 1u);
+    EXPECT_EQ(changedLayers.front()->id, 2u);
+
+    const RequestedLayerState* childState = getRequestedLayerState(lifecycleManager, 2);
+    ASSERT_THAT(childState, NotNull());
+    EXPECT_EQ(childState->parentId, UNASSIGNED_LAYER_ID);
+    EXPECT_TRUE(childState->changes.test(RequestedLayerState::Changes::Parent));
+}
+
+TEST_F(LayerLifecycleManagerTest,
+       relativeParentDestroyedUpdatesRelativeChildAndAddsToChangedLayers) {
+    LayerLifecycleManager lifecycleManager;
+    std::vector<std::unique_ptr<RequestedLayerState>> layers;
+    layers.emplace_back(rootLayer(1));
+    layers.emplace_back(rootLayer(2));
+    lifecycleManager.addLayers(std::move(layers));
+
+    lifecycleManager.applyTransactions(relativeLayerTransaction(2, 1));
+
+    lifecycleManager.commitChanges();
+    EXPECT_THAT(lifecycleManager.getChangedLayers(), IsEmpty());
+
+    lifecycleManager.onHandlesDestroyed({{1, "1"}});
+
+    const auto& changedLayers = lifecycleManager.getChangedLayers();
+    ASSERT_EQ(changedLayers.size(), 1u);
+    EXPECT_EQ(changedLayers.front()->id, 2u);
+
+    const RequestedLayerState* layer2State = getRequestedLayerState(lifecycleManager, 2);
+    ASSERT_THAT(layer2State, NotNull());
+    EXPECT_EQ(layer2State->relativeParentId, UNASSIGNED_LAYER_ID);
+    EXPECT_TRUE(layer2State->changes.test(RequestedLayerState::Changes::RelativeParent));
+}
+
+TEST_F(LayerLifecycleManagerTest, touchCropTargetDestroyedUpdatesTouchCropAndAddsToChangedLayers) {
+    LayerLifecycleManager lifecycleManager;
+    std::vector<std::unique_ptr<RequestedLayerState>> layers;
+    layers.emplace_back(rootLayer(1));
+
+    auto layer2 = rootLayer(2);
+    layer2->touchCropId = 1;
+    layers.emplace_back(std::move(layer2));
+
+    lifecycleManager.addLayers(std::move(layers));
+
+    lifecycleManager.commitChanges();
+    EXPECT_THAT(lifecycleManager.getChangedLayers(), IsEmpty());
+
+    lifecycleManager.onHandlesDestroyed({{1, "1"}});
+
+    const auto& changedLayers = lifecycleManager.getChangedLayers();
+    ASSERT_EQ(changedLayers.size(), 1u);
+    EXPECT_EQ(changedLayers.front()->id, 2u);
+
+    const RequestedLayerState* layer2State = getRequestedLayerState(lifecycleManager, 2);
+    ASSERT_THAT(layer2State, NotNull());
+    EXPECT_EQ(layer2State->touchCropId, UNASSIGNED_LAYER_ID);
+    EXPECT_TRUE(layer2State->changes.test(RequestedLayerState::Changes::Input));
+}
+
+TEST_F(LayerLifecycleManagerTest, mirrorTargetDestroyedUpdatesMirrorAndAddsToChangedLayers) {
+    LayerLifecycleManager lifecycleManager;
+    std::vector<std::unique_ptr<RequestedLayerState>> layers;
+    layers.emplace_back(rootLayer(1));
+    layers.emplace_back(std::make_unique<RequestedLayerState>(
+            createLayerMirrorArgs(/*id=*/2, /*layerIdToMirror=*/1)));
+    lifecycleManager.addLayers(std::move(layers));
+
+    lifecycleManager.commitChanges();
+    EXPECT_THAT(lifecycleManager.getChangedLayers(), IsEmpty());
+
+    lifecycleManager.onHandlesDestroyed({{1, "1"}});
+
+    const auto& changedLayers = lifecycleManager.getChangedLayers();
+    ASSERT_EQ(changedLayers.size(), 1u);
+    EXPECT_EQ(changedLayers.front()->id, 2u);
+
+    const RequestedLayerState* layer2State = getRequestedLayerState(lifecycleManager, 2);
+    ASSERT_THAT(layer2State, NotNull());
+    EXPECT_EQ(layer2State->layerIdToMirror, UNASSIGNED_LAYER_ID);
+    EXPECT_TRUE(layer2State->changes.test(RequestedLayerState::Changes::Mirror));
 }
 
 } // namespace android::surfaceflinger::frontend

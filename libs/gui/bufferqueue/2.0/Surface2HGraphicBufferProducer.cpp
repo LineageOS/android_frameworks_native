@@ -53,7 +53,8 @@ public:
 
     virtual void onBufferDetached(uint64_t /*bufferId*/) override {}
 
-    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& buffers) override {
+    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& buffers,
+                                    const std::vector<uint64_t>& /*bufferIds*/) override {
         if (auto producer = mProducer.promote()) {
             producer->onBuffersDiscarded(buffers);
         }
@@ -115,9 +116,12 @@ status_t Surface2HGraphicBufferProducer::attachGraphicBuffer(int* outSlot,
 
     std::scoped_lock _l(mMutex);
 
-    int slot = getFreeOrEvictableSlotLocked();
+    int slot = getSlotForBufferLocked(buffer);
     if (slot == BufferQueue::INVALID_BUFFER_SLOT) {
-        return NO_MEMORY;
+        slot = getFreeOrEvictableSlotLocked();
+        if (slot == BufferQueue::INVALID_BUFFER_SLOT) {
+            return NO_MEMORY;
+        }
     }
 
     status_t ret = mBase->attachBuffer(buffer);
@@ -162,18 +166,18 @@ status_t Surface2HGraphicBufferProducer::queueGraphicBuffer(int slot,
 status_t Surface2HGraphicBufferProducer::cancelBufferSimple(int slot,
                                                             const sp<::android::Fence>& fence) {
     if (slot < 0 || slot >= BufferQueueDefs::NUM_BUFFER_SLOTS) {
-        ALOGE("Surface2HGraphicBufferProducer::queueGraphicBuffer Invalid slot: %d", slot);
+        ALOGE("Surface2HGraphicBufferProducer::cancelBufferSimple Invalid slot: %d", slot);
         return BAD_VALUE;
     }
 
     std::scoped_lock _l(mMutex);
 
     if (!mSlotToInfo[slot].isDequeued) {
-        ALOGE("Surface2HGraphicBufferProducer::queueGraphicBuffer slot %d is not dequeued", slot);
+        ALOGE("Surface2HGraphicBufferProducer::cancelBufferSimple slot %d is not dequeued", slot);
         return BAD_VALUE;
     }
     if (!mSlotToInfo[slot].buffer) {
-        ALOGE("Surface2HGraphicBufferProducer::queueGraphicBuffer slot %d has no buffer", slot);
+        ALOGE("Surface2HGraphicBufferProducer::cancelBufferSimple slot %d has no buffer", slot);
         return BAD_VALUE;
     }
 
@@ -265,7 +269,7 @@ Return<void> Surface2HGraphicBufferProducer::dequeueBuffer(DequeueBufferInput co
     status_t status = NO_ERROR;
     HStatus hStatus{};
 
-    status = mBase->setBuffersDimensions(input.height, input.width);
+    status = mBase->setBuffersDimensions(input.width, input.height);
     if (status != NO_ERROR) {
         ALOGE("Surface2HGraphicBufferProducer::dequeueBuffer setBuffersDimensions failed: %d",
               status);
@@ -289,8 +293,8 @@ Return<void> Surface2HGraphicBufferProducer::dequeueBuffer(DequeueBufferInput co
     }
 
     sp<GraphicBuffer> buffer;
-    sp<BFence> fence;
-    status = mBase->dequeueBuffer(&buffer, &fence);
+    sp<BFence> bFence;
+    status = mBase->dequeueBuffer(&buffer, &bFence);
     bool statusConverted = b2h(status, &hStatus);
 
     if (status != NO_ERROR) {
@@ -305,7 +309,7 @@ Return<void> Surface2HGraphicBufferProducer::dequeueBuffer(DequeueBufferInput co
         slot = getFreeOrEvictableSlotLocked();
         if (slot == BufferQueue::INVALID_BUFFER_SLOT) {
             ALOGE("SBHGBP::dequeueBuffer No available slots for buffer %" PRIu64, buffer->getId());
-            status_t ret = mBase->cancelBuffer(buffer, fence);
+            status_t ret = mBase->cancelBuffer(buffer, bFence);
             if (ret != NO_ERROR) {
                 ALOGE("SBHGBP::dequeueBuffer cancelBuffer failed: %d, we're in a potentially bad "
                       "state",
@@ -318,9 +322,10 @@ Return<void> Surface2HGraphicBufferProducer::dequeueBuffer(DequeueBufferInput co
 
         needsRefresh = true;
         mSlotToInfo[slot] = {.isDequeued = true, .buffer = buffer};
+    } else {
+        mSlotToInfo[slot] = {.isDequeued = true, .buffer = buffer};
     }
 
-    sp<BFence> bFence;
     HFenceWrapper hFenceWrapper;
     bool converted = b2h(status, &hStatus) && b2h(bFence, &hFenceWrapper);
 

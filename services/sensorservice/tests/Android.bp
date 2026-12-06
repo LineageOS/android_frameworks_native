@@ -1,4 +1,5 @@
 package {
+    default_team: "trendy_team_android_sensors",
     // See: http://go/android-license-faq
     // A large-scale-change added 'default_applicable_licenses' to import
     // all of the 'license_kinds' from "frameworks_native_license"
@@ -18,5 +19,26 @@ cc_binary {
         "libutils",
         "libsensor",
         "libandroid",
+    ],
+}
+
+cc_test {
+    name: "libsensorservice_test",
+    srcs: ["SensorClientListenerTest.cpp"],
+    test_suites: ["general-tests"],
+    include_dirs: [
+        "frameworks/native/services/sensorservice",
+    ],
+    shared_libs: [
+        "libsensorservice",
+        "libbinder",
+        "libutils",
+        "libsensor",
+        "liblog",
+        "libbase",
+    ],
+    static_libs: [
+        "aconfig_hardware_flags_c_lib",
+        "sensorservice_flags_c_lib",
     ],
 }

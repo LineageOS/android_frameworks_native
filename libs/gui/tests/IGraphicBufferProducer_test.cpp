@@ -20,6 +20,7 @@
 #include "Constants.h"
 #include "MockConsumer.h"
 
+#include <com_android_graphics_libgui_flags.h>
 #include <gtest/gtest.h>
 
 #include <utils/String8.h>
@@ -27,8 +28,11 @@
 
 #include <ui/GraphicBuffer.h>
 
+#include <gui/BLASTBufferQueue.h>
 #include <gui/BufferQueue.h>
 #include <gui/IProducerListener.h>
+
+#include <android/gui/IBLASTBufferQueue.h>
 
 #include <system/window.h>
 
@@ -1093,5 +1097,22 @@ TEST_P(IGraphicBufferProducerTest, DetachThenAttach_Succeeds) {
 
 INSTANTIATE_TEST_CASE_P(IGraphicBufferProducerBackends, IGraphicBufferProducerTest,
                         ::testing::Values(USE_BUFFER_QUEUE_PRODUCER));
+
+TEST_P(IGraphicBufferProducerTest, GetBLASTBufferQueue_ReturnsCorrectInstance) {
+    if (GetParam() != USE_BUFFER_QUEUE_PRODUCER) {
+        GTEST_SKIP() << "This test is only for BufferQueue producer";
+    }
+
+    auto blastBufferQueue = sp<BLASTBufferQueue>::make("TestBBQ", false);
+    sp<IGraphicBufferProducer> producer = blastBufferQueue->getIGraphicBufferProducer();
+    ASSERT_TRUE(producer != nullptr);
+
+    sp<gui::IBLASTBufferQueue> expectedBBQ = blastBufferQueue;
+    sp<gui::IBLASTBufferQueue> actualBBQ = producer->getBLASTBufferQueue();
+
+    ASSERT_TRUE(actualBBQ != nullptr);
+    EXPECT_EQ(expectedBBQ.get(), actualBBQ.get())
+        << "getBLASTBufferQueue did not return the correct IBLASTBufferQueue instance";
+}
 
 } // namespace android

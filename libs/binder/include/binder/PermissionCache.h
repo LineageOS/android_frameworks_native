@@ -20,6 +20,7 @@
 
 #include <stdint.h>
 #include <unistd.h>
+#include <atomic>
 
 #include <utils/String16.h>
 #include <utils/Singleton.h>
@@ -55,6 +56,10 @@ class PermissionCache : Singleton<PermissionCache> {
     SortedVector< String16 > mPermissionNamesPool;
     // this is our cache per say. it stores pooled names.
     SortedVector< Entry > mCache;
+#if defined(__ANDROID__)
+    std::atomic<std::atomic<uint32_t>*> mSharedMemory = nullptr;
+    std::atomic<uint32_t> mLocalCacheVersion = 0;
+#endif
 
     // free the whole cache, but keep the permission name pool
     void purge();

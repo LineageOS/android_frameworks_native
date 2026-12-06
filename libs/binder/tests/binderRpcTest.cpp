@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#define LOG_TAG "BinderRpcTest"
+
 #ifndef __ANDROID_VENDOR__
 // only used on NDK tests outside of vendor
 #include <aidl/IBinderRpcTest.h>
@@ -27,12 +29,12 @@
 
 #include <chrono>
 #include <cstdlib>
-#include <iostream>
 #include <thread>
 #include <type_traits>
 
 #include <dirent.h>
 #include <dlfcn.h>
+#include <log/log.h>
 #include <poll.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
@@ -93,7 +95,7 @@ static std::string WaitStatusToString(int wstatus) {
 }
 
 static void debugBacktrace(pid_t pid) {
-    std::cerr << "TAKING BACKTRACE FOR PID " << pid << std::endl;
+    ALOGE("TAKING BACKTRACE FOR PID %d", pid);
     system((std::string("debuggerd -b ") + std::to_string(pid)).c_str());
 }
 
@@ -730,7 +732,7 @@ TEST_P(BinderRpc, OnewayCallExhaustion) {
     for (auto& t : threads) t.join();
 
     Status status = iface->sleepMsAsync(kTooLongMs);
-    EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status;
+    EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status.toString8().c_str();
 
     // now that it has died, wait for the remote session to shutdown
     std::vector<int32_t> remoteCounts;
@@ -848,7 +850,7 @@ TEST_P(BinderRpc, SingleDeathRecipient) {
     ASSERT_EQ(OK, proc.rootBinder->linkToDeath(dr, (void*)1, 0));
 
     if (auto status = proc.rootIface->scheduleShutdown(); !status.isOk()) {
-        EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status;
+        EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status.toString8().c_str();
     }
 
     std::unique_lock<std::mutex> lock(dr->mMtx);
@@ -1052,7 +1054,7 @@ TEST_P(BinderRpc, FileDescriptorTransportOptionalUnix) {
 
     android::os::ParcelFileDescriptor out;
     auto status = proc.rootIface->echoAsFile("hello", &out);
-    EXPECT_EQ(status.transactionError(), FDS_NOT_ALLOWED) << status;
+    EXPECT_EQ(status.transactionError(), FDS_NOT_ALLOWED) << status.toString8().c_str();
 }
 
 TEST_P(BinderRpc, ReceiveFile) {
@@ -1069,10 +1071,10 @@ TEST_P(BinderRpc, ReceiveFile) {
     android::os::ParcelFileDescriptor out;
     auto status = proc.rootIface->echoAsFile("hello", &out);
     if (!supportsFdTransport()) {
-        EXPECT_EQ(status.transactionError(), BAD_VALUE) << status;
+        EXPECT_EQ(status.transactionError(), BAD_VALUE) << status.toString8().c_str();
         return;
     }
-    ASSERT_TRUE(status.isOk()) << status;
+    ASSERT_TRUE(status.isOk()) << status.toString8().c_str();
 
     std::string result;
     ASSERT_TRUE(ReadFdToString(out.get(), &result));
@@ -1099,10 +1101,10 @@ TEST_P(BinderRpc, SendFiles) {
     android::os::ParcelFileDescriptor out;
     auto status = proc.rootIface->concatFiles(files, &out);
     if (!supportsFdTransport()) {
-        EXPECT_EQ(status.transactionError(), BAD_VALUE) << status;
+        EXPECT_EQ(status.transactionError(), BAD_VALUE) << status.toString8().c_str();
         return;
     }
-    ASSERT_TRUE(status.isOk()) << status;
+    ASSERT_TRUE(status.isOk()) << status.toString8().c_str();
 
     std::string result;
     EXPECT_TRUE(ReadFdToString(out.get(), &result));
@@ -1128,7 +1130,7 @@ TEST_P(BinderRpc, SendMaxFiles) {
 
     android::os::ParcelFileDescriptor out;
     auto status = proc.rootIface->concatFiles(files, &out);
-    ASSERT_TRUE(status.isOk()) << status;
+    ASSERT_TRUE(status.isOk()) << status.toString8().c_str();
 
     std::string result;
     EXPECT_TRUE(ReadFdToString(out.get(), &result));
@@ -1154,7 +1156,7 @@ TEST_P(BinderRpc, SendTooManyFiles) {
 
     android::os::ParcelFileDescriptor out;
     auto status = proc.rootIface->concatFiles(files, &out);
-    EXPECT_EQ(status.transactionError(), BAD_VALUE) << status;
+    EXPECT_EQ(status.transactionError(), BAD_VALUE) << status.toString8().c_str();
 }
 
 TEST_P(BinderRpc, AppendInvalidFd) {

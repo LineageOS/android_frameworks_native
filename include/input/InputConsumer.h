@@ -22,6 +22,7 @@
  * The InputConsumer is used by the application to receive events from the input dispatcher.
  */
 
+#include "InputJankTracker.h"
 #include "InputTransport.h"
 
 namespace android {
@@ -31,22 +32,29 @@ namespace android {
  */
 class InputConsumer {
 public:
-    /* Create a consumer associated with an input channel. */
-    explicit InputConsumer(const std::shared_ptr<InputChannel>& channel);
-    /* Create a consumer associated with an input channel, override resampling system property */
-    explicit InputConsumer(const std::shared_ptr<InputChannel>& channel,
-                           bool enableTouchResampling);
+    /* Create a consumer associated with an input channel */
+    explicit InputConsumer(std::unique_ptr<InputChannel> channel,
+                           bool enableTouchResampling = isTouchResamplingEnabled());
 
     /* Destroys the consumer and releases its input channel. */
     ~InputConsumer();
 
-    /* Gets the underlying input channel. */
-    inline std::shared_ptr<InputChannel> getChannel() { return mChannel; }
+    const std::string& getName() const { return mChannel->getName(); }
+
+    /* Gets the file descriptor of the underlying input channel. */
+    int getInputChannelFd() const { return mChannel->getFd(); }
+
+    /* Gets the connection token of the underlying input channel. */
+    sp<IBinder> getInputChannelToken() const { return mChannel->getConnectionToken(); }
+
+    void waitForMessage(std::chrono::milliseconds timeout) const {
+        mChannel->waitForMessage(timeout);
+    }
 
     /* Contains both the result of the consumption and any unfinished input messages,
      * which must both be handled by the caller. */
     struct ConsumeResult {
-        android::base::Result<void> result;
+        std::expected<void, status_t> result;
         std::vector<InputMessage> unfinishedInputMessages;
     };
 
@@ -118,11 +126,20 @@ public:
 
     std::string dump() const;
 
+    /**
+     * Returns the latest input jank telemetry evaluated during the most recent
+     * frame consumption cycle. Intended to be used to pass the telemetry data to
+     * FrameTimelineInfo sent to SurfaceFlinger.
+     */
+    JankFrameTelemetry getLastJankFrameTelemetry() const {
+        return mJankTracker.getLastFrameTelemetry();
+    }
+
 private:
     // True if touch resampling is enabled.
     const bool mResampleTouch;
 
-    std::shared_ptr<InputChannel> mChannel;
+    std::unique_ptr<InputChannel> mChannel;
 
     // TODO(b/311142655): delete this temporary tracing after the ANR bug is fixed
     const std::string mProcessingTraceTag;
@@ -244,6 +261,9 @@ private:
     // events are finished. It should not grow infinitely because if an event is not ack'd, ANR
     // will be raised for that connection, and no further events will be posted to that channel.
     std::unordered_map<uint32_t /*seq*/, nsecs_t /*consumeTime*/> mConsumeTimes;
+
+    // Tracks jank for pointer input events consumed on this channel.
+    InputJankTracker mJankTracker;
 
     status_t consumeBatch(InputEventFactoryInterface* factory, nsecs_t frameTime, uint32_t* outSeq,
                           InputEvent** outEvent);

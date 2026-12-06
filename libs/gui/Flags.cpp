@@ -21,63 +21,7 @@
 #include <system/window.h>
 
 namespace android {
-namespace flagtools {
-sp<SurfaceType> surfaceToSurfaceType(const sp<Surface>& surface) {
-#if WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
-    return surface;
-#else
-    return surface->getIGraphicBufferProducer();
-#endif
-}
 
-ParcelableSurfaceType surfaceToParcelableSurfaceType(const sp<Surface>& surface) {
-#if WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
-    return view::Surface::fromSurface(surface);
-#else
-    return surface->getIGraphicBufferProducer();
-#endif
-}
-
-sp<IGraphicBufferProducer> surfaceTypeToIGBP(const sp<SurfaceType>& surface) {
-#if WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
-    return surface->getIGraphicBufferProducer();
-#else
-    return surface;
-#endif
-}
-
-bool isSurfaceTypeValid(const sp<SurfaceType>& surface) {
-#if WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
-    return Surface::isValid(surface);
-#else
-    return surface != nullptr;
-#endif
-}
-
-ParcelableSurfaceType toParcelableSurfaceType(const view::Surface& surface) {
-#if WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
-    return surface;
-#else
-    return surface.graphicBufferProducer;
-#endif
-}
-
-ParcelableSurfaceType convertSurfaceTypeToParcelable(sp<SurfaceType> surface) {
-#if WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
-    return view::Surface::fromSurface(surface);
-#else
-    return surface;
-#endif
-}
-
-sp<SurfaceType> convertParcelableSurfaceTypeToSurface(const ParcelableSurfaceType& surface) {
-#if WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
-    return surface.toSurface();
-#else
-    return surface;
-#endif
-}
-} // namespace flagtools
 namespace mediaflagtools {
 
 sp<MediaSurfaceType> nativeWindowToSurfaceType(ANativeWindow* anw) {
@@ -116,32 +60,12 @@ sp<IGraphicBufferProducer> surfaceTypeToIGBP(const sp<MediaSurfaceType>& mst) {
 #endif
 }
 
-sp<SurfaceType> mediaSurfaceToCameraSurfaceType(const sp<MediaSurfaceType>& mst,
-                                                [[maybe_unused]] bool controlledByApp) {
+sp<Surface> surfaceTypeToSurface(const sp<MediaSurfaceType>& mst, bool controlledByApp) {
     if (mst == nullptr) {
         return nullptr;
     }
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_MEDIA_MIGRATION)
-#if WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
-    return mst;
-#else
-    return mst->getIGraphicBufferProducer();
-#endif
-#else
-#if WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
-    return sp<Surface>::make(mst, controlledByApp);
-#else
-    return mst;
-#endif
-#endif
-}
-
-sp<Surface> surfaceTypeToSurface(const sp<MediaSurfaceType>& mst,
-                                 [[maybe_unused]] bool controlledByApp) {
-    if (mst == nullptr) {
-        return nullptr;
-    }
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_MEDIA_MIGRATION)
+    mst->setProducerControlledByApp(controlledByApp);
     return mst;
 #else
     return sp<Surface>::make(mst, controlledByApp);

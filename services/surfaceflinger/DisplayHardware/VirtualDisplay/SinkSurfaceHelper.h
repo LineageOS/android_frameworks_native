@@ -112,7 +112,8 @@ public:
 
     virtual void onBufferReleased() override;
     virtual void onRemoteDied() override;
-    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>&) override {}
+    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>&,
+                                    const std::vector<uint64_t>&) override {}
     virtual void onBufferDetached(uint64_t) override {}
 
 private:

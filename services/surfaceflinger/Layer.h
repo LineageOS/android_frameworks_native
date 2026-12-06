@@ -22,6 +22,7 @@
 #include <ftl/small_map.h>
 #include <gui/BufferQueue.h>
 #include <gui/LayerState.h>
+#include <gui/PidUid.h>
 #include <gui/WindowInfo.h>
 #include <layerproto/LayerProtoHeader.h>
 #include <math/vec4.h>
@@ -64,11 +65,11 @@ namespace android {
 
 class Client;
 class Colorizer;
-class DisplayDevice;
 class GraphicBuffer;
 class SurfaceFlinger;
 
 namespace compositionengine {
+class Display;
 class OutputLayer;
 struct LayerFECompositionState;
 }
@@ -182,11 +183,15 @@ public:
                    const BufferData& /* bufferData */, nsecs_t /* postTime */,
                    nsecs_t /*desiredPresentTime*/, bool /*isAutoTimestamp*/,
                    const FrameTimelineInfo& /*info*/, gui::GameMode gameMode,
-                   int32_t systemContentPriority);
-    bool setRenderCommandBufferFrameId(uint64_t frameId, nsecs_t renderCommandBufferFrameIdQueueTime,
+                   int32_t systemContentPriority, LatchedFenceState,
+                   gui::Pid callingPidForFrameTimeline);
+
+    bool setRenderCommandBufferFrameId(uint64_t frameId,
+                                       nsecs_t renderCommandBufferFrameIdQueueTime,
                                        nsecs_t postTime, nsecs_t desiredPresentTime,
                                        bool isAutoTimestamp, const FrameTimelineInfo& info,
-                                       gui::GameMode gameMode, int32_t systemContentPriority);
+                                       gui::GameMode gameMode, int32_t systemContentPriority,
+                                       LatchedFenceState, gui::Pid callingPidForFrameTimeline);
     void setDesiredPresentTime(nsecs_t /*desiredPresentTime*/, bool /*isAutoTimestamp*/);
     bool setDataspace(ui::Dataspace /*dataspace*/);
     bool setExtendedRangeBrightness(float currentBufferRatio, float desiredRatio);
@@ -195,7 +200,8 @@ public:
     void setUseLuts(bool useLuts) { mDrawingState.useLuts = useLuts; }
     bool setSidebandStream(const sp<NativeHandle>& /*sidebandStream*/,
                            const FrameTimelineInfo& /* info*/, nsecs_t /* postTime */,
-                           gui::GameMode gameMode, int32_t systemContentPriority);
+                           gui::GameMode gameMode, int32_t systemContentPriority, LatchedFenceState,
+                           gui::Pid callingPidForFrameTimeline);
     bool setTransactionCompletedListeners(std::vector<CallbackHandle> /*handles*/,
                                           bool willPresent);
 
@@ -204,7 +210,7 @@ public:
     // If we have received a new buffer this frame, we will pass its surface
     // damage down to hardware composer. Otherwise, we must send a region with
     // one empty rect.
-    Region getVisibleRegion(const DisplayDevice*) const;
+    Region getVisibleRegion(const compositionengine::Display&) const;
     void updateFrameTimelinePastTimestamps(scheduler::SurfaceFrame::LastFrameTimestamps);
 
     Rect getCrop(const Layer::State& s) const { return Rect(s.crop); }
@@ -213,8 +219,9 @@ public:
     static ui::Dataspace translateDataspace(ui::Dataspace dataspace);
     uint64_t mPreviousFrameNumber = 0;
 
-    void onCompositionPresented(const DisplayDevice*,
-                                const std::shared_ptr<FenceTime>& /*glDoneFence*/,
+    void onCompositionPresented(const compositionengine::Display&, Fps refreshRate,
+                                std::optional<PhysicalDisplayId> physicalDisplayId,
+                                bool isPoweredOn, const std::shared_ptr<FenceTime>& /*glDoneFence*/,
                                 const std::shared_ptr<FenceTime>& /*presentFence*/,
                                 const CompositorTiming&, gui::GameMode gameMode);
 
@@ -274,6 +281,7 @@ public:
     // last presented buffer. Also keeps track of the layerstack in a list of previous
     // layerstacks that have been presented.
     void prepareReleaseCallbacks(ftl::Future<FenceResult>, ui::LayerStack layerStack);
+    void onPresented(ui::LayerStack layerStack);
 
     void setWasClientComposed(const sp<Fence>& fence) {
         mLastClientCompositionFence = fence;
@@ -288,9 +296,10 @@ public:
                                                 const FloatRect& screenBounds, float,
                                                 const ui::Transform&,
                                                 const TrustedPresentationThresholds&);
-    void updateTrustedPresentationState(const DisplayDevice* display,
-                                        const frontend::LayerSnapshot* snapshot, int64_t time_in_ms,
-                                        bool leaveState);
+    void updateTrustedPresentationState(const compositionengine::Display& display,
+                                        const frontend::LayerSnapshot& snapshot,
+                                        int64_t time_in_ms);
+    void clearTrustedPresentationState();
 
     inline bool hasTrustedPresentationListener() {
         return mTrustedPresentationListener.getCallback() != nullptr;
@@ -309,13 +318,14 @@ public:
     // only used within a single layer.
     uint64_t getLatchedBufferId() const { return getBuffer() ? getBuffer()->getId() : 0; }
 
-    void writeCompositionStateToProto(perfetto::protos::LayerProto* layerProto,
-                                      ui::LayerStack layerStack);
+    void writeCompositionStateToProto(com::android::internal::LayerProto* layerProto,
+                                      const compositionengine::Display& display);
 
     inline const State& getDrawingState() const { return mDrawingState; }
     inline State& getDrawingState() { return mDrawingState; }
 
-    void miniDump(std::string& result, const frontend::LayerSnapshot&, const DisplayDevice&) const;
+    void miniDump(std::string& result, const frontend::LayerSnapshot&,
+                  const compositionengine::Display&) const;
     void dumpFrameStats(std::string& result) const;
     void clearFrameStats();
     void logFrameStats();
@@ -334,10 +344,13 @@ public:
 
     void setFrameTimelineVsyncForBufferTransaction(const FrameTimelineInfo& info, nsecs_t postTime,
                                                    gui::GameMode gameMode,
-                                                   int32_t systemContentPriority);
+                                                   int32_t systemContentPriority, LatchedFenceState,
+                                                   gui::Pid callingPidForFrameTimeline);
     void setFrameTimelineVsyncForBufferlessTransaction(const FrameTimelineInfo& info,
                                                        nsecs_t postTime, gui::GameMode gameMode,
-                                                       int32_t systemContentPriority);
+                                                       int32_t systemContentPriority,
+                                                       LatchedFenceState,
+                                                       gui::Pid callingPidForFrameTimeline);
 
     void addSurfaceFrameDroppedForBuffer(std::shared_ptr<scheduler::SurfaceFrame>& surfaceFrame,
                                          nsecs_t dropTime);
@@ -347,13 +360,16 @@ public:
 
     std::shared_ptr<scheduler::SurfaceFrame> createSurfaceFrameForTransaction(
             const FrameTimelineInfo& info, nsecs_t postTime, gui::GameMode gameMode,
-            int32_t systemContentPriority);
+            int32_t systemContentPriority, LatchedFenceState, gui::Pid callingPidForFrameTimeline);
     std::shared_ptr<scheduler::SurfaceFrame> createSurfaceFrameForBuffer(
             const FrameTimelineInfo& info, nsecs_t queueTime, std::string debugName,
-            gui::GameMode gameMode, int32_t systemContentPriority);
+            gui::GameMode gameMode, int32_t systemContentPriority, LatchedFenceState,
+            gui::Pid callingPidForFrameTimeline);
     void setFrameTimelineVsyncForSkippedFrames(const FrameTimelineInfo& info, nsecs_t postTime,
                                                std::string debugName, gui::GameMode gameMode,
-                                               int32_t systemContentPriority);
+                                               int32_t systemContentPriority,
+                                               LatchedFenceState latchedFenceState,
+                                               gui::Pid callingPidForFrameTimeline);
 
     bool setTrustedPresentationInfo(TrustedPresentationThresholds const& thresholds,
                                     TrustedPresentationListener const& listener);
@@ -366,6 +382,11 @@ public:
     const std::string& getName() const { return mName; }
 
     virtual uid_t getOwnerUid() const { return mOwnerUid; }
+
+    // Returns true if there is a previous buffer
+    bool hasPreviousBuffer() const {
+        return mPreviousReleaseCallbackId != ReleaseCallbackId::INVALID_ID;
+    }
 
     // Used to check if mUsedVsyncIdForRefreshRateSelection should be expired when it stop updating.
     nsecs_t mMaxTimeForUseVsyncId = 0;
@@ -428,9 +449,11 @@ protected:
 
     void gatherBufferInfo();
 
-    compositionengine::OutputLayer* findOutputLayerForDisplay(const DisplayDevice*) const;
     compositionengine::OutputLayer* findOutputLayerForDisplay(
-            const DisplayDevice*, const frontend::LayerHierarchy::TraversalPath& path) const;
+            const compositionengine::Display&) const;
+    compositionengine::OutputLayer* findOutputLayerForDisplay(
+            const compositionengine::Display&,
+            const frontend::LayerHierarchy::TraversalPath& path) const;
 
     const std::string mName;
     const std::string mTransactionName{"TX - " + mName};
@@ -496,7 +519,7 @@ private:
     std::atomic<bool> mSidebandStreamChanged{false};
 
     aidl::android::hardware::graphics::composer3::Composition getCompositionType(
-            const DisplayDevice&) const;
+            const compositionengine::Display&) const;
     aidl::android::hardware::graphics::composer3::Composition getCompositionType(
             const compositionengine::OutputLayer*) const;
 
@@ -578,6 +601,7 @@ private:
     uint64_t getPendingBufferId();
     nsecs_t getAcquireSignalTime();
     void gatherBufferInfoRenderCommandBuffer();
+    void recordDropFrameStats();
 };
 
 std::ostream& operator<<(std::ostream& stream, const Layer::FrameRate& rate);

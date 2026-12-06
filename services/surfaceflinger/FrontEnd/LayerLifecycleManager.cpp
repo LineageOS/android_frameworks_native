@@ -208,8 +208,10 @@ void LayerLifecycleManager::onHandlesDestroyed(
             LLOG_ALWAYS_FATAL_WITH_TRACE_IF(!linkedLayer,
                                             "%s Layerid reference %d not found for %d", __func__,
                                             linkedLayerId, layer.id);
+            const auto initialChanges = linkedLayer->changes;
             if (linkedLayer->parentId == layer.id) {
                 linkedLayer->parentId = UNASSIGNED_LAYER_ID;
+                linkedLayer->changes |= RequestedLayerState::Changes::Parent;
                 if (linkedLayer->canBeDestroyed()) {
                     linkedLayer->changes |= RequestedLayerState::Changes::Destroyed;
                     layersToBeDestroyed.emplace_back(linkedLayer->id);
@@ -217,6 +219,7 @@ void LayerLifecycleManager::onHandlesDestroyed(
             }
             if (linkedLayer->relativeParentId == layer.id) {
                 linkedLayer->relativeParentId = UNASSIGNED_LAYER_ID;
+                linkedLayer->changes |= RequestedLayerState::Changes::RelativeParent;
             }
             if (swapErase(linkedLayer->mirrorIds, layer.id)) {
                 linkedLayer->changes |= RequestedLayerState::Changes::Mirror;
@@ -227,6 +230,11 @@ void LayerLifecycleManager::onHandlesDestroyed(
             }
             if (linkedLayer->touchCropId == layer.id) {
                 linkedLayer->touchCropId = UNASSIGNED_LAYER_ID;
+                linkedLayer->changes |= RequestedLayerState::Changes::Input;
+            }
+
+            if (initialChanges.get() == 0 && linkedLayer->changes.get() != 0) {
+                mChangedLayers.push_back(linkedLayer);
             }
         }
         mIdToLayer.erase(it);
@@ -287,6 +295,12 @@ void LayerLifecycleManager::applyTransactions(
             uint32_t oldRelativeParentId = layer->relativeParentId;
             uint32_t oldTouchCropId = layer->touchCropId;
             layer->merge(resolvedComposerState);
+            if (clientState.what & layer_state_t::eBufferChanged) {
+                layer->fenceSignaled =
+                        (transaction.latchedFenceState == LatchedFenceState::LatchedSignaled ||
+                         transaction.latchedFenceState ==
+                                 LatchedFenceState::DelayLatchFenceUnsignaled);
+            }
             layer->lastUpdateTime = transaction.postTime;
 
             if (layer->what & layer_state_t::eBackgroundColorChanged) {

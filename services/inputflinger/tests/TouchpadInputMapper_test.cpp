@@ -43,6 +43,7 @@ using testing::VariantWith;
 constexpr auto ACTION_DOWN = AMOTION_EVENT_ACTION_DOWN;
 constexpr auto ACTION_MOVE = AMOTION_EVENT_ACTION_MOVE;
 constexpr auto ACTION_UP = AMOTION_EVENT_ACTION_UP;
+constexpr auto ACTION_CANCEL = AMOTION_EVENT_ACTION_CANCEL;
 constexpr auto BUTTON_PRESS = AMOTION_EVENT_ACTION_BUTTON_PRESS;
 constexpr auto BUTTON_RELEASE = AMOTION_EVENT_ACTION_BUTTON_RELEASE;
 constexpr auto HOVER_MOVE = AMOTION_EVENT_ACTION_HOVER_MOVE;
@@ -365,7 +366,6 @@ TEST_F(TouchpadInputMapperTest, EnterRelativeCaptureDuringClickIsConsistent) {
                            /*isActive=*/true, "local:0", NO_PORT, ViewportType::INTERNAL);
     mFakePolicy->addDisplayViewport(viewport);
     reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
-
                       InputReaderConfiguration::Change::DISPLAY_INFO);
 
     // Press the touchpad's button.
@@ -440,7 +440,6 @@ TEST_F(TouchpadInputMapperTest, ThreeFingerSwipeDisabledDuringRelativeCapture) {
 }
 
 TEST_F(TouchpadInputMapperTest, ExitingAbsoluteCaptureCancelsFingers) {
-    SCOPED_FLAG_OVERRIDE(cancel_touches_on_absolute_capture_release, true);
     // Enter absolute capture mode and put some fingers down.
     mReaderConfiguration.pointerCaptureRequest.mode = PointerCaptureMode::ABSOLUTE;
     reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
@@ -468,12 +467,90 @@ TEST_F(TouchpadInputMapperTest, ExitingAbsoluteCaptureCancelsFingers) {
     reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
                       InputReaderConfiguration::Change::POINTER_CAPTURE);
 
-    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_CANCEL),
-                                     WithPointerCount(2), WithPointerCoords(0, 500, 500),
-                                     WithPointerCoords(1, 800, 500),
+    mFakeListener.expectMotion(AllOf(WithMotionAction(ACTION_CANCEL), WithPointerCount(2),
+                                     WithPointerCoords(0, 500, 500), WithPointerCoords(1, 800, 500),
                                      WithPointerToolType(0, ToolType::FINGER),
                                      WithPointerToolType(1, ToolType::FINGER)));
     mFakeListener.expectDeviceReset(WithDeviceId(DEVICE_ID));
+}
+
+/**
+ * Enter relative pointer capture mode, press a button, and then exit pointer capture. Check that
+ * ACTION_CANCEL is produced whenever we exit pointer capture.
+ * This test attempts to reproduce a crash caused by inconsistent event stream.
+ */
+TEST_F(TouchpadInputMapperTest, ExitingRelativeCaptureCancelsActiveButtons) {
+    // Disable the Gestures library button evaluation timeout to ensure button presses
+    // are processed immediately rather than waiting for a timer callback.
+    getGestureProperty("Button Evaluation Timeout")->setRealValues({0.f});
+
+    mFakePolicy->setDefaultPointerDisplayId(DISPLAY_ID);
+    DisplayViewport viewport =
+            createViewport(DISPLAY_ID, DISPLAY_WIDTH, DISPLAY_HEIGHT, ui::ROTATION_0,
+                           /*isActive=*/true, "local:0", NO_PORT, ViewportType::INTERNAL);
+    mFakePolicy->addDisplayViewport(viewport);
+
+    reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
+                      InputReaderConfiguration::Change::DISPLAY_INFO);
+
+    // Enter relative pointer capture mode.
+    mReaderConfiguration.pointerCaptureRequest.mode = PointerCaptureMode::RELATIVE;
+    reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
+                      InputReaderConfiguration::Change::POINTER_CAPTURE);
+    mFakeListener.expectDeviceReset(WithDeviceId(DEVICE_ID));
+
+    // Put finger down on touchpad while in RELATIVE mode.
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 500);
+    process(EV_ABS, ABS_MT_POSITION_Y, 500);
+    setScanCodeState(KeyState::DOWN, {BTN_TOUCH, BTN_TOOL_FINGER});
+    process(EV_KEY, BTN_TOUCH, 1);
+    process(EV_KEY, BTN_TOOL_FINGER, 1);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // Sleep to allow the gestures library state machine to settle.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+    // Click touchpad button down.
+    setScanCodeState(KeyState::DOWN, {BTN_LEFT});
+    process(EV_KEY, BTN_LEFT, 1);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(ACTION_DOWN), WithPointerToolType(0, ToolType::MOUSE)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(BUTTON_PRESS), WithPointerToolType(0, ToolType::MOUSE)));
+
+    // Exit relative pointer capture mode while button is still down.
+    mReaderConfiguration.pointerCaptureRequest.mode = PointerCaptureMode::UNCAPTURED;
+    reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
+                      InputReaderConfiguration::Change::POINTER_CAPTURE);
+
+    // Expect BUTTON_RELEASE and ACTION_CANCEL to be emitted to abort the active stream on
+    // capture change.
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_RELEASE),
+                                     WithPointerToolType(0, ToolType::MOUSE)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(ACTION_CANCEL), WithPointerToolType(0, ToolType::MOUSE)));
+    mFakeListener.expectDeviceReset(WithDeviceId(DEVICE_ID));
+
+    // Physically release the button and lift the finger.
+    setScanCodeState(KeyState::UP, {BTN_LEFT});
+    process(EV_KEY, BTN_LEFT, 0);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, -1);
+    setScanCodeState(KeyState::UP, {BTN_TOUCH, BTN_TOOL_FINGER});
+    process(EV_KEY, BTN_TOUCH, 0);
+    process(EV_KEY, BTN_TOOL_FINGER, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    sleepAfterTouchLift();
+
+    // Now, swipe again on the touchpad. Since we are no longer in capture mode,
+    // this should produce standard hover movement.
+    oneFingerSwipe();
+    mFakeListener.consumeUntilAndExpectMotion(WithMotionAction(HOVER_MOVE));
 }
 
 TEST_F(TouchpadInputMapperTest, TouchpadHardwareState) {

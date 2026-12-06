@@ -28,6 +28,7 @@
 #include <include/gpu/ganesh/vk/GrVkTypes.h>
 
 #include <renderengine/ColorSpaces.h>
+#include "skia/SkiaRELogHandler.h"
 #include "skia/compat/SkiaBackendTexture.h"
 
 #include <android/hardware_buffer.h>
@@ -75,6 +76,7 @@ GaneshBackendTexture::GaneshBackendTexture(sk_sp<GrDirectContext> grContext,
     }
 
     if (!mBackendTexture.isValid() || !desc.width || !desc.height) {
+        SkiaRELogHandler::dumpLogs("Failed to create valid Ganesh backend texture");
         LOG_ALWAYS_FATAL("Failed to create a valid texture. [%p]:[%d,%d] isProtected:%d "
                          "isWriteable:%d format:%d",
                          this, desc.width, desc.height, createProtectedImage, isOutputBuffer,
@@ -158,6 +160,7 @@ std::string GaneshBackendTexture::backendDebugInfo() const {
 
 void GaneshBackendTexture::logFatalTexture(const char* msg, ui::Dataspace dataspace,
                                            SkColorType colorType, SkAlphaType alphaType) {
+    SkiaRELogHandler::dumpLogs(msg);
     switch (mBackendTexture.backend()) {
         case GrBackendApi::kOpenGL: {
             GrGLTextureInfo textureInfo;

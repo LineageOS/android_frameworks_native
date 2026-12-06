@@ -26,6 +26,7 @@
 #include <input/InputConsumer.h>
 #include <input/InputTransport.h>
 #include <input/ScopedFlagOverride.h>
+#include <utils/Errors.h>
 
 using namespace std::chrono_literals;
 
@@ -97,7 +98,7 @@ status_t TouchResamplingTest::publishSimpleMotionEventWithCoords(
     }
     return mPublisher->publishMotionEvent(mSeq++, InputEvent::nextId(), /*deviceId=*/1,
                                           AINPUT_SOURCE_TOUCHSCREEN, displayId, INVALID_HMAC,
-                                          action, /*actionButton=*/0, /*flags=*/0, AMETA_NONE,
+                                          action, /*actionButton=*/0, /*flags=*/{}, AMETA_NONE,
                                           /*buttonState=*/0, MotionClassification::NONE,
                                           identityTransform, /*xPrecision=*/0, /*yPrecision=*/0,
                                           AMOTION_EVENT_INVALID_CURSOR_POSITION,
@@ -156,9 +157,9 @@ void TouchResamplingTest::publishInputEventEntries(const std::vector<InputEventE
 void TouchResamplingTest::receiveResponseUntilSequence(uint32_t seq) {
     size_t consumedEvents = 0;
     while (consumedEvents < 100) {
-        android::base::Result<InputPublisher::ConsumerResponse> response =
+        std::expected<InputPublisher::ConsumerResponse, status_t> response =
                 mPublisher->receiveConsumerResponse();
-        ASSERT_THAT(response, Ok());
+        ASSERT_TRUE(response.has_value());
         ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*response));
         const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*response);
         ASSERT_TRUE(finish.handled)
@@ -190,7 +191,7 @@ void TouchResamplingTest::consumeInputEventEntries(const std::vector<InputEventE
         // When consumeBatches is false, mConsumer->consume only returns an event if a NEW message
         // is received from the channel *and* that message is either not batchable
         // (e.g., DOWN, UP) or causes a pending batch to be flushed.
-        if (!result.ok() && result.error().code() == WOULD_BLOCK) {
+        if (!result.has_value() && result.error() == WOULD_BLOCK) {
             // This is the common case if no new message has arrived on the channel
             // since the last call. No event should have been produced.
             ASSERT_TRUE(entries.empty())
@@ -201,16 +202,16 @@ void TouchResamplingTest::consumeInputEventEntries(const std::vector<InputEventE
 
         // If not WOULD_BLOCK, an event must have been consumed. This implies a new message
         // arrived and was processed, resulting in an event.
-        ASSERT_THAT(result, Ok()) << "consume(consumeBatches=false) failed unexpectedly: "
-                                  << result.error().message();
+        ASSERT_TRUE(result.has_value()) << "consume(consumeBatches=false) failed unexpectedly: "
+                                        << statusToString(result.error());
         ASSERT_FALSE(entries.empty()) << "consume(consumeBatches=false) returned an event, but the "
                                          "expected entries list is empty.";
     } else { // consumeBatches == true
         // When consumeBatches is true, mConsumer->consume will always try to produce an event
         // from any buffered batches if the channel has no new messages (WOULD_BLOCK).
         // An error result here would likely indicate a more serious issue like NO_MEMORY.
-        ASSERT_THAT(result, Ok()) << "consume(consumeBatches=true) failed unexpectedly: "
-                                  << result.error().message();
+        ASSERT_TRUE(result.has_value()) << "consume(consumeBatches=true) failed unexpectedly: "
+                                        << statusToString(result.error());
 
         if (event == nullptr) {
             // This means consumeBatch was called but determined no batched events were ready
@@ -530,6 +531,59 @@ TEST_F(TouchResamplingTest, PalmEventIsNotResampled) {
             //      id  x   y
             {10ms, {{0, 20, 30, .toolType = ToolType::PALM}}, AMOTION_EVENT_ACTION_MOVE},
             {20ms, {{0, 30, 30, .toolType = ToolType::PALM}}, AMOTION_EVENT_ACTION_MOVE},
+    };
+    consumeInputEventEntries(expectedEntries, frameTime, /*consumeBatches=*/true);
+}
+
+/**
+ * Test that the AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR axis is reset to 1.0f
+ * during resampling.
+ */
+TEST_F(TouchResamplingTest, PinchScaleFactorIsResetDuringResampling) {
+    std::chrono::nanoseconds frameTime;
+    std::vector<InputEventEntry> entries, expectedEntries;
+
+    // Initial ACTION_DOWN
+    entries = {
+            //      id  x   y
+            {0ms, {{0, 10, 20}}, AMOTION_EVENT_ACTION_DOWN},
+    };
+    publishInputEventEntries(entries);
+    frameTime = 5ms;
+    expectedEntries = {
+            //      id  x   y
+            {0ms, {{0, 10, 20}}, AMOTION_EVENT_ACTION_DOWN},
+    };
+    consumeInputEventEntries(expectedEntries, frameTime, /*consumeBatches=*/true);
+
+    // Two ACTION_MOVE events with pinch scale factor
+    entries = {
+            // id  x   y
+            {10ms,
+             {{0, 20, 30,
+               .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.1f}}}},
+             AMOTION_EVENT_ACTION_MOVE},
+            {20ms,
+             {{0, 30, 30,
+               .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.2f}}}},
+             AMOTION_EVENT_ACTION_MOVE},
+    };
+    publishInputEventEntries(entries);
+    frameTime = 35ms;
+    expectedEntries = {
+            // id  x   y
+            {10ms,
+             {{0, 20, 30,
+               .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.1f}}}},
+             AMOTION_EVENT_ACTION_MOVE},
+            {20ms,
+             {{0, 30, 30,
+               .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.2f}}}},
+             AMOTION_EVENT_ACTION_MOVE},
+            {25ms,
+             {{0, 35, 30, .isResampled = true,
+               .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.0f}}}},
+             AMOTION_EVENT_ACTION_MOVE},
     };
     consumeInputEventEntries(expectedEntries, frameTime, /*consumeBatches=*/true);
 }

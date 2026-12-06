@@ -150,7 +150,7 @@ base::Result<std::shared_ptr<KeyLayoutMap>> KeyLayoutMap::load(const std::string
     }
     std::unique_ptr<Tokenizer> t(tokenizer);
     auto ret = load(t.get());
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret;
     }
     const std::shared_ptr<KeyLayoutMap>& map = *ret;
@@ -188,23 +188,25 @@ base::Result<std::shared_ptr<KeyLayoutMap>> KeyLayoutMap::load(Tokenizer* tokeni
     return Errorf("Load KeyLayoutMap failed {}.", status);
 }
 
-status_t KeyLayoutMap::mapKey(int32_t scanCode, int32_t usageCode,
-        int32_t* outKeyCode, uint32_t* outFlags) const {
+status_t KeyLayoutMap::mapKey(int32_t scanCode, int32_t usageCode, int32_t* outKeyCode,
+                              ftl::Flags<PolicyFlag>* outFlags) const {
     const Key* key = getKey(scanCode, usageCode);
     if (!key) {
-        ALOGD_IF(DEBUG_MAPPING, "mapKey: scanCode=%d, usageCode=0x%08x ~ Failed.", scanCode,
-                 usageCode);
+        LOG_IF(INFO, DEBUG_MAPPING) << "mapKey: scanCode=" << scanCode << ", usageCode=0x"
+                                    << std::hex << usageCode << std::dec << " ~ Failed.";
+
         *outKeyCode = AKEYCODE_UNKNOWN;
-        *outFlags = 0;
+        *outFlags = {};
         return NAME_NOT_FOUND;
     }
 
     *outKeyCode = key->keyCode;
     *outFlags = key->flags;
 
-    ALOGD_IF(DEBUG_MAPPING,
-             "mapKey: scanCode=%d, usageCode=0x%08x ~ Result keyCode=%d, outFlags=0x%08x.",
-             scanCode, usageCode, *outKeyCode, *outFlags);
+    LOG_IF(INFO, DEBUG_MAPPING) << "mapKey: scanCode=" << scanCode << ", usageCode=0x" << std::hex
+                                << usageCode << std::dec << " ~ Result keyCode=" << *outKeyCode
+                                << ", outFlags=" << outFlags->string();
+
     return NO_ERROR;
 }
 
@@ -242,7 +244,7 @@ std::vector<int32_t> KeyLayoutMap::findScanCodesForKey(int32_t keyCode) const {
     std::vector<int32_t> scanCodes;
     // b/354333072: Only consider keys without FUNCTION flag
     for (const auto& [scanCode, key] : mKeysByScanCode) {
-        if (keyCode == key.keyCode && !(key.flags & POLICY_FLAG_FUNCTION)) {
+        if (keyCode == key.keyCode && !key.flags.test(PolicyFlag::FUNCTION)) {
             scanCodes.push_back(scanCode);
         }
     }
@@ -252,7 +254,7 @@ std::vector<int32_t> KeyLayoutMap::findScanCodesForKey(int32_t keyCode) const {
 std::vector<int32_t> KeyLayoutMap::findUsageCodesForKey(int32_t keyCode) const {
     std::vector<int32_t> usageCodes;
     for (const auto& [usageCode, key] : mKeysByUsageCode) {
-        if (keyCode == key.keyCode && !(key.flags & POLICY_FLAG_FALLBACK_USAGE_MAPPING)) {
+        if (keyCode == key.keyCode && !key.flags.test(PolicyFlag::FALLBACK_USAGE_MAPPING)) {
             usageCodes.push_back(usageCode);
         }
     }
@@ -406,19 +408,19 @@ status_t KeyLayoutMap::Parser::parseKey() {
         return BAD_VALUE;
     }
 
-    uint32_t flags = 0;
+    ftl::Flags<PolicyFlag> flags = {};
     for (;;) {
         mTokenizer->skipDelimiters(WHITESPACE);
         if (mTokenizer->isEol() || mTokenizer->peekChar() == '#') break;
 
         String8 flagToken = mTokenizer->nextToken(WHITESPACE);
-        std::optional<int> flag = InputEventLookup::getKeyFlagByLabel(flagToken.c_str());
+        std::optional<PolicyFlag> flag = InputEventLookup::getKeyFlagByLabel(flagToken.c_str());
         if (!flag) {
             ALOGE("%s: Expected key flag label, got '%s'.", mTokenizer->getLocation().c_str(),
                   flagToken.c_str());
             return BAD_VALUE;
         }
-        if (flags & *flag) {
+        if (flags.test(*flag)) {
             ALOGE("%s: Duplicate key flag '%s'.", mTokenizer->getLocation().c_str(),
                     flagToken.c_str());
             return BAD_VALUE;
@@ -427,7 +429,7 @@ status_t KeyLayoutMap::Parser::parseKey() {
     }
 
     ALOGD_IF(DEBUG_PARSER, "Parsed key %s: code=%d, keyCode=%d, flags=0x%08x.",
-             mapUsage ? "usage" : "scan code", *code, *keyCode, flags);
+             mapUsage ? "usage" : "scan code", *code, *keyCode, flags.get());
 
     Key key;
     key.keyCode = *keyCode;

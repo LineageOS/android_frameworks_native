@@ -44,33 +44,6 @@ constexpr int64_t kTbInBytes = 1024 * kGbInBytes;
 #define FLAG_FREE_CACHE_V2_DEFY_QUOTA InstalldNativeService::FLAG_FREE_CACHE_V2_DEFY_QUOTA
 #define FLAG_FREE_CACHE_DEFY_TARGET_FREE_BYTES InstalldNativeService::FLAG_FREE_CACHE_DEFY_TARGET_FREE_BYTES
 
-int get_property(const char *key, char *value, const char *default_value) {
-    return property_get(key, value, default_value);
-}
-
-bool calculate_oat_file_path(char path[PKG_PATH_MAX] ATTRIBUTE_UNUSED,
-        const char *oat_dir ATTRIBUTE_UNUSED,
-        const char *apk_path ATTRIBUTE_UNUSED,
-        const char *instruction_set ATTRIBUTE_UNUSED) {
-    return false;
-}
-
-bool calculate_odex_file_path(char path[PKG_PATH_MAX] ATTRIBUTE_UNUSED,
-        const char *apk_path ATTRIBUTE_UNUSED,
-        const char *instruction_set ATTRIBUTE_UNUSED) {
-    return false;
-}
-
-bool create_cache_path(char path[PKG_PATH_MAX] ATTRIBUTE_UNUSED,
-        const char *src ATTRIBUTE_UNUSED,
-        const char *instruction_set ATTRIBUTE_UNUSED) {
-    return false;
-}
-
-bool force_compile_without_image() {
-    return false;
-}
-
 static void mkdir(const char* path) {
     const std::string fullPath = StringPrintf("/data/local/tmp/user/0/%s", path);
     ::mkdir(fullPath.c_str(), 0755);
@@ -267,6 +240,41 @@ TEST_F(CacheTest, FreeCache_Tombstone) {
     EXPECT_EQ(0, exists("com.example/cache/bar/bar2"));
     EXPECT_EQ(0, size("com.example/cache/bar/bar1"));
     EXPECT_EQ(0, size("com.example/cache/bar/bar2"));
+    EXPECT_EQ(-1, exists("com.example/cache/foo"));
+    EXPECT_EQ(0, exists("com.example/cache/bar"));
+}
+
+TEST_F(CacheTest, FreeCache_Tombstone_Symlink) {
+    LOG(INFO) << "FreeCache_Tombstone_Symlink";
+
+    mkdir("com.example");
+    mkdir("com.example/cache");
+    mkdir("com.example/cache/tomb");
+
+    // Create a "system" file that we don't want to be truncated
+    touch("system_file", 1 * kMbInBytes, 60);
+
+    std::string targetPath = "/data/local/tmp/user/0/system_file";
+    std::string linkPath = "/data/local/tmp/user/0/com.example/cache/tomb/link";
+
+    ASSERT_EQ(0, symlink(targetPath.c_str(), linkPath.c_str()));
+
+    setxattr("com.example/cache/tomb", "user.cache_tombstone");
+
+    EXPECT_EQ(0, exists("system_file"));
+    EXPECT_EQ(1 * kMbInBytes, size("system_file"));
+    EXPECT_EQ(0, exists("com.example/cache/tomb/link"));
+
+    service->freeCache(testUuid, kTbInBytes, FLAG_FREE_CACHE_V2 | FLAG_FREE_CACHE_V2_DEFY_QUOTA);
+
+    // Verify that system_file is NOT truncated
+    EXPECT_EQ(0, exists("system_file"));
+    EXPECT_EQ(1 * kMbInBytes, size("system_file"));
+
+    // The link itself should be deleted (unlinked) because we purged the directory
+    struct stat sb;
+    EXPECT_EQ(-1, lstat(linkPath.c_str(), &sb));
+    EXPECT_EQ(ENOENT, errno);
 }
 
 TEST_F(CacheTest, FreeCache_Group) {

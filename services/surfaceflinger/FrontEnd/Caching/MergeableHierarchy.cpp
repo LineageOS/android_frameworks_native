@@ -15,6 +15,7 @@
  */
 
 #include <FrontEnd/LayerHierarchy.h>
+#include <utils/Log.h>
 #include <iterator>
 #include <optional>
 #include "FrontEnd/LayerSnapshot.h"
@@ -30,7 +31,8 @@ namespace android::surfaceflinger::frontend::caching {
 void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
                                            const LayerSnapshotBuilder::Args& args,
                                            compositionengine::CompositionEngine& compositionEngine,
-                                           std::unordered_map<uint32_t, sp<Layer>>& legacyLayers) {
+                                           std::unordered_map<uint32_t, sp<Layer>>& legacyLayers,
+                                           TexturePool& texturePool) {
     SFTRACE_CALL();
 
     if (mSnapshot) {
@@ -70,32 +72,33 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
             return;
         }
 
-        if (bounds.isEmpty() && !snapshot->croppedBufferSize.isEmpty()) {
+        if (bounds.isEmpty() && !snapshot->croppedBufferSize.get().isEmpty()) {
             if (!snapshotBounds.isValid()) {
-                snapshotBounds = Rect(snapshot->transformedBounds);
+                snapshotBounds = Rect(snapshot->transformedBounds.get());
             } else {
                 snapshotBounds.left =
                         std::min(snapshotBounds.left,
-                                 static_cast<int32_t>(snapshot->transformedBounds.left));
+                                 static_cast<int32_t>(snapshot->transformedBounds.get().left));
                 snapshotBounds.top =
                         std::min(snapshotBounds.top,
-                                 static_cast<int32_t>(snapshot->transformedBounds.top));
+                                 static_cast<int32_t>(snapshot->transformedBounds.get().top));
                 snapshotBounds.right =
                         std::max(snapshotBounds.right,
-                                 static_cast<int32_t>(snapshot->transformedBounds.right));
+                                 static_cast<int32_t>(snapshot->transformedBounds.get().right));
                 snapshotBounds.bottom =
                         std::max(snapshotBounds.bottom,
-                                 static_cast<int32_t>(snapshot->transformedBounds.bottom));
+                                 static_cast<int32_t>(snapshot->transformedBounds.get().bottom));
             }
         }
 
-        auto it = legacyLayers.find(static_cast<uint32_t>(snapshot->sequence));
+        auto it = legacyLayers.find(static_cast<uint32_t>(snapshot->sequence.get()));
         Layer* legacyLayer = (it == legacyLayers.end()) ? nullptr : it->second.get();
         sp<LayerFE> layerFE = sp<LayerFE>::make(snapshot->name);
         layerFE->mSnapshot = std::make_unique<frontend::LayerSnapshot>(*snapshot);
-        layerFE->mSnapshot->geomLayerTransform = transform * layerFE->mSnapshot->geomLayerTransform;
+        layerFE->mSnapshot->geomLayerTransform =
+                transform * layerFE->mSnapshot->geomLayerTransform.get();
         layerFE->mSnapshot->geomInverseLayerTransform =
-                layerFE->mSnapshot->geomLayerTransform.inverse();
+                layerFE->mSnapshot->geomLayerTransform.get().inverse();
         layers.emplace_back(legacyLayer, std::move(layerFE));
     });
 
@@ -105,10 +108,15 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
     }
 
     for (auto& [layer, layerFE] : layers) {
-        ftl::Future<FenceResult> futureFence = layerFE->createReleaseFenceFuture();
-        if (layer) {
+        if (!layer) {
+            continue;
+        }
+
+        if (layer->hasBuffer()) {
+            ftl::Future<FenceResult> futureFence = layerFE->createReleaseFenceFuture();
             layer->prepareReleaseCallbacks(std::move(futureFence), ui::UNASSIGNED_LAYER_STACK);
         }
+        layer->onPresented(ui::UNASSIGNED_LAYER_STACK);
     }
 
     if (!bounds.isEmpty()) {
@@ -123,33 +131,20 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
     auto width = static_cast<uint32_t>(snapshotBounds.getWidth());
     auto height = static_cast<uint32_t>(snapshotBounds.getHeight());
 
-    auto buffer = sp<GraphicBuffer>::make(width, height, PIXEL_FORMAT_RGBA_8888, 1u,
+    // Use texturePool instead of direct allocation
+    texturePool.setDisplaySize({width, height});
+    mTexture = texturePool.borrowTexture();
+    LOG_ALWAYS_FATAL_IF(mTexture->get()->getBuffer()->initCheck() != OK,
+                        "Failed to initialize texture buffer");
 
-                                          static_cast<uint64_t>(GRALLOC_USAGE_HW_COMPOSER |
-                                                                GRALLOC_USAGE_HW_RENDER |
-                                                                GRALLOC_USAGE_HW_TEXTURE),
-                                          debugName);
-    auto status = buffer->initCheck();
-
-    if (status != OK) {
-        mSnapshot = nullptr;
-        return;
-    }
-
-    auto texture = std::make_shared<
-            renderengine::impl::
-                    ExternalTexture>(buffer, compositionEngine.getRenderEngine(),
-                                     renderengine::impl::ExternalTexture::Usage::WRITEABLE |
-                                             renderengine::impl::ExternalTexture::Usage::READABLE);
-
-    auto layerStack = layers.front().second->mSnapshot->outputFilter.layerStack;
+    auto layerStack = layers.front().second->mSnapshot->outputFilter.get().layerStack;
 
     std::shared_ptr<ScreenCaptureOutput> output = createScreenCaptureOutput(
             ScreenCaptureOutputArgs{.compositionEngine = compositionEngine,
                                     .colorProfile = {},
                                     .layerStack = layerStack,
                                     .sourceCrop = snapshotBounds,
-                                    .buffer = texture,
+                                    .buffer = mTexture->get(), // Use mTexture->get()
                                     .displayIdVariant = std::nullopt,
                                     .reqBufferSize = ui::Size(width, height),
                                     .sdrWhitePointNits = -1,
@@ -169,8 +164,6 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
         layerFes.emplace_back(layerFE);
     }
 
-    sp<LayerFE> firstLayer = layers.front().second;
-
     compositionengine::CompositionRefreshArgs refreshArgs{
             .outputs = {output},
             .layers = std::move(layerFes),
@@ -180,11 +173,30 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
     compositionEngine.present(refreshArgs);
 
     mSnapshot = std::make_unique<LayerSnapshot>(*rootSnapshot);
-    mSnapshot->externalTexture = texture;
+    mSnapshot->externalTexture = mTexture->get();
     mSnapshot->acquireFence = output->getRenderSurface()->getClientTargetAcquireFence();
-    mSnapshot->buffer = texture->getBuffer();
+    mSnapshot->buffer = mTexture->get()->getBuffer();
     mSnapshot->name.append(" (flattened)");
     mSnapshot->debugName.append(" (flattened)");
+
+    const Rect bufferBounds(width, height);
+    mSnapshot->bufferSize = bufferBounds;
+    mSnapshot->geomBufferSize = bufferBounds;
+    mSnapshot->croppedBufferSize = bufferBounds.toFloatRect();
+    mSnapshot->geomContentCrop = bufferBounds;
+    mSnapshot->geomCrop = bufferBounds.toFloatRect();
+    mSnapshot->transparentRegionHint = Region();
+    // Reset buffer transform flags inherited from the original layer,
+    // which would otherwise cause the compositor to rotate twice
+    mSnapshot->geomBufferTransform = 0;
+    mSnapshot->geomBufferUsesDisplayInverseTransform = false;
+}
+
+ui::LayerStack MergeableHierarchy::getLayerStack() const {
+    if (mRoot.hierarchy && mRoot.hierarchy->getLayer()) {
+        return mRoot.hierarchy->getLayer()->layerStack;
+    }
+    return ui::UNASSIGNED_LAYER_STACK;
 }
 
 void MergeableHierarchy::dump(std::ostream& out) const {

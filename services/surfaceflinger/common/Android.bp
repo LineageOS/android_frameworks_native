@@ -41,6 +41,7 @@ cc_library_static {
     ],
     static_libs: [
         "aconfig_hardware_flags_c_lib",
+        "aconfig_view_flags_c_lib",
         "android.companion.virtualdevice.flags-aconfig-cc",
         "android.os.flags-aconfig-cc",
         "android.server.display.flags-aconfig-cc",
@@ -54,11 +55,16 @@ cc_library_static {
     defaults: [
         "libsurfaceflinger_common_defaults",
     ],
+    exclude_shared_libs: [
+        "com.android.window.flags.window-aconfig_flags_c_lib",
+    ],
     static_libs: [
         "aconfig_hardware_flags_c_lib",
+        "aconfig_view_flags_c_lib",
         "android.companion.virtualdevice.flags-aconfig-cc",
         "android.os.flags-aconfig-cc-test",
         "android.server.display.flags-aconfig-cc",
+        "com.android.window.flags.window-aconfig_flags_c_lib_test",
         "libguiflags_no_apex",
         "libsurfaceflingerflags_test",
     ],
@@ -74,6 +80,7 @@ cc_defaults {
     ],
     static_libs: [
         "aconfig_hardware_flags_c_lib",
+        "aconfig_view_flags_c_lib",
         "android.companion.virtualdevice.flags-aconfig-cc",
         "android.os.flags-aconfig-cc",
         "android.server.display.flags-aconfig-cc",
@@ -94,9 +101,11 @@ cc_defaults {
     ],
     static_libs: [
         "aconfig_hardware_flags_c_lib",
+        "aconfig_view_flags_c_lib",
         "android.companion.virtualdevice.flags-aconfig-cc",
         "android.os.flags-aconfig-cc-test",
         "android.server.display.flags-aconfig-cc",
+        "com.android.window.flags.window-aconfig_flags_c_lib_test",
         "libguiflags_no_apex",
         "libsurfaceflinger_common_test",
         "libsurfaceflingerflags_test",

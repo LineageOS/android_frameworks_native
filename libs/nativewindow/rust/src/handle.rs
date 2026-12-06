@@ -66,7 +66,7 @@ impl NativeHandle {
     }
 
     /// Returns a borrowed view of all the file descriptors in this native handle.
-    pub fn fds(&self) -> Vec<BorrowedFd> {
+    pub fn fds(&self) -> Vec<BorrowedFd<'_>> {
         self.data()[..self.fd_count()]
             .iter()
             .map(|fd| {

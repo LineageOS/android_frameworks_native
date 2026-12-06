@@ -36,8 +36,8 @@ using CallbackToken = scheduler::VSyncDispatch::CallbackToken;
 
 struct NoOpCompositor final : ICompositor {
     void configure() override {}
-    bool commit(PhysicalDisplayId, const scheduler::FrameTargets&) override { return false; }
-    CompositeResultsPerDisplay composite(PhysicalDisplayId,
+    bool commit(DisplayIdVariant, const scheduler::FrameTargets&) override { return false; }
+    CompositeResultsPerDisplay composite(DisplayIdVariant,
                                          const scheduler::FrameTargeters&) override {
         return {};
     }
@@ -62,6 +62,10 @@ class TestableMessageQueue : public impl::MessageQueue {
 
 public:
     TestableMessageQueue() : TestableMessageQueue(sp<MockHandler>::make(*this)) {}
+
+    void pump() {
+        mLooper->pollOnce(0);
+    }
 
     using impl::MessageQueue::vsyncCallback;
 
@@ -204,6 +208,21 @@ TEST_F(MessageQueueTest, scheduleResultWhenFrameIsPending) {
     EXPECT_NEAR(static_cast<double>(TimePoint::now().ns()),
                 static_cast<double>(scheduledFrameResult->callbackTime.ns()), ms2ns(1));
     EXPECT_EQ(timePoint, scheduledFrameResult->vsyncTime);
+}
+
+TEST_F(MessageQueueTest, cancelMessage) {
+    struct DummyHandler : MessageHandler {
+        bool wasCalled = false;
+        void handleMessage(const Message&) override {
+            wasCalled = true;
+        }
+    };
+    sp<DummyHandler> handler = sp<DummyHandler>::make();
+    mEventQueue.postMessageDelayed(handler, 1000000 /* 1 ms */);
+    mEventQueue.cancelMessage(handler);
+    std::this_thread::sleep_for(5ms);
+    mEventQueue.pump();
+    EXPECT_FALSE(handler->wasCalled);
 }
 
 } // namespace

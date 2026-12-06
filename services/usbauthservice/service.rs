@@ -193,10 +193,13 @@ impl IUsbAuthManager for UsbAuthServiceImpl {
 mod tests {
     use super::*;
     use crate::device_info::UsbDeviceInfoWithState;
+    use crate::manager::IoAction;
     use std::collections::HashMap;
     use std::default::Default;
     use std::fs;
+    use std::path::Path;
     use tempfile::tempdir;
+    use tokio::sync::mpsc;
     use ueventd::mock_sysfs::{MockSysfs, SysfsFile};
 
     fn create_test_device(syspath: &str) -> UsbAuthDeviceInfo {
@@ -256,20 +259,15 @@ mod tests {
     }
 
     // A test helper to create the service.
-    fn create_test_service() -> (UsbAuthServiceImpl, Arc<Mutex<UsbDeviceAuthManager>>) {
+    fn create_test_service(
+        sys: &Path,
+        etc: &Path,
+        proc: &Path,
+    ) -> (UsbAuthServiceImpl, Arc<Mutex<UsbDeviceAuthManager>>) {
         init_logger();
-        let mock_sys = create_mock_sysfs_for_init();
-        let mock_etc = tempdir().unwrap();
-        let mock_proc = tempdir().unwrap();
+        let (tx, _) = mpsc::channel::<IoAction>(10);
         let device_manager = Arc::new(Mutex::new(
-            UsbDeviceAuthManager::with_paths(
-                mock_sys.path(),
-                mock_etc.path(),
-                mock_proc.path(),
-                false,
-                false,
-            )
-            .unwrap(),
+            UsbDeviceAuthManager::with_paths(sys, etc, proc, false, false, false, tx).unwrap(),
         ));
         let service = UsbAuthServiceImpl { device_manager: device_manager.clone() };
         (service, device_manager)
@@ -277,7 +275,11 @@ mod tests {
 
     #[test]
     fn test_set_system_state() {
-        let (service, device_manager) = create_test_service();
+        let mock_sys = create_mock_sysfs_for_init();
+        let mock_etc = tempdir().unwrap();
+        let mock_proc = tempdir().unwrap();
+        let (service, device_manager) =
+            create_test_service(mock_sys.path(), mock_etc.path(), mock_proc.path());
         service.setSystemState(UsbAuthorizationSystemState::SCREEN_LOCKED).unwrap();
         let manager = device_manager.lock().unwrap();
         assert_eq!(*manager.system_state(), UsbAuthorizationSystemState::SCREEN_LOCKED);
@@ -295,17 +297,8 @@ mod tests {
         // Ask for everything in SCREEN_UNLOCKED state
         fs::write(&policy_file, "ask when LoggedIn").unwrap();
 
-        let device_manager = Arc::new(Mutex::new(
-            UsbDeviceAuthManager::with_paths(
-                mock_sys.path(),
-                mock_etc.path(),
-                mock_proc.path(),
-                false,
-                false,
-            )
-            .unwrap(),
-        ));
-        let service = UsbAuthServiceImpl { device_manager: device_manager.clone() };
+        let (service, device_manager) =
+            create_test_service(mock_sys.path(), mock_etc.path(), mock_proc.path());
 
         let device_syspath = mock_sys.path().join("ask_device").display().to_string();
         let device_info = create_test_device(&device_syspath);

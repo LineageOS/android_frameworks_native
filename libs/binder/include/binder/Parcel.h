@@ -17,10 +17,12 @@
 #pragma once
 
 #include <array>
+#include <iosfwd>
 #include <limits>
 #include <map> // for legacy reasons
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -195,6 +197,7 @@ public:
     LIBBINDER_EXPORTED status_t writeByte(int8_t val);
 
     // Take a UTF8 encoded string, convert to UTF16, write it to the parcel.
+    LIBBINDER_EXPORTED status_t writeUtf8AsUtf16(std::string_view sv);
     LIBBINDER_EXPORTED status_t writeUtf8AsUtf16(const std::string& str);
     LIBBINDER_EXPORTED status_t writeUtf8AsUtf16(const std::optional<std::string>& str);
     LIBBINDER_EXPORTED status_t writeUtf8AsUtf16(const std::unique_ptr<std::string>& str)
@@ -649,7 +652,7 @@ public:
     // uid.
     LIBBINDER_EXPORTED uid_t readCallingWorkSourceUid() const;
 
-    LIBBINDER_EXPORTED void print(std::ostream& to, uint32_t flags = 0) const;
+    LIBBINDER_EXPORTED std::string toString() const;
 
     // This API is to quickly become a view of another Parcel, so that we can also
     // test 'owner' paths quickly. It's extremely dangerous to use this API in
@@ -1018,9 +1021,7 @@ private:
         return writeString16(t);
     }
 
-    status_t writeData(const std::string& t) {
-        return writeUtf8AsUtf16(t);
-    }
+    status_t writeData(const std::string& t) { return writeUtf8AsUtf16(std::string_view(t)); }
 
     status_t writeData(const binder::unique_fd& t) { return writeUniqueFileDescriptor(t); }
 
@@ -1409,21 +1410,8 @@ private:
             // same order as `mObjectPositions`.
             std::vector<std::variant<binder::unique_fd, binder::borrowed_fd>> mFds;
 
-            // Any binder written to a Parcel is automatically acquired. However, when
-            // you receive a binder, you have to acquire it.
-            //
-            // Before RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS:
-            // - binders are acquired the first time they are read
-            // - there may be leaks if an error happens before they are acquired
-            //
-            // After RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS
-            // - binders are acquired in rpcSetDataReference
-            //
-            // In either case, the first time a binder object is read, it is acquired
-            // into this list, and after that point, it is pulled from this list.
-            //
-            // object position -> binder
-            mutable std::map<uint32_t, sp<IBinder>> mAcquiredEnteringBinders;
+            // All the binders in the Parcel. Indexed by object position.
+            mutable std::map<uint32_t, sp<IBinder>> mBinders;
         };
         const Impl& maybeMakeImpl() const {
             if (mImpl == nullptr) {
@@ -1748,9 +1736,12 @@ status_t Parcel::readNullableStrongBinder(sp<T>* val) const {
 
 // ---------------------------------------------------------------------------
 
-inline std::ostream& operator<<(std::ostream& to, const Parcel& parcel) {
-    parcel.print(to);
-    return to;
+template <typename Stream,
+          typename = std::enable_if_t<std::is_same_v<Stream, ::std::stringstream> ||
+                                      std::is_same_v<Stream, ::std::ostream>>>
+Stream& operator<<(Stream& os, const Parcel& parcel) {
+    os << parcel.toString();
+    return os;
 }
 
 } // namespace android

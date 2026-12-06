@@ -1768,6 +1768,28 @@ TEST_F(LayerHistoryIntegrationTest, updatingGeometryUpdatesWeight) {
     EXPECT_GT(startingWeight, summary[0].weight);
 }
 
+TEST_F(LayerHistoryIntegrationTest, largeLayerBoundsWeightCalculation) {
+    createLegacyAndFrontedEndLayer(1);
+    nsecs_t time = systemTime();
+    updateLayerSnapshotsAndLayerHistory(time);
+
+    // Large texture/bounds that would overflow signed 32-bit int multiplication
+    setBuffer(1,
+              std::make_shared<
+                      renderengine::mock::FakeExternalTexture>(50000U /*width*/, 50000U /*height*/,
+                                                               1, HAL_PIXEL_FORMAT_RGBA_8888,
+                                                               GRALLOC_USAGE_PROTECTED /*usage*/));
+    mFlinger.setLayerHistoryDisplaySize(ui::Size(1000, 2000));
+    updateLayerSnapshotsAndLayerHistory(time);
+
+    auto summary = summarizeLayerHistory(time);
+    ASSERT_EQ(1u, summary.size());
+    EXPECT_EQ(LayerHistory::LayerVoteType::Max, summary[0].vote);
+    EXPECT_EQ(1u, activeLayerCount());
+    EXPECT_GE(summary[0].weight, 0.0f);
+    EXPECT_FLOAT_EQ(1.0f, summary[0].weight);
+}
+
 class LayerHistoryIntegrationTestParameterized
       : public LayerHistoryIntegrationTest,
         public testing::WithParamInterface<std::chrono::nanoseconds> {};

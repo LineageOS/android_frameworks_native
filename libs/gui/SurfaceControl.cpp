@@ -86,9 +86,15 @@ SurfaceControl::~SurfaceControl()
 }
 
 void SurfaceControl::disconnect() {
-    if (getIGraphicBufferProducer() != nullptr) {
-        getIGraphicBufferProducer()->disconnect(
-                BufferQueueCore::CURRENTLY_CONNECTED_API);
+    sp<IGraphicBufferProducer> gbp;
+    {
+        Mutex::Autolock _l(mLock);
+        if (mBbq != nullptr) {
+            gbp = mBbq->getIGraphicBufferProducer();
+        }
+    }
+    if (gbp != nullptr) {
+        gbp->disconnect(BufferQueueCore::CURRENTLY_CONNECTED_API);
     }
 }
 
@@ -124,21 +130,18 @@ status_t SurfaceControl::validate() const
     return NO_ERROR;
 }
 
-status_t SurfaceControl::writeSurfaceToParcel(
-        const sp<SurfaceControl>& control, Parcel* parcel)
-{
+status_t SurfaceControl::writeSurfaceToParcel(const sp<SurfaceControl>& control, Parcel* parcel) {
     sp<IGraphicBufferProducer> bp;
     if (control != nullptr) {
-        bp = control->getIGraphicBufferProducer();
+        bp = control->getSurface()->getIGraphicBufferProducer();
     }
     return parcel->writeStrongBinder(IInterface::asBinder(bp));
 }
 
-sp<Surface> SurfaceControl::generateSurfaceLocked()
-{
+sp<Surface> SurfaceControl::generateSurfaceLocked() {
     uint32_t ignore;
-    auto flags = mCreateFlags & (ISurfaceComposerClient::eCursorWindow |
-                                 ISurfaceComposerClient::eOpaque);
+    auto flags = mCreateFlags &
+            (ISurfaceComposerClient::eCursorWindow | ISurfaceComposerClient::eOpaque);
     mBbqChild = mClient->createSurface(String8::format("[BBQ] %s", mName.c_str()), 0, 0, mFormat,
                                        flags, mHandle, {}, &ignore);
     mBbq = sp<BLASTBufferQueue>::make("[BBQ] " + mName, /* updateDestinationFrame */ true);
@@ -216,16 +219,16 @@ Choreographer* SurfaceControl::getChoreographer() {
     return mChoreographer.get();
 }
 
-sp<IGraphicBufferProducer> SurfaceControl::getIGraphicBufferProducer()
-{
+#if !COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_SURFACECONTROL)
+sp<IGraphicBufferProducer> SurfaceControl::getIGraphicBufferProducer() {
     getSurface();
     Mutex::Autolock _l(mLock);
 
     return mBbq->getIGraphicBufferProducer();
 }
+#endif
 
-sp<SurfaceComposerClient> SurfaceControl::getClient() const
-{
+sp<SurfaceComposerClient> SurfaceControl::getClient() const {
     return mClient;
 }
 

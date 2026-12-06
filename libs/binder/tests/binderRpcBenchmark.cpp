@@ -221,7 +221,7 @@ void BM_repeatTwoPageString(benchmark::State& state) {
     while (state.KeepRunning()) {
         std::string out;
         Status ret = iface->repeatString(str, &out);
-        CHECK(ret.isOk()) << ret;
+        CHECK(ret.isOk()) << ret.toString8().c_str();
     }
 
     SetLabel(state);
@@ -241,7 +241,7 @@ void BM_throughputForTransportAndBytes(benchmark::State& state) {
     while (state.KeepRunning()) {
         std::vector<uint8_t> out;
         Status ret = iface->repeatBytes(bytes, &out);
-        CHECK(ret.isOk()) << ret;
+        CHECK(ret.isOk()) << ret.toString8().c_str();
     }
 
     SetLabel(state);
@@ -263,7 +263,7 @@ void BM_collectProxies(benchmark::State& state) {
 
         for (size_t i = 0; i < kNumIters; i++) {
             Status ret = iface->gimmeBinder(&out[i]);
-            CHECK(ret.isOk()) << ret;
+            CHECK(ret.isOk()) << ret.toString8().c_str();
         }
 
         out.clear();
@@ -294,7 +294,7 @@ void BM_repeatBinder(benchmark::State& state) {
 
         sp<IBinder> out;
         Status ret = iface->repeatBinder(binder, &out);
-        CHECK(ret.isOk()) << ret;
+        CHECK(ret.isOk()) << ret.toString8().c_str();
     }
 
     SetLabel(state);

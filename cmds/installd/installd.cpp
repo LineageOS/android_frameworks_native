@@ -30,44 +30,11 @@
 #include <private/android_filesystem_config.h>
 
 #include "InstalldNativeService.h"
-#include "dexopt.h"
 #include "globals.h"
-#include "installd_constants.h"
-#include "installd_deps.h"  // Need to fill in requirements of commands.
 #include "utils.h"
 
 namespace android {
 namespace installd {
-
-// Check that installd-deps sizes match cutils sizes.
-static_assert(kPropertyKeyMax == PROPERTY_KEY_MAX, "Size mismatch.");
-static_assert(kPropertyValueMax == PROPERTY_VALUE_MAX, "Size mismatch.");
-
-////////////////////////
-// Plug-in functions. //
-////////////////////////
-
-int get_property(const char *key, char *value, const char *default_value) {
-    return property_get(key, value, default_value);
-}
-
-bool calculate_oat_file_path(char path[PKG_PATH_MAX], const char *oat_dir, const char *apk_path,
-        const char *instruction_set) {
-    return calculate_oat_file_path_default(path, oat_dir, apk_path, instruction_set);
-}
-
-bool calculate_odex_file_path(char path[PKG_PATH_MAX], const char *apk_path,
-        const char *instruction_set) {
-    return calculate_odex_file_path_default(path, apk_path, instruction_set);
-}
-
-bool create_cache_path(char path[PKG_PATH_MAX], const char *src, const char *instruction_set) {
-    return create_cache_path_default(path, src, instruction_set);
-}
-
-bool force_compile_without_image() {
-    return false;
-}
 
 static bool initialize_globals() {
     return init_globals_from_data_and_root();

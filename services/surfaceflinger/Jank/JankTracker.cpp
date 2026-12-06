@@ -59,6 +59,25 @@ void JankTracker::removeJankListener(int32_t layerId, sp<IBinder> listener, int6
             }});
 }
 
+bool JankTracker::isCollectingJankData(int32_t layerId) {
+    if (sCollectAllJankDataForTesting) {
+        return true;
+    }
+
+    if (sListenerCount == 0) {
+        return false;
+    }
+
+    JankTracker& tracker = getInstance();
+    if (tracker.mLock.try_lock()) {
+        bool hasListener = tracker.mJankListeners.contains(layerId);
+        tracker.mLock.unlock();
+        return hasListener;
+    }
+
+    return true;
+}
+
 void JankTracker::onJankData(int32_t layerId, gui::JankData data) {
     if (sListenerCount == 0) {
         return;
@@ -77,8 +96,8 @@ void JankTracker::onJankData(int32_t layerId, gui::JankData data) {
                 }
 
                 tracker.mJankDataLock.lock();
-                tracker.mJankData.emplace(layerId, data);
-                size_t count = tracker.mJankData.count(layerId);
+                tracker.mJankData[layerId].emplace_back(std::move(data));
+                size_t count = tracker.mJankData[layerId].size();
                 tracker.mJankDataLock.unlock();
 
                 if (count >= kJankDataBatchSize && !sCollectAllJankDataForTesting) {
@@ -134,11 +153,11 @@ void JankTracker::doFlushJankData(int32_t layerId) {
 }
 
 void JankTracker::markJankListenerForRemovalLocked(int32_t layerId, sp<IBinder> listener,
-                                                   int64_t afterVysnc) {
+                                                   int64_t afterVsync) {
     auto range = mJankListeners.equal_range(layerId);
     for (auto it = range.first; it != range.second; it++) {
         if (it->second.mListener == listener) {
-            it->second.mRemoveAfter = std::max(static_cast<int64_t>(0), afterVysnc);
+            it->second.mRemoveAfter = std::max(static_cast<int64_t>(0), afterVsync);
             return;
         }
     }
@@ -148,11 +167,13 @@ int64_t JankTracker::transferAvailableJankData(int32_t layerId,
                                                std::vector<gui::JankData>& outJankData) {
     const std::lock_guard<std::mutex> _l(mJankDataLock);
     int64_t maxVsync = 0;
-    auto range = mJankData.equal_range(layerId);
-    for (auto it = range.first; it != range.second;) {
-        maxVsync = std::max(it->second.frameVsyncId, maxVsync);
-        outJankData.emplace_back(std::move(it->second));
-        it = mJankData.erase(it);
+    auto it = mJankData.find(layerId);
+    if (it != mJankData.end()) {
+        for (auto& jankData : it->second) {
+            maxVsync = std::max(jankData.frameVsyncId, maxVsync);
+            outJankData.emplace_back(std::move(jankData));
+        }
+        mJankData.erase(it);
     }
     return maxVsync;
 }
@@ -186,12 +207,11 @@ std::vector<gui::JankData> JankTracker::getCollectedJankDataForTesting(int32_t l
     JankTracker& tracker = getInstance();
     const std::lock_guard<std::mutex> _l(tracker.mJankDataLock);
 
-    auto range = tracker.mJankData.equal_range(layerId);
     std::vector<gui::JankData> result;
-    std::transform(range.first, range.second, std::back_inserter(result),
-                   [](std::pair<int32_t, gui::JankData> layerIdToJankData) {
-                       return layerIdToJankData.second;
-                   });
+    auto it = tracker.mJankData.find(layerId);
+    if (it != tracker.mJankData.end()) {
+        result = it->second;
+    }
 
     return result;
 }
@@ -205,6 +225,23 @@ void JankTracker::clearAndStopCollectingAllJankDataForTesting() {
     JankTracker& tracker = getInstance();
     const std::lock_guard<std::mutex> _l(tracker.mJankDataLock);
     tracker.mJankData.clear();
+}
+
+void JankTracker::resetForTesting() {
+    BackgroundExecutor::getLowPriorityInstance().flushQueue();
+
+    sCollectAllJankDataForTesting = false;
+
+    JankTracker& tracker = getInstance();
+    {
+        const std::lock_guard<std::mutex> _l(tracker.mLock);
+        tracker.mJankListeners.clear();
+        sListenerCount = 0;
+    }
+    {
+        const std::lock_guard<std::mutex> _l(tracker.mJankDataLock);
+        tracker.mJankData.clear();
+    }
 }
 
 } // namespace android

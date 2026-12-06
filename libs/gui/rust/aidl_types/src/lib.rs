@@ -15,16 +15,22 @@
 //! Rust wrapper for libgui AIDL types.
 
 use binder::{
+    StatusCode,
     binder_impl::{BorrowedParcel, UnstructuredParcelable},
     impl_deserialize_for_unstructured_parcelable, impl_serialize_for_unstructured_parcelable,
-    StatusCode,
 };
 
 macro_rules! stub_unstructured_parcelable {
     ($name:ident) => {
         /// Unimplemented stub parcelable.
-        #[derive(Debug, Default)]
-        pub struct $name(());
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub struct $name(std::num::NonZeroI32);
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self(std::num::NonZeroI32::new(1).unwrap())
+            }
+        }
 
         impl UnstructuredParcelable for $name {
             fn write_to_parcel(&self, _parcel: &mut BorrowedParcel) -> Result<(), StatusCode> {
@@ -47,8 +53,8 @@ stub_unstructured_parcelable!(LayerDebugInfo);
 stub_unstructured_parcelable!(LayerMetadata);
 stub_unstructured_parcelable!(ParcelableVsyncEventData);
 stub_unstructured_parcelable!(ScreenCaptureResults);
+stub_unstructured_parcelable!(SurfaceControl);
+stub_unstructured_parcelable!(SurfaceControlTransaction);
 stub_unstructured_parcelable!(VsyncEventData);
 stub_unstructured_parcelable!(WindowInfo);
-stub_unstructured_parcelable!(WindowInfosUpdate);
-stub_unstructured_parcelable!(GraphicBuffersRegisterInfo);
-stub_unstructured_parcelable!(GraphicBuffersUnregisterInfo);
+stub_unstructured_parcelable!(OoprTransaction);

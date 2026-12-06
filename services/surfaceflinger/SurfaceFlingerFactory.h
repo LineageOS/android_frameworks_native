@@ -47,6 +47,10 @@ namespace compositionengine {
 class CompositionEngine;
 } // namespace compositionengine
 
+namespace gui {
+struct Pid;
+}
+
 namespace scheduler {
 class FrameTimeline;
 class VsyncConfiguration;
@@ -76,7 +80,7 @@ public:
     virtual sp<LayerFE> createLayerFE(const std::string& layerName, const Layer* owner) = 0;
     virtual std::unique_ptr<FrameTracer> createFrameTracer() = 0;
     virtual std::unique_ptr<scheduler::FrameTimeline> createFrameTimeline(
-            std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid) = 0;
+            std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid) = 0;
 
 protected:
     ~Factory() = default;

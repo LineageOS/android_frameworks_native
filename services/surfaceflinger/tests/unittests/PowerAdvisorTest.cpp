@@ -55,12 +55,40 @@ public:
     void setTimingTestingMode(bool testinMode);
     void allowReportActualToAcquireMutex();
     bool sessionExists();
+    bool sessionManagerExists();
     ftl::Flags<Workload> getCommittedWorkload() const;
     ftl::Flags<Workload> getQueuedWorkload() const;
     int64_t toNanos(Duration d);
 
+    void recreatePowerAdvisorWithMock(std::chrono::milliseconds timeout,
+                                      std::function<void()> disableExpensiveFn) {
+        mPowerAdvisor = std::make_unique<impl::PowerAdvisor>(
+                std::move(disableExpensiveFn), [](int32_t) { return -1; }, timeout);
+        mPowerAdvisor->mPowerHal = std::make_unique<NiceMock<MockPowerHalController>>();
+        mMockPowerHalController =
+                reinterpret_cast<MockPowerHalController*>(mPowerAdvisor->mPowerHal.get());
+        ON_CALL(*mMockPowerHalController, getHintSessionPreferredRate)
+                .WillByDefault(Return(
+                        ByMove(HalResult<int64_t>::fromStatus(ndk::ScopedAStatus::ok(), 16000))));
+        ON_CALL(*mMockPowerHalController, getSessionChannel)
+                .WillByDefault(Return(ByMove(
+                        HalResult<ChannelConfig>::fromStatus(ndk::ScopedAStatus::fromExceptionCode(
+                                                                     EX_UNSUPPORTED_OPERATION),
+                                                             {}))));
+        ON_CALL(*mMockPowerHalController, setBoost)
+                .WillByDefault([]() { return HalResult<void>::ok(); });
+    }
+
+    bool hasScreenUpdateTimer() const {
+        return static_cast<impl::PowerAdvisor*>(mPowerAdvisor.get())
+                ->mScreenUpdateTimer.has_value();
+    }
+
+    void setLastScreenUpdatedTime(nsecs_t time) {
+        static_cast<impl::PowerAdvisor*>(mPowerAdvisor.get())->mLastScreenUpdatedTime = time;
+    }
+
     struct GpuTestConfig {
-        bool adpfGpuFlagOn;
         Duration frame1GpuFenceDuration;
         Duration frame2GpuFenceDuration;
         Duration vsyncPeriod;
@@ -75,6 +103,9 @@ public:
 
     void testGpuScenario(GpuTestConfig& config, WorkDuration& ret);
 
+    size_t getDisplayTimingDataSize() const;
+    bool displayTimingDataContains(DisplayId displayId) const;
+
 protected:
     std::unique_ptr<PowerAdvisor> mPowerAdvisor;
     MockPowerHalController* mMockPowerHalController;
@@ -85,6 +116,8 @@ protected:
     uint32_t mWriteFlagBitmask = 2;
     uint32_t mReadFlagBitmask = 1;
     int64_t mSessionId = 123;
+    hal::SupportInfo mSupportInfo;
+    std::unique_ptr<TestFlagSetter> mTimelineApiFlagSetter;
 };
 
 bool PowerAdvisorTest::sessionExists() {
@@ -92,23 +125,62 @@ bool PowerAdvisorTest::sessionExists() {
     return mPowerAdvisor->mHintSession != nullptr;
 }
 
+bool PowerAdvisorTest::sessionManagerExists() {
+    auto impl = static_cast<impl::PowerAdvisor*>(mPowerAdvisor.get());
+    if (impl->mSessionManagerInitThread.joinable()) {
+        impl->mSessionManagerInitThread.join();
+    }
+    std::lock_guard<std::mutex> lock(impl->mSessionManagerMutex);
+    return impl->mSessionManager != nullptr;
+}
+
 int64_t PowerAdvisorTest::toNanos(Duration d) {
     return std::chrono::nanoseconds(d).count();
 }
 
+constexpr int64_t kAllFlagsEnabled = static_cast<int64_t>(0xffffffffffffffff);
+
 void PowerAdvisorTest::SetUp() {
-    mPowerAdvisor = std::make_unique<impl::PowerAdvisor>([]() {}, 80ms);
+    mTimelineApiFlagSetter =
+            std::make_unique<TestFlagSetter>(static_cast<bool (*)()>(
+                                                     com::android::graphics::surfaceflinger::flags::
+                                                             adpf_timeline_api),
+                                             static_cast<void (*)(bool)>(
+                                                     com::android::graphics::surfaceflinger::flags::
+                                                             adpf_timeline_api),
+                                             false);
+    mPowerAdvisor = std::make_unique<impl::PowerAdvisor>([]() {}, [](int32_t) { return -1; }, 80ms);
     mPowerAdvisor->mPowerHal = std::make_unique<NiceMock<MockPowerHalController>>();
     mMockPowerHalController =
             reinterpret_cast<MockPowerHalController*>(mPowerAdvisor->mPowerHal.get());
     ON_CALL(*mMockPowerHalController, getHintSessionPreferredRate)
             .WillByDefault(Return(
                     ByMove(HalResult<int64_t>::fromStatus(ndk::ScopedAStatus::ok(), 16000))));
+    mSupportInfo = {
+            .usesSessions = true,
+            .boosts = kAllFlagsEnabled,
+            .modes = kAllFlagsEnabled,
+            .sessionHints = kAllFlagsEnabled,
+            .sessionModes = kAllFlagsEnabled,
+            .compositionData =
+                    {
+                            .isSupported = true,
+                            .disableGpuFences = false,
+                            .maxBatchSize = 1,
+                            .alwaysBatch = false,
+                    },
+    };
+    ON_CALL(*mMockPowerHalController, getSupportInfo)
+            .WillByDefault(
+                    Return(ByMove(HalResult<hal::SupportInfo>::fromStatus(ndk::ScopedAStatus::ok(),
+                                                                          mSupportInfo))));
     ON_CALL(*mMockPowerHalController, getSessionChannel)
             .WillByDefault(Return(ByMove(
                     HalResult<ChannelConfig>::fromStatus(ndk::ScopedAStatus::fromExceptionCode(
                                                                  EX_UNSUPPORTED_OPERATION),
                                                          {}))));
+    ON_CALL(*mMockPowerHalController, setBoost)
+            .WillByDefault([]() { return HalResult<void>::ok(); });
 }
 
 void PowerAdvisorTest::SetUpFmq(bool usesSharedEventFlag, bool isQueueFull) {
@@ -186,8 +258,6 @@ void PowerAdvisorTest::allowReportActualToAcquireMutex() {
 }
 
 void PowerAdvisorTest::testGpuScenario(GpuTestConfig& config, WorkDuration& ret) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::adpf_gpu_sf,
-                      config.adpfGpuFlagOn);
     mPowerAdvisor->onBootFinished();
     bool expectsFmqSuccess = config.usesSharedFmqFlag && !config.fmqFull;
     if (config.usesFmq) {
@@ -242,9 +312,7 @@ void PowerAdvisorTest::testGpuScenario(GpuTestConfig& config, WorkDuration& ret)
 
     // report GPU
     mPowerAdvisor->setRequiresRenderEngine(display1, config.frame1RequiresRenderEngine);
-    if (config.adpfGpuFlagOn) {
-        mPowerAdvisor->setGpuStartTime(display1, startTime);
-    }
+    mPowerAdvisor->setGpuStartTime(display1, startTime);
     if (config.frame1GpuFenceDuration.count() == Fence::SIGNAL_TIME_PENDING) {
         mPowerAdvisor->setGpuFenceTime(display1,
                                        std::make_unique<FenceTime>(Fence::SIGNAL_TIME_PENDING));
@@ -265,9 +333,7 @@ void PowerAdvisorTest::testGpuScenario(GpuTestConfig& config, WorkDuration& ret)
 
     // report GPU
     mPowerAdvisor->setRequiresRenderEngine(display1, config.frame2RequiresRenderEngine);
-    if (config.adpfGpuFlagOn) {
-        mPowerAdvisor->setGpuStartTime(display1, startTime);
-    }
+    mPowerAdvisor->setGpuStartTime(display1, startTime);
     if (config.frame2GpuFenceDuration.count() == Fence::SIGNAL_TIME_PENDING) {
         mPowerAdvisor->setGpuFenceTime(display1,
                                        std::make_unique<FenceTime>(Fence::SIGNAL_TIME_PENDING));
@@ -324,6 +390,16 @@ ftl::Flags<Workload> PowerAdvisorTest::getCommittedWorkload() const {
 
 ftl::Flags<Workload> PowerAdvisorTest::getQueuedWorkload() const {
     return ftl::Flags<Workload>{mPowerAdvisor->mQueuedWorkload.load()};
+}
+
+size_t PowerAdvisorTest::getDisplayTimingDataSize() const {
+    std::scoped_lock lock{mPowerAdvisor->mDisplayTimingMutex};
+    return mPowerAdvisor->mDisplayTimingData.size();
+}
+
+bool PowerAdvisorTest::displayTimingDataContains(DisplayId displayId) const {
+    std::scoped_lock lock{mPowerAdvisor->mDisplayTimingMutex};
+    return mPowerAdvisor->mDisplayTimingData.contains(displayId);
 }
 
 namespace {
@@ -600,27 +676,7 @@ TEST_F(PowerAdvisorTest, legacyHintSessionCreationStillWorks) {
 
 TEST_F(PowerAdvisorTest, setGpuFenceTime_cpuThenGpuFrames) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = false,
             // faked buffer fence time for testing
-            .frame1GpuFenceDuration = 41ms,
-            .frame2GpuFenceDuration = 31ms,
-            .vsyncPeriod = 10ms,
-            .presentDuration = 2ms,
-            .postCompDuration = 8ms,
-            .frame1RequiresRenderEngine = false,
-            .frame2RequiresRenderEngine = true,
-    };
-    WorkDuration res;
-    testGpuScenario(config, res);
-    EXPECT_EQ(res.gpuDurationNanos, 0L);
-    EXPECT_EQ(res.cpuDurationNanos, 0L);
-    EXPECT_GE(res.durationNanos, toNanos(30ms + getErrorMargin()));
-    EXPECT_LE(res.durationNanos, toNanos(31ms + getErrorMargin()));
-}
-
-TEST_F(PowerAdvisorTest, setGpuFenceTime_cpuThenGpuFrames_flagOn) {
-    GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 40ms,
             .frame2GpuFenceDuration = 30ms,
             .vsyncPeriod = 10ms,
@@ -638,26 +694,6 @@ TEST_F(PowerAdvisorTest, setGpuFenceTime_cpuThenGpuFrames_flagOn) {
 
 TEST_F(PowerAdvisorTest, setGpuFenceTime_gpuThenCpuFrames) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = false,
-            // faked fence time for testing
-            .frame1GpuFenceDuration = 41ms,
-            .frame2GpuFenceDuration = 31ms,
-            .vsyncPeriod = 10ms,
-            .presentDuration = 2ms,
-            .postCompDuration = 8ms,
-            .frame1RequiresRenderEngine = true,
-            .frame2RequiresRenderEngine = false,
-    };
-    WorkDuration res;
-    testGpuScenario(config, res);
-    EXPECT_EQ(res.gpuDurationNanos, 0L);
-    EXPECT_EQ(res.cpuDurationNanos, 0L);
-    EXPECT_EQ(res.durationNanos, toNanos(10ms + getErrorMargin()));
-}
-
-TEST_F(PowerAdvisorTest, setGpuFenceTime_gpuThenCpuFrames_flagOn) {
-    GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 40ms,
             .frame2GpuFenceDuration = 30ms,
             .vsyncPeriod = 10ms,
@@ -675,28 +711,6 @@ TEST_F(PowerAdvisorTest, setGpuFenceTime_gpuThenCpuFrames_flagOn) {
 
 TEST_F(PowerAdvisorTest, setGpuFenceTime_twoSignaledGpuFrames) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = false,
-            // added a margin as a workaround since we set GPU start time at the time of fence set
-            // call
-            .frame1GpuFenceDuration = 31ms,
-            .frame2GpuFenceDuration = 51ms,
-            .vsyncPeriod = 10ms,
-            .presentDuration = 2ms,
-            .postCompDuration = 8ms,
-            .frame1RequiresRenderEngine = true,
-            .frame2RequiresRenderEngine = true,
-    };
-    WorkDuration res;
-    testGpuScenario(config, res);
-    EXPECT_EQ(res.gpuDurationNanos, 0L);
-    EXPECT_EQ(res.cpuDurationNanos, 0L);
-    EXPECT_GE(res.durationNanos, toNanos(50ms + getErrorMargin()));
-    EXPECT_LE(res.durationNanos, toNanos(51ms + getErrorMargin()));
-}
-
-TEST_F(PowerAdvisorTest, setGpuFenceTime_twoSignaledGpuFenceFrames_flagOn) {
-    GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 30ms,
             .frame2GpuFenceDuration = 50ms,
             .vsyncPeriod = 10ms,
@@ -714,26 +728,6 @@ TEST_F(PowerAdvisorTest, setGpuFenceTime_twoSignaledGpuFenceFrames_flagOn) {
 
 TEST_F(PowerAdvisorTest, setGpuFenceTime_UnsingaledGpuFenceFrameUsingPreviousFrame) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = false,
-            .frame1GpuFenceDuration = 31ms,
-            .frame2GpuFenceDuration = Duration::fromNs(Fence::SIGNAL_TIME_PENDING),
-            .vsyncPeriod = 10ms,
-            .presentDuration = 2ms,
-            .postCompDuration = 8ms,
-            .frame1RequiresRenderEngine = true,
-            .frame2RequiresRenderEngine = true,
-    };
-    WorkDuration res;
-    testGpuScenario(config, res);
-    EXPECT_EQ(res.gpuDurationNanos, 0L);
-    EXPECT_EQ(res.cpuDurationNanos, 0L);
-    EXPECT_GE(res.durationNanos, toNanos(29ms + getErrorMargin()));
-    EXPECT_LE(res.durationNanos, toNanos(31ms + getErrorMargin()));
-}
-
-TEST_F(PowerAdvisorTest, setGpuFenceTime_UnsingaledGpuFenceFrameUsingPreviousFrame_flagOn) {
-    GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 30ms,
             .frame2GpuFenceDuration = Duration::fromNs(Fence::SIGNAL_TIME_PENDING),
             .vsyncPeriod = 10ms,
@@ -751,7 +745,6 @@ TEST_F(PowerAdvisorTest, setGpuFenceTime_UnsingaledGpuFenceFrameUsingPreviousFra
 
 TEST_F(PowerAdvisorTest, fmq_sendTargetAndActualDuration) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 30ms,
             .frame2GpuFenceDuration = Duration::fromNs(Fence::SIGNAL_TIME_PENDING),
             .vsyncPeriod = 10ms,
@@ -771,7 +764,6 @@ TEST_F(PowerAdvisorTest, fmq_sendTargetAndActualDuration) {
 
 TEST_F(PowerAdvisorTest, fmq_sendTargetAndActualDuration_noSharedFlag) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 30ms,
             .frame2GpuFenceDuration = Duration::fromNs(Fence::SIGNAL_TIME_PENDING),
             .vsyncPeriod = 10ms,
@@ -790,8 +782,7 @@ TEST_F(PowerAdvisorTest, fmq_sendTargetAndActualDuration_noSharedFlag) {
 }
 
 TEST_F(PowerAdvisorTest, fmq_sendTargetAndActualDuration_queueFull) {
-    GpuTestConfig config{.adpfGpuFlagOn = true,
-                         .frame1GpuFenceDuration = 30ms,
+    GpuTestConfig config{.frame1GpuFenceDuration = 30ms,
                          .frame2GpuFenceDuration = Duration::fromNs(Fence::SIGNAL_TIME_PENDING),
                          .vsyncPeriod = 10ms,
                          .presentDuration = 22ms,
@@ -883,6 +874,57 @@ TEST_F(PowerAdvisorTest, trackCommittedWorkloads) {
     ASSERT_EQ(getCommittedWorkload(), Workload::VISIBLE_REGION | Workload::DISPLAY_CHANGES);
 }
 
+TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOn_throttlesBoostByTimestamp) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, true);
+    mPowerAdvisor->onBootFinished();
+    startPowerHintSession();
+
+    // First call: initial state (mLastScreenUpdatedTime == 0), should send hint
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(1)
+            .WillOnce(Return(testing::ByMove(HalResult<void>::ok())));
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+
+    // Second call (throttled): should NOT send hint
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(0);
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+
+    // Simulate idle gap >= 80ms by rewinding mLastScreenUpdatedTime
+    setLastScreenUpdatedTime(0);
+
+    // Third call (unthrottled after idle gap): should send hint again
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(1)
+            .WillOnce(Return(testing::ByMove(HalResult<void>::ok())));
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+}
+
+TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOff_throttlesBoost) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer,
+                      false);
+    recreatePowerAdvisorWithMock(80ms, []() {});
+    mPowerAdvisor->onBootFinished();
+    startPowerHintSession();
+
+    // First call: should send hint
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(1)
+            .WillOnce(Return(testing::ByMove(HalResult<void>::ok())));
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+
+    // Second call (throttled): should NOT send hint
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(0);
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+
+}
+
 TEST_F(PowerAdvisorTest, enablePowerHintSession_DisablesSession) {
     mPowerAdvisor->onBootFinished();
     mPowerAdvisor->enablePowerHintSession(false);
@@ -902,6 +944,102 @@ TEST_F(PowerAdvisorTest, reportActualWorkDuration_SkippedWhenDisabled) {
 
     // Trigger report
     mPowerAdvisor->reportActualWorkDuration();
+}
+
+TEST_F(PowerAdvisorTest, setDisplaysRemovesInactiveDisplays) {
+    DisplayId display1 = PhysicalDisplayId::fromPort(42u);
+    DisplayId display2 = PhysicalDisplayId::fromPort(43u);
+
+    ftl::SmallVector<DisplayId, 2> displays = {display1, display2};
+    mPowerAdvisor->setDisplays(displays);
+    mPowerAdvisor->setRequiresRenderEngine(display1, true);
+    mPowerAdvisor->setRequiresRenderEngine(display2, true);
+
+    ASSERT_EQ(getDisplayTimingDataSize(), 2uz);
+    ASSERT_TRUE(displayTimingDataContains(display1));
+    ASSERT_TRUE(displayTimingDataContains(display2));
+
+    displays.pop_back();
+    mPowerAdvisor->setDisplays(displays);
+
+    EXPECT_EQ(getDisplayTimingDataSize(), 1uz);
+    EXPECT_TRUE(displayTimingDataContains(display1));
+    EXPECT_FALSE(displayTimingDataContains(display2));
+}
+
+TEST_F(PowerAdvisorTest, setDisplaysRemovesInactiveDisplaysFromExpensiveRendering) {
+    DisplayId display1 = PhysicalDisplayId::fromPort(42u);
+    DisplayId display2 = PhysicalDisplayId::fromPort(43u);
+
+    ftl::SmallVector<DisplayId, 2> displays = {display1, display2};
+    mPowerAdvisor->setDisplays(displays);
+
+    EXPECT_CALL(*mMockPowerHalController, setMode(hal::Mode::EXPENSIVE_RENDERING, true))
+            .WillOnce(Return(HalResult<void>::ok()));
+    mPowerAdvisor->setExpensiveRenderingExpected(display2, true);
+    EXPECT_TRUE(mPowerAdvisor->isUsingExpensiveRendering());
+
+    displays.pop_back();
+    EXPECT_CALL(*mMockPowerHalController, setMode(hal::Mode::EXPENSIVE_RENDERING, false))
+            .WillOnce(Return(HalResult<void>::ok()));
+    mPowerAdvisor->setDisplays(displays);
+    EXPECT_FALSE(mPowerAdvisor->isUsingExpensiveRendering());
+}
+
+TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOn) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, true);
+    mPowerAdvisor = std::make_unique<impl::PowerAdvisor>([]() {}, [](int32_t) { return -1; }, 80ms);
+    mPowerAdvisor->init();
+    EXPECT_FALSE(hasScreenUpdateTimer());
+}
+
+TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOff_TimeoutFires) {
+    SET_FLAG_FOR_TEST(
+            com::android::graphics::surfaceflinger::flags::main_thread_idle_timer,
+            false);
+
+    auto callbackPromise = std::make_shared<std::promise<void>>();
+    auto callbackFuture = callbackPromise->get_future();
+
+    auto fired = std::make_shared<std::atomic_bool>(false);
+
+    recreatePowerAdvisorWithMock(
+            20ms,
+            [callbackPromise, fired]() {
+                bool expected = false;
+                if (fired->compare_exchange_strong(expected, true)) {
+                    callbackPromise->set_value();
+                }
+            });
+
+    mPowerAdvisor->init();
+    mPowerAdvisor->onBootFinished();
+
+    // Expect setBoost to be called exactly once, proving the second notify
+    // call is throttled and mScreenUpdateTimer->reset() is never reached.
+    EXPECT_CALL(*mMockPowerHalController,
+                setBoost(hal::Boost::DISPLAY_UPDATE_IMMINENT, 0))
+            .Times(1)
+            .WillOnce([] { return HalResult<void>::ok(); });
+
+    // First call sets mSendUpdateImminent to false, calls setBoost, and starts the timer.
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+
+    // Second call updates mLastScreenUpdatedTime but DOES NOT reset the timer
+    // (verified by the setBoost call count).
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+
+    // Wait for the callback to fire
+    ASSERT_EQ(std::future_status::ready,
+              callbackFuture.wait_for(1s));
+
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHalController);
+}
+
+TEST_F(PowerAdvisorTest, testSessionManagerCreation) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::adpf_timeline_api, true);
+    mPowerAdvisor->onBootFinished();
+    ASSERT_TRUE(sessionManagerExists());
 }
 
 } // namespace

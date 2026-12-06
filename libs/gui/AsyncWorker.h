@@ -31,14 +31,28 @@ public:
 
     void post(std::function<void()> runnable);
 
-private:
-    std::thread mThread;
-    bool mDone GUARDED_BY(mMutex) = false;
-    std::deque<std::function<void()>> mRunnables GUARDED_BY(mMutex);
-    std::mutex mMutex;
-    std::condition_variable mCv;
+    /*
+     * Exits the worker without cancelling or synchronously flushing
+     * pending work. Care must be taken to avoid use-after-free races
+     * from any pending work.
+     */
+    void exitNoFlush();
 
-    void run();
-    void execute(std::deque<std::function<void()>>& runnables);
-    bool waitingDone() REQUIRES(mMutex);
+private:
+    struct AsyncWorkerState {
+        bool mDone GUARDED_BY(mMutex) = false;
+        std::deque<std::function<void()>> mRunnables GUARDED_BY(mMutex);
+        std::mutex mMutex;
+        std::condition_variable mCv;
+
+        bool waitingDone() REQUIRES(mMutex);
+    };
+
+    std::thread mThread;
+    std::shared_ptr<AsyncWorkerState> mState;
+
+    static void run(std::shared_ptr<AsyncWorkerState> state);
+    static void execute(std::deque<std::function<void()>>& runnables);
+
+    void signalWorkerDone();
 };

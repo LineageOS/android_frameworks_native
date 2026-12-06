@@ -39,7 +39,7 @@ namespace android {
 class FakeEventHub : public EventHubInterface {
     struct KeyInfo {
         int32_t keyCode;
-        uint32_t flags;
+        ftl::Flags<PolicyFlag> flags;
     };
 
     struct SensorInfo {
@@ -70,6 +70,7 @@ class FakeEventHub : public EventHubInterface {
         std::optional<RawLayoutInfo> layoutInfo;
         std::string sysfsRootPath;
         std::unordered_map<int32_t, std::vector<int32_t>> mtSlotValues;
+        std::optional<int64_t> fakeKernelWakeupEventCount;
 
         status_t enable() {
             enabled = true;
@@ -134,7 +135,7 @@ public:
     void setSwitchState(RawDeviceId deviceId, int32_t switchCode, int32_t state);
 
     void addKey(RawDeviceId deviceId, int32_t scanCode, int32_t usageCode, int32_t keyCode,
-                uint32_t flags);
+                ftl::Flags<PolicyFlag> flags);
     void addKeyCodeMapping(RawDeviceId deviceId, int32_t fromKeyCode, int32_t toKeyCode);
     void setKeyRemapping(RawDeviceId deviceId,
                          const std::unordered_map<int32_t, int32_t>& keyRemapping);
@@ -167,6 +168,10 @@ public:
                                                        size_t slotCount) const override;
     bool setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) override;
     bool fakeReadKernelWakeup(RawDeviceId deviceId) const;
+
+    // Populate the fake wakeup event_count.
+    void setFakeKernelWakeupEventCount(RawDeviceId deviceId, int64_t count);
+    std::optional<int64_t> getKernelWakeupEventCount(RawDeviceId deviceId) const override;
 
 private:
     Device* getDevice(RawDeviceId deviceId) const;
@@ -212,6 +217,10 @@ private:
     void vibrate(RawDeviceId, const VibrationElement&) override {}
     void cancelVibrate(RawDeviceId) override {}
     std::vector<int32_t> getVibratorIds(RawDeviceId deviceId) const override;
+    std::optional<int32_t> registerHapticWaveform(RawDeviceId deviceId, int32_t hidUsage,
+                                                  uint16_t intensity) override {
+        return std::nullopt;
+    }
 
     std::optional<int32_t> getBatteryCapacity(RawDeviceId, int32_t) const override;
     std::optional<int32_t> getBatteryStatus(RawDeviceId, int32_t) const override;
@@ -234,7 +243,6 @@ private:
                           const std::unordered_map<int32_t, int32_t>& axisRemapping) override {}
     void dump(std::string&) const override {}
     void monitor() const override {}
-    void requestReopenDevices() override {}
     void wake() override {}
 };
 

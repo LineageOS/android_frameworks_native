@@ -106,14 +106,14 @@ void TransactionCallbackInvoker::addCallbackHandle(CallbackHandle&& handle) {
                                       handle.compositorTiming, handle.refreshStartTime,
                                       handle.dequeueReadyTime);
     if (FlagManager::getInstance().fence_handling()) {
+        transactionStats.surfaceStats.emplace_back(surfaceControl, handle.acquireTimeOrFence,
+                                                   Fence::NO_FENCE, handle.transformHint,
+                                                   handle.currentMaxAcquiredBufferCount,
+                                                   handle.cornerRadii, eventStats,
+                                                   handle.previousReleaseCallbackId);
         if (handle.previousReleaseCallbackId != ReleaseCallbackId::INVALID_ID) {
-            transactionStats.surfaceStats.emplace_back(surfaceControl, handle.acquireTimeOrFence,
-                                                       Fence::NO_FENCE, handle.transformHint,
-                                                       handle.currentMaxAcquiredBufferCount,
-                                                       handle.cornerRadii, eventStats,
-                                                       handle.previousReleaseCallbackId);
             mReleaseIdToFenceMerger.try_emplace(handle.previousReleaseCallbackId,
-                                                 std::move(handle.fenceMerger));
+                                                std::move(handle.fenceMerger));
             if (handle.bufferReleaseChannel) {
                 mBufferReleases.emplace_back(std::move(handle.name),
                                              std::move(handle.bufferReleaseChannel),
@@ -124,6 +124,10 @@ void TransactionCallbackInvoker::addCallbackHandle(CallbackHandle&& handle) {
                                                      ? handle.previousBuffer
                                                      : std::weak_ptr<renderengine::ExternalTexture>());
             }
+        } else {
+            LOG_ALWAYS_FATAL_IF(handle.fenceMerger.hasFences(), "[%s] Dropping release fence. "
+                                "Valid fence found but previousReleaseCallbackId is invalid.",
+                                handle.name.c_str());
         }
     } else {
         sp<Fence> previousReleaseFence =
@@ -162,8 +166,8 @@ void TransactionCallbackInvoker::sendCallbacks(bool onCommitOnly) {
                 bufferRelease.callbackId, bufferRelease.fence,
                 bufferRelease.currentMaxAcquiredBufferCount);
             if (status != OK) {
-                ALOGE("[%s] writeReleaseFence failed. error %d (%s)",
-                      bufferRelease.layerName.c_str(), -status, strerror(-status));
+                ALOGE_AND_TRACE("[%s] writeReleaseFence failed. error %d (%s)",
+                                bufferRelease.layerName.c_str(), -status, strerror(-status));
             }
         }
         mBufferReleases.clear();
@@ -221,6 +225,13 @@ void TransactionCallbackInvoker::sendCallbacks(bool onCommitOnly) {
     if (FlagManager::getInstance().fence_handling()) {
         // Use a shared_ptr as FenceMerger is not copyable, but std::function requires the lambda
         // to be copyable.
+
+        if (listenerStatsToSend.empty()) {
+            mReleaseIdToFenceMerger.clear();
+            mBufferReleases.clear();
+            return;
+        }
+
         auto fenceMergers =
                 std::make_shared<ftl::SmallMap<ReleaseCallbackId, FenceMerger, 20>>(
                         std::move(mReleaseIdToFenceMerger));
@@ -259,8 +270,9 @@ void TransactionCallbackInvoker::sendCallbacks(bool onCommitOnly) {
                                     bufferRelease.callbackId, fence,
                                     bufferRelease.currentMaxAcquiredBufferCount);
                         if (status != OK) {
-                            ALOGE("[%s] writeReleaseFence failed. error %d (%s)",
-                                    bufferRelease.layerName.c_str(), -status, strerror(-status));
+                            ALOGE_AND_TRACE("[%s] writeReleaseFence failed. error %d (%s)",
+                                            bufferRelease.layerName.c_str(), -status,
+                                            strerror(-status));
                         }
                     }
 
@@ -272,6 +284,10 @@ void TransactionCallbackInvoker::sendCallbacks(bool onCommitOnly) {
                 mReleaseIdToFenceMerger.clear();
                 mBufferReleases.clear();
     } else {
+        if (listenerStatsToSend.empty()) {
+            return;
+        }
+
         BackgroundExecutor::getInstanceForTransaction().sendCallbacks(
                 {[listenerStatsToSend = std::move(listenerStatsToSend)]() {
                     SFTRACE_NAME("TransactionCallbackInvoker::sendCallbacks");

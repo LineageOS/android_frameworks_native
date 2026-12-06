@@ -14,16 +14,18 @@
  * limitations under the License.
  */
 
+#include <android/gui/WindowInfosUpdate.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <gui/WindowInfo.h>
-#include <gui/WindowInfosUpdate.h>
 #include <utils/StrongPointer.h>
 
+#include <flat_set>
 #include <memory>
 #include <vector>
 
 #include "FakeInputTracingBackend.h"
+#include "FakeWindows.h"
 #include "InputReaderTracer.h"
 #include "InputTracingBackendInterface.h"
 
@@ -31,53 +33,30 @@ using ::testing::Field;
 
 namespace android {
 
-class TestInputReaderTracer : public InputReaderTracer {
-public:
-    TestInputReaderTracer(std::shared_ptr<input_trace::InputTracingBackendInterface> backend,
-                          sp<gui::WindowInfosListener>& windowInfoListener,
-                          const std::vector<gui::WindowInfo>& initialWindowInfos)
-          : InputReaderTracer(
-                    backend,
-                    [&windowInfoListener,
-                     &initialWindowInfos](const sp<android::gui::WindowInfosListener>& listener) {
-                        windowInfoListener = listener;
-                        return initialWindowInfos;
-                    },
-                    [&windowInfoListener](const sp<android::gui::WindowInfosListener>& listener) {
-                        windowInfoListener = nullptr;
-                    }) {}
-};
-
 class InputReaderTracerTest : public testing::Test {
 protected:
     std::shared_ptr<input_trace::VerifyingTrace> mTrace;
     std::shared_ptr<input_trace::FakeInputTracingBackend> mBackend;
-    sp<gui::WindowInfosListener> mRegisteredWindowInfoListener;
+    // A non-secure window, to be added at the start of all tests. This checks that the code under
+    // test isn't just looking for the presence of any windows at all, without checking for them
+    // being secure.
     gui::WindowInfo mInitialWindow;
-    std::vector<gui::WindowInfo> mInjectedInitialWindowInfos;
-    std::unique_ptr<TestInputReaderTracer> mTracer;
+    std::unique_ptr<InputReaderTracer> mTracer;
 
     void SetUp() override {
         mTrace = std::make_shared<input_trace::VerifyingTrace>();
         mBackend = std::make_shared<input_trace::FakeInputTracingBackend>(mTrace);
-        // Add a window initially, to check that the code under test isn't just looking for the
-        // presence of any windows at all, without checking for them being secure.
+        mTracer = std::make_unique<InputReaderTracer>(mBackend);
         mInitialWindow.name = "Initial window";
-        mInjectedInitialWindowInfos.push_back(mInitialWindow);
-    }
-
-    void createTracer() {
-        mTracer = std::make_unique<TestInputReaderTracer>(mBackend, mRegisteredWindowInfoListener,
-                                                          mInjectedInitialWindowInfos);
     }
 };
 
 TEST_F(InputReaderTracerTest, InitialSecureWindowVisible) {
     gui::WindowInfo secureWindow;
     secureWindow.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
-    mInjectedInitialWindowInfos.push_back(secureWindow);
 
-    createTracer();
+    mTracer->onWindowInfosChanged(
+            createWindowInfosUpdate({mInitialWindow, secureWindow}, {}, 0, 0));
 
     mTracer->traceRawEvent({.when = 123});
 
@@ -89,7 +68,7 @@ TEST_F(InputReaderTracerTest, InitialSecureWindowVisible) {
 }
 
 TEST_F(InputReaderTracerTest, SecureWindowAppearsAfterInitialization) {
-    createTracer();
+    mTracer->onWindowInfosChanged(createWindowInfosUpdate({mInitialWindow}, {}, 0, 0));
     mTracer->traceRawEvent({.when = 123});
 
     mTrace->expectAllRawEventsAtTimestampToMatchMetadata(123,
@@ -99,7 +78,8 @@ TEST_F(InputReaderTracerTest, SecureWindowAppearsAfterInitialization) {
 
     gui::WindowInfo secureWindow;
     secureWindow.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
-    mRegisteredWindowInfoListener->onWindowInfosChanged({{mInitialWindow, secureWindow}, {}, 0, 0});
+    mTracer->onWindowInfosChanged(
+            createWindowInfosUpdate({mInitialWindow, secureWindow}, {}, 0, 0));
 
     mTracer->traceRawEvent({.when = 456});
 
@@ -111,7 +91,7 @@ TEST_F(InputReaderTracerTest, SecureWindowAppearsAfterInitialization) {
 }
 
 TEST_F(InputReaderTracerTest, IgnoresInvisibleOrNoInputChannelSecureWindows) {
-    createTracer();
+    mTracer->onWindowInfosChanged(createWindowInfosUpdate({mInitialWindow}, {}, 0, 0));
 
     gui::WindowInfo secureInvisibleWindow;
     secureInvisibleWindow.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
@@ -121,8 +101,9 @@ TEST_F(InputReaderTracerTest, IgnoresInvisibleOrNoInputChannelSecureWindows) {
     secureNoInputChannelWindow.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
     secureNoInputChannelWindow.inputConfig |= gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL;
 
-    mRegisteredWindowInfoListener->onWindowInfosChanged(
-            {{mInitialWindow, secureInvisibleWindow, secureNoInputChannelWindow}, {}, 0, 0});
+    mTracer->onWindowInfosChanged(createWindowInfosUpdate({mInitialWindow, secureInvisibleWindow,
+                                                           secureNoInputChannelWindow},
+                                                          {}, 0, 0));
 
     mTracer->traceRawEvent({.when = 123});
 
@@ -130,6 +111,74 @@ TEST_F(InputReaderTracerTest, IgnoresInvisibleOrNoInputChannelSecureWindows) {
                                                          Field(&input_trace::TracedEventMetadata::
                                                                        isSecure,
                                                                false));
+    mTrace->verifyExpectedEventsTraced();
+}
+
+TEST_F(InputReaderTracerTest, InitialImeConnectionActive) {
+    mTracer->setImeConnectionActive(true);
+    mTracer->traceRawEvent({.when = 123});
+
+    mTrace->expectAllRawEventsAtTimestampToMatchMetadata(123,
+                                                         Field(&input_trace::TracedEventMetadata::
+                                                                       isImeConnectionActive,
+                                                               true));
+    mTrace->verifyExpectedEventsTraced();
+}
+
+TEST_F(InputReaderTracerTest, ImeConnectionActiveChangesAfterInitialization) {
+    mTracer->traceRawEvent({.when = 123});
+
+    mTrace->expectAllRawEventsAtTimestampToMatchMetadata(123,
+                                                         Field(&input_trace::TracedEventMetadata::
+                                                                       isImeConnectionActive,
+                                                               false));
+
+    mTracer->setImeConnectionActive(true);
+    mTracer->traceRawEvent({.when = 456});
+
+    mTrace->expectAllRawEventsAtTimestampToMatchMetadata(456,
+                                                         Field(&input_trace::TracedEventMetadata::
+                                                                       isImeConnectionActive,
+                                                               true));
+
+    mTracer->setImeConnectionActive(false);
+    mTracer->traceRawEvent({.when = 789});
+
+    mTrace->expectAllRawEventsAtTimestampToMatchMetadata(789,
+                                                         Field(&input_trace::TracedEventMetadata::
+                                                                       isImeConnectionActive,
+                                                               false));
+    mTrace->verifyExpectedEventsTraced();
+}
+
+TEST_F(InputReaderTracerTest, PopulatesTargetsFromVisibleWindows) {
+    mInitialWindow.ownerUid = gui::Uid{1000};
+    gui::WindowInfo window1;
+    window1.ownerUid = gui::Uid{1001};
+    gui::WindowInfo window2;
+    window2.ownerUid = gui::Uid{1002};
+    // A non-visible window should be ignored
+    gui::WindowInfo invisibleWindow;
+    invisibleWindow.ownerUid = gui::Uid{1003};
+    invisibleWindow.inputConfig |= gui::WindowInfo::InputConfig::NOT_VISIBLE;
+    // A window with no input channel should be ignored
+    gui::WindowInfo noInputChannelWindow;
+    noInputChannelWindow.ownerUid = gui::Uid{1004};
+    noInputChannelWindow.inputConfig |= gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL;
+    mTracer->onWindowInfosChanged(createWindowInfosUpdate({mInitialWindow, window1, window2,
+                                                           invisibleWindow, noInputChannelWindow},
+                                                          /*displayInfos=*/{},
+                                                          /*vsyncId=*/0,
+                                                          /*timestamp=*/0));
+
+    mTracer->traceRawEvent({.when = 123});
+
+    std::flat_set<gui::Uid> expectedTargets = {gui::Uid{1000}, gui::Uid{1001}, gui::Uid{1002}};
+
+    mTrace->expectAllRawEventsAtTimestampToMatchMetadata(123,
+                                                         Field(&input_trace::TracedEventMetadata::
+                                                                       targets,
+                                                               expectedTargets));
     mTrace->verifyExpectedEventsTraced();
 }
 

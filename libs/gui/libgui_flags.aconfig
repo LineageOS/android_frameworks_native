@@ -10,14 +10,6 @@ flag {
 } # apply_picture_profiles
 
 flag {
-  name: "bq_consumer_attach_callback"
-  namespace: "core_graphics"
-  description: "Controls IProducerListener to have consumer side attach callback"
-  bug: "353202582"
-  is_fixed_read_only: true
-} # bq_consumer_attach_callback
-
-flag {
   name: "frametimestamps_previousrelease"
   namespace: "core_graphics"
   description: "Controls a fence fixup for timestamp apis"
@@ -47,14 +39,6 @@ flag {
   bug: "342197847"
   is_fixed_read_only: true
 } # wb_ring_buffer
-
-flag {
-  name: "wb_libcameraservice"
-  namespace: "core_graphics"
-  description: "Remove usage of IGBPs in the libcameraservice."
-  bug: "342197849"
-  is_fixed_read_only: true
-} # wb_libcameraservice
 
 flag {
   name: "wb_surfacetexture"
@@ -102,6 +86,16 @@ flag {
 }
 
 flag {
+  name: "remove_controlled_by_app_imagereader_only"
+  namespace: "core_graphics"
+  description: "Limited version of remove_controlled_by_app, only for ImageReader"
+  bug: "508615128"
+  metadata {
+      purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
   name: "bq_producer_backpressure_control"
   namespace: "core_graphics"
   description: "BufferQueueProducer API to control CPU throttling."
@@ -115,17 +109,6 @@ flag {
   description: "Support different present mode for Vulkan extensions. go/llvulkanp"
   bug: "435624004"
 } # consumer_present_modes
-
-flag {
-  name: "surface_texture_updateteximage_stop_early"
-  namespace: "core_graphics"
-  description: "SurfaceTexture should not cycle buffers when disconnected and UpdateTexImage is called, and it should always return INVALID_OPERATION."
-  bug: "452084143"
-  metadata {
-      purpose: PURPOSE_BUGFIX
-  }
-  is_fixed_read_only: true
-} # surface_texture_updateteximage_stop_early
 
 flag {
   name: "out_of_process_rendering"
@@ -144,15 +127,7 @@ flag {
   }
 }
 
-flag {
-  name: "composition_shaders"
-  namespace: "core_graphics"
-  description: "Enable composition shaders"
-  bug: "321775340"
-  metadata {
-      purpose: PURPOSE_BUGFIX
-  }
-}
+
 
 flag {
   name: "wb_aaos"
@@ -171,8 +146,55 @@ flag {
 } # wb_biometrics
 
 flag {
+  name: "wb_surfacecomposer"
+  namespace: "core_graphics"
+  description: "Remove usage of IGBPs in SurfaceControl and related classes."
+  bug: "470086291"
+  is_fixed_read_only: true
+} # wb_surfacecomposer
+
+flag {
+  name: "wb_surfacecontrol"
+  namespace: "core_graphics"
+  description: "Remove usage of IGBPs in SurfaceControl and related classes."
+  bug: "470086291"
+  is_fixed_read_only: true
+} # wb_surfacecomposer
+
+flag {
   name: "debug_gpu_present_times"
   namespace: "core_graphics"
   description: "Add traces for debugging GPU present times"
   bug: "450351988"
 } # debug_gpu_present_times
+
+flag {
+  name: "use_blast_buffer_queue_aidl"
+  namespace: "core_graphics"
+  description: "Use AIDL interface for BLASTBufferQueue calls in SurfaceView"
+  bug: "483131211"
+} # use_blast_buffer_queue_aidl
+
+flag {
+  name: "use_remote_blast_buffer_queue"
+  namespace: "core_graphics"
+  description: "Enable remote BLASTBufferQueue for SurfaceView"
+  bug: "483131211"
+} # use_remote_blast_buffer_queue
+
+flag {
+  name: "bigger_imagereader"
+  namespace: "core_graphics"
+  description: "Allows ImageReaders to acquire more than 64 buffers"
+  bug: "427793752"
+} # bigger_imagereader
+
+flag {
+  name: "bbq_support_scaling_modes"
+  namespace: "core_graphics"
+  description: "Respect BufferQueue scaling modes (SCALE_CROP, NO_SCALE_CROP) in BLASTBufferQueue"
+  bug: "490297252"
+  metadata {
+      purpose: PURPOSE_BUGFIX
+  }
+}

@@ -19,11 +19,13 @@
 #pragma clang diagnostic ignored "-Wconversion"
 
 #include <com_android_graphics_libgui_flags.h>
+#include <flag_macros.h>
+#include <private/android_filesystem_config.h>
 
+#include <gui/test/CallbackUtils.h>
 #include "LayerTransactionTest.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
-#include <android/ipcrenderbuffer/IPCRecordingCanvas.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 #pragma clang diagnostic pop
 
@@ -53,11 +55,9 @@ protected:
     const int mLayerHeight = 100;
 };
 
-TEST_F(RenderCommandBufferLayerTest, InitialClearIsSkipped) {
-    if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
-        return;
-    }
-
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, DISABLED_InitialClearIsSkipped,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     // 1. Create layers
     ASSERT_NO_FATAL_FAILURE(mBufferStateLayer = createLayer("BufferStateLayer", mLayerWidth, mLayerHeight,
                                                               ISurfaceComposerClient::eFXSurfaceBufferState));
@@ -79,10 +79,10 @@ TEST_F(RenderCommandBufferLayerTest, InitialClearIsSkipped) {
     fillBufferStateLayerColor(mBufferStateLayer, Color::BLUE, mLayerWidth, mLayerHeight);
 
     // 3. Top Layer: Single drawing op: clear (0,0,0,0)
-    IPCClientResourceCache clientCache;
+    OoprClientCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
-    canvas.storeSize(mLayerWidth, mLayerHeight);
-    canvas.startRecording();
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+
     SkPaint paint;
     paint.setColor(0x00000000);
     paint.setBlendMode(SkBlendMode::kSrc);
@@ -102,11 +102,10 @@ TEST_F(RenderCommandBufferLayerTest, InitialClearIsSkipped) {
     }
 }
 
-TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferAdvancesOnlyOnFrameIdUpdate) {
-    if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
-        return;
-    }
-
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest,
+                  DISABLED_RenderCommandBufferAdvancesOnlyOnFrameIdUpdate,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     // 1. Create layers side by side
     ASSERT_NO_FATAL_FAILURE(mBufferStateLayer = createLayer("BufferStateLayer", mLayerWidth, mLayerHeight,
                                                               ISurfaceComposerClient::eFXSurfaceBufferState));
@@ -135,10 +134,10 @@ TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferAdvancesOnlyOnFrameIdUpd
     // 2. Change BufferStateLayer to red and paint red in RenderCommandBuffer
     fillBufferStateLayerColor(mBufferStateLayer, Color::RED, mLayerWidth, mLayerHeight);
 
-    IPCClientResourceCache clientCache;
+    OoprClientCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
-    canvas.storeSize(mLayerWidth, mLayerHeight);
-    canvas.startRecording();
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+
     canvas.drawColor(0xFFFF0000, SkBlendMode::kSrc); // Red
     canvas.endRecording();
 
@@ -165,18 +164,16 @@ TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferAdvancesOnlyOnFrameIdUpd
     }
 }
 
-TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferGeneratesSurfaceStats) {
-    if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
-        return;
-    }
-
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, DISABLED_RenderCommandBufferGeneratesSurfaceStats,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     ASSERT_NO_FATAL_FAILURE(mRenderCommandBufferLayer = createLayer("RenderCommandBufferLayer", 0, 0,
                                                                     ISurfaceComposerClient::eFXSurfaceBufferState));
 
-    IPCClientResourceCache clientCache;
+    OoprClientCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
-    canvas.storeSize(mLayerWidth, mLayerHeight);
-    canvas.startRecording();
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+
     canvas.drawColor(0xFFFF0000, SkBlendMode::kSrc);
     canvas.endRecording();
 
@@ -210,6 +207,187 @@ TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferGeneratesSurfaceStats) {
 
     TransactionCompletedListener::getInstance()->removeSurfaceStatsListener(
             this, reinterpret_cast<void*>(0x12345678));
+}
+
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, SecureLayerScreenshotRenderedBlack,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
+    // Create layer
+    ASSERT_NO_FATAL_FAILURE(mRenderCommandBufferLayer =
+                                    createLayer("RenderCommandBufferLayer", 0, 0,
+                                                ISurfaceComposerClient::eFXSurfaceBufferState |
+                                                        ISurfaceComposerClient::eSecure));
+
+    OoprClientCache clientCache;
+    auto canvas = IPCRecordingCanvas(clientCache);
+    sp<IBinder> resourceToken = sp<BBinder>::make();
+    clientCache.setRenderResourceToken(resourceToken);
+
+    asTransaction([&](Transaction& t) {
+        t.setLayerStack(mRenderCommandBufferLayer, ui::DEFAULT_LAYER_STACK);
+        t.setLayer(mRenderCommandBufferLayer, INT32_MAX);
+        t.setPosition(mRenderCommandBufferLayer, 0, 0);
+        t.setCrop(mRenderCommandBufferLayer, Rect(mLayerWidth, mLayerHeight));
+        t.setRenderCommandBuffer(mRenderCommandBufferLayer,
+                                 canvas.getRenderCommandBufferProducer());
+        t.setRenderResourceToken(mRenderCommandBufferLayer, resourceToken);
+        t.show(mRenderCommandBufferLayer);
+    });
+
+    // Draw red
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+    canvas.drawColor(0xFFFF0000, SkBlendMode::kSrc); // Red
+    canvas.endRecording();
+
+    Transaction()
+            .setRenderCommandBufferFrameId(mRenderCommandBufferLayer,
+                                           canvas.getRenderCommandBufferProducer()
+                                                   ->getProducerFrameId())
+            .setRenderResourceToken(mRenderCommandBufferLayer, resourceToken)
+            .setApplyToken(SurfaceComposerClient::Transaction::getDefaultApplyToken())
+            .setCrop(mRenderCommandBufferLayer, Rect(mLayerWidth, mLayerHeight))
+            .apply(true);
+
+    // When capturing with SecureLayerMode::Capture, verify secure layer is NOT rendered black
+    {
+        LayerCaptureArgs captureArgs;
+        captureArgs.layerHandle = mRenderCommandBufferLayer->getHandle();
+        captureArgs.captureArgs.secureLayerMode = gui::SecureLayerMode::Capture;
+        ScreenCaptureResults captureResults;
+        ASSERT_EQ(NO_ERROR, ScreenCapture::captureLayers(captureArgs, captureResults));
+        ASSERT_TRUE(captureResults.capturedSecureLayers);
+
+        SCOPED_TRACE("Render secure layer");
+        ScreenCapture sc(captureResults.buffer, captureResults.capturedHdrLayers);
+        sc.expectColor(Rect(0, 0, mLayerWidth, mLayerHeight), Color::RED);
+    }
+
+    // With Redact mode, secure layer is blacked out
+    {
+        LayerCaptureArgs captureArgs;
+        captureArgs.layerHandle = mRenderCommandBufferLayer->getHandle();
+        captureArgs.captureArgs.secureLayerMode = gui::SecureLayerMode::Redact;
+        ScreenCaptureResults captureResults;
+        ASSERT_EQ(NO_ERROR, ScreenCapture::captureLayers(captureArgs, captureResults));
+        ASSERT_TRUE(captureResults.capturedSecureLayers);
+
+        SCOPED_TRACE("Black out the secure layer");
+        ScreenCapture sc(captureResults.buffer, captureResults.capturedHdrLayers);
+        sc.expectColor(Rect(0, 0, mLayerWidth, mLayerHeight), Color::BLACK);
+    }
+
+    // Let's try this one more time because OOPR may rerender the content every frame, so
+    // confirm we can draw the original content
+    {
+        LayerCaptureArgs captureArgs;
+        captureArgs.layerHandle = mRenderCommandBufferLayer->getHandle();
+        captureArgs.captureArgs.secureLayerMode = gui::SecureLayerMode::Capture;
+        ScreenCaptureResults captureResults;
+        ASSERT_EQ(NO_ERROR, ScreenCapture::captureLayers(captureArgs, captureResults));
+        ASSERT_TRUE(captureResults.capturedSecureLayers);
+
+        SCOPED_TRACE("For good measure");
+        ScreenCapture sc(captureResults.buffer, captureResults.capturedHdrLayers);
+        sc.expectColor(Rect(0, 0, mLayerWidth, mLayerHeight), Color::RED);
+    }
+}
+
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, RenderCommandBufferBackpressure,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
+    ASSERT_NO_FATAL_FAILURE(mRenderCommandBufferLayer =
+                                    createLayer("RenderCommandBufferLayer", 0, 0,
+                                                ISurfaceComposerClient::eFXSurfaceBufferState));
+
+    OoprClientCache clientCache;
+    auto canvas = IPCRecordingCanvas(clientCache);
+    sp<IBinder> resourceToken = sp<BBinder>::make();
+    clientCache.setRenderResourceToken(resourceToken);
+
+    asTransaction([&](Transaction& t) {
+        t.setLayerStack(mRenderCommandBufferLayer, ui::DEFAULT_LAYER_STACK);
+        t.setLayer(mRenderCommandBufferLayer, INT32_MAX);
+        t.setPosition(mRenderCommandBufferLayer, 0, 0);
+        t.setCrop(mRenderCommandBufferLayer, Rect(mLayerWidth, mLayerHeight));
+        t.setRenderCommandBuffer(mRenderCommandBufferLayer,
+                                 canvas.getRenderCommandBufferProducer());
+        t.setRenderResourceToken(mRenderCommandBufferLayer, resourceToken);
+        t.setFlags(mRenderCommandBufferLayer, layer_state_t::eEnableBackpressure,
+                   layer_state_t::eEnableBackpressure);
+        t.show(mRenderCommandBufferLayer);
+    });
+
+    CallbackHelper callback1, callback2;
+
+    // Frame 1: Draw Red
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+    canvas.drawColor(0xFFFF0000, SkBlendMode::kSrc); // Red
+    canvas.endRecording();
+
+    Transaction()
+            .setRenderCommandBufferFrameId(mRenderCommandBufferLayer, 1)
+            .setRenderResourceToken(mRenderCommandBufferLayer, resourceToken)
+            .addTransactionCompletedCallback(callback1.function, callback1.getContext())
+            .apply();
+
+    // Frame 2: Draw Green, applied immediately in order to test back pressure is working.
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+    canvas.drawColor(0xFF00FF00, SkBlendMode::kSrc); // Green
+    canvas.endRecording();
+
+    Transaction()
+            .setRenderCommandBufferFrameId(mRenderCommandBufferLayer, 2)
+            .setRenderResourceToken(mRenderCommandBufferLayer, resourceToken)
+            .addTransactionCompletedCallback(callback2.function, callback2.getContext())
+            .apply();
+
+    CallbackData data1, data2;
+    ASSERT_NO_FATAL_FAILURE(callback1.getCallbackData(&data1));
+    ASSERT_NO_FATAL_FAILURE(callback2.getCallbackData(&data2));
+
+    ASSERT_GT(data1.latchTime, 0);
+    ASSERT_GT(data2.latchTime, 0);
+    EXPECT_GE(data2.latchTime - data1.latchTime, 1'000'000); // latched on separate VSYNCs (>= 1ms)
+
+    {
+        SCOPED_TRACE("Verify final presented Frame 2 is Green");
+        auto sc = screenshot();
+        sc->expectColor(Rect(0, 0, mLayerWidth, mLayerHeight), Color::GREEN);
+    }
+}
+
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, UnattachedLayerDrainsAndDoesNotStall,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
+    ASSERT_NO_FATAL_FAILURE(mRenderCommandBufferLayer =
+                                    createSurface(mClient, "RenderCommandBufferLayer", 0, 0,
+                                                  PIXEL_FORMAT_UNKNOWN,
+                                                  ISurfaceComposerClient::eFXSurfaceBufferState));
+
+    OoprClientCache clientCache;
+    auto canvas = IPCRecordingCanvas(clientCache);
+    sp<IBinder> resourceToken = sp<BBinder>::make();
+    clientCache.setRenderResourceToken(resourceToken);
+    auto producer = canvas.getRenderCommandBufferProducer();
+    Transaction()
+            .setRenderCommandBuffer(mRenderCommandBufferLayer, producer)
+            .setRenderResourceToken(mRenderCommandBufferLayer, resourceToken)
+            .apply();
+
+    CallbackHelper callback1;
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+    canvas.drawColor(0xFFFF0000, SkBlendMode::kSrc); // Red
+    canvas.endRecording();
+
+    Transaction()
+            .setRenderCommandBufferFrameId(mRenderCommandBufferLayer, 1)
+            .setRenderResourceToken(mRenderCommandBufferLayer, resourceToken)
+            .addTransactionCompletedCallback(callback1.function, callback1.getContext())
+            .apply();
+
+    CallbackData data1;
+    ASSERT_NO_FATAL_FAILURE(callback1.getCallbackData(&data1));
+    EXPECT_EQ(producer->getLastDrainedFrameId(), 1u);
 }
 
 } // namespace android

@@ -5,6 +5,7 @@ package {
     // to get the below license kinds:
     //   SPDX-license-identifier-Apache-2.0
     default_applicable_licenses: ["frameworks_native_license"],
+    default_team: "trendy_team_android_gpu",
 }
 
 cc_defaults {
@@ -88,7 +89,8 @@ cc_test {
         "liblog",
         "libmediandk",
         "libvulkan",
-        "libgraphicsenv",
+        "libui",
+        "libutils",
     ],
 
     static_libs: [
@@ -100,5 +102,36 @@ cc_test {
     data_libs: [
         "libVkLayer_testingLayer",
         "layerwithout_libVkLayer_prefix",
+        "libVkLayer_sample",
+    ],
+}
+
+cc_test {
+    name: "sample_layers_test",
+    test_suites: ["general-tests"],
+
+    srcs: [
+        "sample_layers_test.cpp",
+    ],
+
+    header_libs: [
+        "hwvulkan_headers",
+        "vulkan_headers",
+    ],
+
+    shared_libs: [
+        "libbase",
+        "liblog",
+        "libvulkan",
+        "libgraphicsenv",
+    ],
+
+    static_libs: [
+        "libgtest",
+    ],
+
+    data_libs: [
+        "libVkLayer_testingLayer",
+        "libVkLayer_sample",
     ],
 }

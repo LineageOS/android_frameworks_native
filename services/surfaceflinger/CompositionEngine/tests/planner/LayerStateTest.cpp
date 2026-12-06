@@ -1168,5 +1168,26 @@ TEST_F(LayerStateTest, getNonBufferHash_filtersOutBuffers) {
     EXPECT_EQ(getNonBufferHash({mLayerState.get()}), getNonBufferHash({otherLayerState.get()}));
 }
 
+TEST_F(LayerStateTest, updateRenderCommandBufferFrameId) {
+    OutputLayerCompositionState outputLayerCompositionState;
+    LayerFECompositionState layerFECompositionState;
+    layerFECompositionState.renderCommandBufferFrameId = 42;
+    setupMocksForLayer(mOutputLayer, *mLayerFE, outputLayerCompositionState,
+                       layerFECompositionState);
+    mLayerState = std::make_unique<LayerState>(&mOutputLayer);
+    EXPECT_EQ(42u, mLayerState->getRenderCommandBufferFrameId());
+
+    mock::OutputLayer newOutputLayer;
+    sp<mock::LayerFE> newLayerFE = sp<mock::LayerFE>::make();
+    LayerFECompositionState layerFECompositionStateTwo;
+    layerFECompositionStateTwo.renderCommandBufferFrameId = 43;
+    setupMocksForLayer(newOutputLayer, *newLayerFE, outputLayerCompositionState,
+                       layerFECompositionStateTwo);
+
+    const auto updates = mLayerState->update(&newOutputLayer);
+    EXPECT_EQ(43u, mLayerState->getRenderCommandBufferFrameId());
+    EXPECT_EQ(ftl::Flags<LayerStateField>(LayerStateField::Buffer), updates);
+}
+
 } // namespace
 } // namespace android::compositionengine::impl::planner

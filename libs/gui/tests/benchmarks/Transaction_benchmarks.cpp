@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <optional>
 #include <vector>
+#include <algorithm>
 #include "binder/Parcel.h"
 #include "gui/SurfaceComposerClient.h"
 #include "gui/SurfaceControl.h"
@@ -134,6 +135,28 @@ void readTransactionFromParcel(benchmark::State& state) {
     }
 }
 BENCHMARK(readTransactionFromParcel);
+
+void mergeTransactionWithCallbacks(benchmark::State& state) {
+    std::vector<sp<SurfaceControl>> surfaceControls = createSurfaceControl(__func__, 5 /* num */);
+    auto callback = [](void*, nsecs_t, const sp<Fence>&,
+                       const std::vector<SurfaceControlStats>&) {};
+    for (auto _ : state) {
+        SurfaceComposerClient::Transaction t1;
+        for (auto& sc : surfaceControls) {
+            t1.addTransactionCompletedCallback(callback, nullptr);
+            t1.setCrop(sc, FloatRect{1, 2, 3, 4});
+        }
+
+        SurfaceComposerClient::Transaction t2;
+        for (auto& sc : surfaceControls) {
+            t2.addTransactionCompletedCallback(callback, nullptr);
+            t2.setCrop(sc, FloatRect{1, 2, 3, 4});
+        }
+        t1.merge(std::move(t2));
+        benchmark::DoNotOptimize(t1);
+    }
+}
+BENCHMARK(mergeTransactionWithCallbacks);
 
 } // namespace
 } // namespace android

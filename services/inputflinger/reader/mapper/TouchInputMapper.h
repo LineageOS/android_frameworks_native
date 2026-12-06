@@ -188,7 +188,6 @@ protected:
     struct VirtualKey {
         int32_t keyCode;
         int32_t scanCode;
-        uint32_t flags;
 
         // computed hit box, specified in touch screen coords based on known display size
         int32_t hitLeft;
@@ -493,6 +492,12 @@ private:
         int32_t scanCode;
     } mCurrentVirtualKey;
 
+    struct TiltOrientationAndScale {
+        float tilt;
+        float orientation;
+        std::optional<float> scale;
+    };
+
     std::optional<DisplayViewport> findViewport();
 
     void resetExternalStylus();
@@ -505,28 +510,34 @@ private:
     [[nodiscard]] std::list<NotifyArgs> sync(nsecs_t when, nsecs_t readTime);
 
     [[nodiscard]] std::list<NotifyArgs> consumeRawTouches(nsecs_t when, nsecs_t readTime,
-                                                          uint32_t policyFlags, bool& outConsumed);
+                                                          ftl::Flags<PolicyFlag> policyFlags,
+                                                          bool& outConsumed);
     [[nodiscard]] std::list<NotifyArgs> processRawTouches(bool timeout);
     [[nodiscard]] std::list<NotifyArgs> cookAndDispatch(nsecs_t when, nsecs_t readTime);
     [[nodiscard]] NotifyKeyArgs dispatchVirtualKey(nsecs_t when, nsecs_t readTime,
-                                                   uint32_t policyFlags, int32_t keyEventAction,
-                                                   int32_t keyEventFlags);
+                                                   ftl::Flags<PolicyFlag> policyFlags,
+                                                   int32_t keyEventAction, int32_t keyEventFlags);
 
     [[nodiscard]] std::list<NotifyArgs> dispatchTouches(nsecs_t when, nsecs_t readTime,
-                                                        uint32_t policyFlags);
+                                                        ftl::Flags<PolicyFlag> policyFlags);
     [[nodiscard]] std::list<NotifyArgs> dispatchHoverExit(nsecs_t when, nsecs_t readTime,
-                                                          uint32_t policyFlags);
-    [[nodiscard]] std::list<NotifyArgs> dispatchHoverEnterAndMove(nsecs_t when, nsecs_t readTime,
-                                                                  uint32_t policyFlags);
+                                                          ftl::Flags<PolicyFlag> policyFlags);
+    [[nodiscard]] std::list<NotifyArgs> dispatchHoverEnterAndMove(
+            nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags);
     [[nodiscard]] std::list<NotifyArgs> dispatchButtonRelease(nsecs_t when, nsecs_t readTime,
-                                                              uint32_t policyFlags);
+                                                              ftl::Flags<PolicyFlag> policyFlags);
     [[nodiscard]] std::list<NotifyArgs> dispatchButtonPress(nsecs_t when, nsecs_t readTime,
-                                                            uint32_t policyFlags);
+                                                            ftl::Flags<PolicyFlag> policyFlags);
     const BitSet32& findActiveIdBits(const CookedPointerData& cookedPointerData);
+    TiltOrientationAndScale computeTiltAndOrientationAndScale(
+            const RawPointerData::Pointer& in) const;
     void cookPointerData();
     [[nodiscard]] std::list<NotifyArgs> abortTouches(
-            nsecs_t when, nsecs_t readTime, uint32_t policyFlags,
+            nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
             std::optional<ui::LogicalDisplayId> gestureDisplayId);
+    [[nodiscard]] std::list<NotifyArgs> abortHovers(
+            nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
+            std::optional<ui::LogicalDisplayId> currentGestureDisplayId);
 
     // Attempts to assign a pointer id to the external stylus. Returns true if the state should be
     // withheld from further processing while waiting for data from the stylus.
@@ -539,9 +550,10 @@ private:
     // method will take care of setting the index and transmuting the action to DOWN or UP
     // it is the first / last pointer to go down / up.
     [[nodiscard]] NotifyMotionArgs dispatchMotion(
-            nsecs_t when, nsecs_t readTime, uint32_t policyFlags, ui::LogicalDisplayId displayId,
-            int32_t action, int32_t actionButton, int32_t flags, int32_t metaState,
-            int32_t buttonState, const PropertiesArray& properties, const CoordsArray& coords,
+            nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
+            ui::LogicalDisplayId displayId, int32_t action, int32_t actionButton,
+            ftl::Flags<MotionFlag> flags, int32_t metaState, int32_t buttonState,
+            const PropertiesArray& properties, const CoordsArray& coords,
             const IdToIndexArray& idToIndex, BitSet32 idBits, int32_t changedId) const;
 
     // Returns if this touch device is a touch screen with an associated display.

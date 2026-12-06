@@ -39,9 +39,10 @@ public:
 
     static void addJankListener(int32_t layerId, sp<IBinder> listener);
     static void flushJankData(int32_t layerId);
-    static void removeJankListener(int32_t layerId, sp<IBinder> listener, int64_t afterVysnc);
+    static void removeJankListener(int32_t layerId, sp<IBinder> listener, int64_t afterVsync);
 
     static void onJankData(int32_t layerId, gui::JankData data);
+    static bool isCollectingJankData(int32_t layerId);
 
 protected:
     // The following methods can be used to force the tracker to collect all jank data and not
@@ -51,6 +52,7 @@ protected:
     static void clearAndStartCollectingAllJankDataForTesting();
     static std::vector<gui::JankData> getCollectedJankDataForTesting(int32_t layerId);
     static void clearAndStopCollectingAllJankDataForTesting();
+    static void resetForTesting();
 
     friend class scheduler::FrameTimelineTest;
 
@@ -69,7 +71,7 @@ private:
 
     void addJankListenerLocked(int32_t layerId, sp<IBinder> listener) REQUIRES(mLock);
     void doFlushJankData(int32_t layerId);
-    void markJankListenerForRemovalLocked(int32_t layerId, sp<IBinder> listener, int64_t afterVysnc)
+    void markJankListenerForRemovalLocked(int32_t layerId, sp<IBinder> listener, int64_t afterVsync)
             REQUIRES(mLock);
 
     int64_t transferAvailableJankData(int32_t layerId, std::vector<gui::JankData>& jankData);
@@ -91,7 +93,7 @@ private:
     std::mutex mLock;
     std::unordered_multimap<int32_t, Listener> mJankListeners GUARDED_BY(mLock);
     std::mutex mJankDataLock;
-    std::unordered_multimap<int32_t, gui::JankData> mJankData GUARDED_BY(mJankDataLock);
+    std::unordered_map<int32_t, std::vector<gui::JankData>> mJankData GUARDED_BY(mJankDataLock);
 
     friend class JankTrackerTest;
 };

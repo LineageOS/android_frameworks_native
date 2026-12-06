@@ -332,11 +332,7 @@ impl From<ExceptionCode> for Status {
 // https://github.com/rust-lang/rust/issues/42327
 impl From<Status> for result::Result<(), Status> {
     fn from(status: Status) -> result::Result<(), Status> {
-        if status.is_ok() {
-            Ok(())
-        } else {
-            Err(status)
-        }
+        if status.is_ok() { Ok(()) } else { Err(status) }
     }
 }
 

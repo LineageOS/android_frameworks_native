@@ -57,7 +57,8 @@ MATCHER_P2(HasDesiredMode, flinger, modeId, "") {
     }
 
     // VsyncModulator should react to mode switches on the pacesetter display.
-    if (displayId == flinger->scheduler()->pacesetterDisplayId() &&
+    if (flinger->scheduler()->pacesetterDisplayId() ==
+                std::make_optional<DisplayIdVariant>(displayId) &&
         !flinger->scheduler()->vsyncModulator().isVsyncConfigEarly()) {
         *result_listener << "VsyncModulator did not shift to early phase";
         return false;
@@ -96,15 +97,13 @@ MATCHER_P2(HasActiveMode, dmc, modeId, "") {
 
     ftl::FakeGuard guard(kMainThreadContext);
 
-    if (FlagManager::getInstance().modeset_state_machine()) {
-        if (const auto pendingOpt = dmc->getPendingMode(displayId)) {
-            *result_listener << "Unsettled pending mode "
-                             << ftl::to_underlying(pendingOpt->mode.modePtr->getId());
-            return false;
-        }
+    if (const auto pendingOpt = dmc->getPendingMode(displayId)) {
+        *result_listener << "Unsettled pending mode "
+                         << ftl::to_underlying(pendingOpt->mode.modePtr->getId());
+        return false;
     }
 
-    if (dmc->getActiveMode(displayId).modePtr->getId() != modeId) {
+    if (dmc->getActiveMode(displayId)->modePtr->getId() != modeId) {
         *result_listener << "Settled to unexpected active mode " << ftl::to_underlying(modeId);
         return false;
     }
@@ -114,9 +113,8 @@ MATCHER_P2(HasActiveMode, dmc, modeId, "") {
 
 class DisplayModeSwitchingTest : public DisplayTransactionTest,
                                  public testing::WithParamInterface<bool> {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, GetParam());
-
 public:
+    DisplayModeSwitchingTest() { SET_FLAG_FOR_TEST(flags::set_power_mode_async, GetParam()); }
     void SetUp() override {
         PrimaryDisplayVariant::setupHwcHotplugCallExpectations(this);
         PrimaryDisplayVariant::setupHwcGetActiveConfigCallExpectations(this);
@@ -320,6 +318,13 @@ TEST_P(DisplayModeSwitchingTest, changeRefreshRateOnTwoDisplaysWithoutRefreshReq
 
     EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId90));
     EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
+}
+
+TEST_P(DisplayModeSwitchingTest, errorsOnInvalidDisplay) {
+    static const std::string kDisplayName("fakeDisplay");
+    sp<IBinder> displayToken = mFlinger.createVirtualDisplay(kDisplayName, /*isSecure=*/false);
+    gui::DisplayModeSpecs specs = mock::createDisplayModeSpecs(displayToken, kModeId60, 60_Hz);
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs), NAME_NOT_FOUND);
 }
 
 TEST_P(DisplayModeSwitchingTest, twoConsecutiveSetDesiredDisplayModeSpecs) {
@@ -622,7 +627,8 @@ TEST_P(DisplayModeSwitchingTest, changeRefreshRateTriggersPacesetterChange) {
 
     mFlinger.commit();
 
-    EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), innerDisplay->getPhysicalId());
+    EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(innerDisplay->getPhysicalId()));
 
     // Switch back
     setDesiredDisplayModeSpecs(innerDisplay, kModeId60, 120_Hz);
@@ -634,12 +640,11 @@ TEST_P(DisplayModeSwitchingTest, changeRefreshRateTriggersPacesetterChange) {
     EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
     EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId90));
 
-    EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), outerDisplay->getPhysicalId());
+    EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(outerDisplay->getPhysicalId()));
 }
 
 TEST_P(DisplayModeSwitchingTest, updateWorkDuration) {
-    SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
-
     gui::DisplayModeSpecs specs =
             mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 60_Hz);
 
@@ -661,7 +666,51 @@ TEST_P(DisplayModeSwitchingTest, updateWorkDuration) {
               std::chrono::nanoseconds(workDuration.maxSfDurationNanos));
 }
 
-INSTANTIATE_TEST_SUITE_P(WithModesetFSM, DisplayModeSwitchingTest, testing::Bool());
+TEST_P(DisplayModeSwitchingTest, sameSpecResultsInUnchanged) {
+    // set display for next part of test.
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(
+                      mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId90,
+                                                   120_Hz)),
+              NO_ERROR);
+
+    mFlinger.commit();
+    mFlinger.commit();
+
+    gui::DisplayModeSpecs specs =
+            mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 60_Hz);
+
+    gui::ISurfaceComposerDefault::ModeSpecsUpdateResult result;
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged);
+
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged);
+}
+
+TEST_P(DisplayModeSwitchingTest, closeSpecResultsInUnchanged) {
+    // set display for next part of test.
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(
+                      mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId90,
+                                                   120_Hz)),
+              NO_ERROR);
+
+    mFlinger.commit();
+    mFlinger.commit();
+
+    gui::DisplayModeSpecs specs60 =
+            mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 60_Hz);
+    gui::ISurfaceComposerDefault::ModeSpecsUpdateResult result;
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs60, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged);
+
+    gui::DisplayModeSpecs specs59 =
+            mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 61_Hz);
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs59, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged);
+}
 
 } // namespace
+
+INSTANTIATE_TEST_SUITE_P(AsyncPowerMode, DisplayModeSwitchingTest, testing::Values(false, true));
+
 } // namespace android

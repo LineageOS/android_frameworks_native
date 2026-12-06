@@ -1,0 +1,18 @@
+# Project link: https://gantry.corp.google.com/projects/android_kernel/changes
+package: "com.android.os.cpustats"
+container: "system"
+
+flag {
+    name: "cpu_stats_migration_infra_enabled"
+    namespace: "android_kernel"
+    description: "Enable the userspace BPF cpustats daemon."
+    bug: "515821158"
+    is_fixed_read_only: true
+}
+
+flag {
+    name: "cpu_stats_client_migration_enabled"
+    namespace: "android_kernel"
+    description: "Migrate native readers to the new shared memory API."
+    bug: "515821158"
+}

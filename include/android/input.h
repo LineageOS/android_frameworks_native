@@ -832,12 +832,17 @@ enum {
     AMOTION_EVENT_AXIS_GESTURE_SWIPE_FINGER_COUNT = 53,
 
     /**
+     * Axis constant: Stylus twist / barrel rotation axis of a motion event.
+     */
+    AMOTION_EVENT_AXIS_TWIST = 54,
+
+    /**
      * Note: This is not an "Axis constant". It does not represent any axis, nor should it be used
      * to represent any axis. It is a constant holding the value of the largest defined axis value,
      * to make some computations (like iterating through all possible axes) cleaner.
      * Please update the value accordingly if you add a new axis.
      */
-    AMOTION_EVENT_MAXIMUM_VALID_AXIS_VALUE = AMOTION_EVENT_AXIS_GESTURE_SWIPE_FINGER_COUNT,
+    AMOTION_EVENT_MAXIMUM_VALID_AXIS_VALUE = AMOTION_EVENT_AXIS_TWIST,
 
     // NOTE: If you add a new axis here you must also add it to several other files.
     //       Refer to frameworks/base/core/java/android/view/MotionEvent.java for the full list.
@@ -862,7 +867,13 @@ enum {
     AMOTION_EVENT_BUTTON_FORWARD = 1 << 4,
     AMOTION_EVENT_BUTTON_STYLUS_PRIMARY = 1 << 5,
     AMOTION_EVENT_BUTTON_STYLUS_SECONDARY = 1 << 6,
-    // LINT.ThenChange(/frameworks/native/libs/input/rust/input.rs,/frameworks/native/services/inputflinger/tests/fuzzers/FuzzedInputStream.h)
+    /** extra */
+    AMOTION_EVENT_BUTTON_EXTRA = 1 << 7,
+    /** side */
+    AMOTION_EVENT_BUTTON_SIDE = 1 << 8,
+    /** task */
+    AMOTION_EVENT_BUTTON_TASK = 1 << 9,
+    // LINT.ThenChange(/libs/input/rust/input.rs,/services/inputflinger/tests/fuzzers/FuzzedInputStream.h)
 };
 
 /**
@@ -1466,6 +1477,9 @@ float AMotionEvent_getHistoricalAxisValue(const AInputEvent* motion_event,
  * @see #AMOTION_EVENT_BUTTON_FORWARD
  * @see #AMOTION_EVENT_BUTTON_STYLUS_PRIMARY
  * @see #AMOTION_EVENT_BUTTON_STYLUS_SECONDARY
+ * @see #AMOTION_EVENT_BUTTON_EXTRA
+ * @see #AMOTION_EVENT_BUTTON_SIDE
+ * @see #AMOTION_EVENT_BUTTON_TASK
  */
 int32_t AMotionEvent_getActionButton(const AInputEvent* motion_event)
         __INTRODUCED_IN(__ANDROID_API_T__);

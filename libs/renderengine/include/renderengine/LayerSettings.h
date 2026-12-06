@@ -23,7 +23,7 @@
 #include <ftl/enum.h>
 #include <gui/CornerRadii.h>
 #include <gui/DisplayLuts.h>
-#include <gui/RenderCommandBufferConsumer.h>
+#include <gui/OoprQueue.h>
 #include <math/mat4.h>
 #include <math/vec3.h>
 #include <renderengine/ExternalTexture.h>
@@ -53,9 +53,7 @@
  */
 
 namespace android {
-
-struct IPCServerResourceCache;
-class RenderCommandBuffer;
+struct OoprServerCache;
 
 namespace renderengine {
 
@@ -112,6 +110,8 @@ struct Geometry {
     // Rectangle within which corners will be rounded.
     FloatRect roundedCornersCrop = FloatRect();
 
+    gui::CornerRadii clientDrawnCornersRadii = {};
+
     // Crop geometry in local space, used for cropping outset rendering, e.g. shadows.
     gui::CornerRadii otherRoundedCornersRadii = {};
 
@@ -161,6 +161,7 @@ struct LayerSettings {
     gui::BoxShadowSettings boxShadowSettings;
 
     int backgroundBlurRadius = 0;
+    int32_t blurThrottlingTargetFps = 0;
     float backgroundBlurScale = 1.0f;
 
     std::vector<BlurRegion> blurRegions;
@@ -183,8 +184,12 @@ struct LayerSettings {
 
     std::shared_ptr<gui::DisplayLuts> luts;
 
-    std::shared_ptr<IPCServerResourceCache> renderResourceCache;
-    std::shared_ptr<RenderCommandBuffer> renderCommandBuffer;
+    std::shared_ptr<OoprServerCache> ooprCache;
+
+    // Currently latched RenderCommandBuffer frameId. Likely possible to
+    // merge this with frameNumber but perhaps easier to keep it separate.
+    uint64_t renderCommandBufferFrameId = 0;
+    std::shared_ptr<RenderCommandBufferConsumer> renderCommandBufferConsumer;
 
     // A raw runtime effect and its uniforms.
     sk_sp<SkRuntimeEffect> postProcessEffect;
@@ -196,6 +201,8 @@ struct LayerSettings {
         ftl_last = Behind,
     };
     SampleTarget postProcessTarget;
+    bool isOpaqueWithClientRoundedCorners = false;
+    uint32_t uniqueLayerId;
 };
 
 // Keep in sync with custom comparison function in
@@ -211,7 +218,8 @@ static inline bool operator==(const Buffer& lhs, const Buffer& rhs) {
 static inline bool operator==(const Geometry& lhs, const Geometry& rhs) {
     return lhs.boundaries == rhs.boundaries && lhs.positionTransform == rhs.positionTransform &&
             lhs.roundedCornersRadii == rhs.roundedCornersRadii &&
-            lhs.roundedCornersCrop == rhs.roundedCornersCrop;
+            lhs.roundedCornersCrop == rhs.roundedCornersCrop &&
+            lhs.clientDrawnCornersRadii == rhs.clientDrawnCornersRadii;
 }
 
 static inline bool operator==(const PixelSource& lhs, const PixelSource& rhs) {
@@ -239,7 +247,8 @@ static inline bool operator==(const LayerSettings& lhs, const LayerSettings& rhs
             lhs.blurRegionTransform == rhs.blurRegionTransform &&
             lhs.stretchEffect == rhs.stretchEffect &&
             lhs.edgeExtensionEffect == rhs.edgeExtensionEffect &&
-            lhs.whitePointNits == rhs.whitePointNits && lhs.luts == rhs.luts;
+            lhs.whitePointNits == rhs.whitePointNits && lhs.luts == rhs.luts &&
+            lhs.isOpaqueWithClientRoundedCorners == rhs.isOpaqueWithClientRoundedCorners;
 }
 
 static inline void PrintTo(const Buffer& settings, ::std::ostream* os,
@@ -270,6 +279,7 @@ static inline void PrintTo(const Geometry& settings, ::std::ostream* os,
     *os << newline << ".roundedCornersRadii = " << settings.roundedCornersRadii;
     *os << newline << ".roundedCornersCrop = ";
     PrintTo(settings.roundedCornersCrop, os);
+    *os << newline << ".clientDrawnCornersRadii = " << settings.clientDrawnCornersRadii;
     *os << newline << ".otherRoundedCornersRadii = " << settings.otherRoundedCornersRadii;
     *os << newline << ".otherCrop = ";
     PrintTo(settings.otherCrop, os);
@@ -404,8 +414,8 @@ static inline void PrintTo(const LayerSettings& settings, ::std::ostream* os,
         *os << newline << ".luts = ";
         PrintTo(settings.luts, os, currentIndent + 1);
     }
-    if (settings.renderCommandBuffer) {
-        *os << newline << ".renderCommandBuffer = " << settings.renderCommandBuffer.get();
+    if (settings.renderCommandBufferConsumer) {
+        *os << newline << ".renderCommandBuffer = " << settings.renderCommandBufferConsumer.get();
     }
     if (settings.postProcessEffect) {
         *os << newline << ".postProcessEffect = ";
@@ -421,6 +431,8 @@ static inline void PrintTo(const LayerSettings& settings, ::std::ostream* os,
     if (settings.postProcessEffect) {
         *os << newline << ".postProcessTarget = " << ftl::enum_string(settings.postProcessTarget);
     }
+    *os << newline
+        << ".isOpaqueWithClientRoundedCorners = " << settings.isOpaqueWithClientRoundedCorners;
 
     *os << IndentedNewline(currentIndent) << "}";
 }

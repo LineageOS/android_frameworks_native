@@ -27,10 +27,14 @@ const ui::Size kDisplaySizeTwo(2, 2);
 
 class TestableTexturePool : public TexturePool {
 public:
-    TestableTexturePool(renderengine::RenderEngine& renderEngine) : TexturePool(renderEngine) {}
+    TestableTexturePool(renderengine::RenderEngine& renderEngine)
+          : TexturePool(renderEngine, kMinPoolSize, kMaxPoolSize) {}
 
-    size_t getMinPoolSize() const { return kMinPoolSize; }
-    size_t getMaxPoolSize() const { return kMaxPoolSize; }
+    static constexpr size_t kMinPoolSize = 3;
+    static constexpr size_t kMaxPoolSize = 4;
+
+    size_t getMinPoolSize() const { return mMinPoolSize; }
+    size_t getMaxPoolSize() const { return mMaxPoolSize; }
     size_t getPoolSize() const { return mPool.size(); }
 };
 

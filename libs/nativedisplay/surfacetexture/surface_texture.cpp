@@ -226,16 +226,17 @@ AHardwareBuffer* ASurfaceTexture_dequeueBuffer(
         ASurfaceTexture* st, int* outSlotid, android_dataspace* outDataspace,
         AHdrMetadataType* outHdrType, android_cta861_3_metadata* outCta861_3,
         android_smpte2086_metadata* outSmpte2086, float* outTransformMatrix, uint32_t* outTransform,
-        bool* outNewContent, ASurfaceTexture_createReleaseFence createFence,
-        ASurfaceTexture_fenceWait fenceWait, void* handle, ARect* currentCrop) {
+        uint32_t* outScalingMode, bool* outNewContent,
+        ASurfaceTexture_createReleaseFence createFence, ASurfaceTexture_fenceWait fenceWait,
+        void* handle, ARect* currentCrop) {
     sp<GraphicBuffer> buffer;
     *outNewContent = false;
     bool queueEmpty;
     do {
         HdrMetadata metadata;
         buffer = st->consumer->dequeueBuffer(outSlotid, outDataspace, &metadata, outTransformMatrix,
-                                             outTransform, &queueEmpty, createFence, fenceWait,
-                                             handle, currentCrop);
+                                             outTransform, outScalingMode, &queueEmpty, createFence,
+                                             fenceWait, handle, currentCrop);
         *outHdrType = static_cast<AHdrMetadataType>(metadata.validTypes);
         *outCta861_3 = metadata.cta8613;
         *outSmpte2086 = metadata.smpte2086;

@@ -39,9 +39,8 @@ nsecs_t SystemClock::now() const {
     return systemTime(SYSTEM_TIME_MONOTONIC);
 }
 
-VSyncReactor::VSyncReactor(PhysicalDisplayId id, std::unique_ptr<Clock> clock,
-                           VSyncTracker& tracker, size_t pendingFenceLimit,
-                           bool supportKernelIdleTimer)
+VSyncReactor::VSyncReactor(DisplayIdVariant id, std::unique_ptr<Clock> clock, VSyncTracker& tracker,
+                           size_t pendingFenceLimit, bool supportKernelIdleTimer)
       : mId(id),
         mClock(std::move(clock)),
         mTracker(tracker),
@@ -126,7 +125,8 @@ void VSyncReactor::updateIgnorePresentFencesInternal() {
 }
 
 void VSyncReactor::startPeriodTransitionInternal(ftl::NonNull<DisplayModePtr> modePtr) {
-    SFTRACE_FORMAT("%s %" PRIu64, __func__, mId.value);
+    SFTRACE_FORMAT("%s %s", __func__, to_string(mId).c_str());
+
     mPeriodConfirmationInProgress = true;
     mModePtrTransitioningTo = modePtr.get();
     mMoreSamplesNeeded = true;
@@ -139,7 +139,7 @@ void VSyncReactor::startPeriodTransitionInternal(ftl::NonNull<DisplayModePtr> mo
 }
 
 void VSyncReactor::endPeriodTransition() {
-    SFTRACE_FORMAT("%s %" PRIu64, __func__, mId.value);
+    SFTRACE_FORMAT("%s %s", __func__, to_string(mId).c_str());
     mModePtrTransitioningTo.reset();
     mPeriodConfirmationInProgress = false;
     mModeChangeInProgress = false;
@@ -147,10 +147,23 @@ void VSyncReactor::endPeriodTransition() {
 }
 
 void VSyncReactor::onDisplayModeChanged(ftl::NonNull<DisplayModePtr> modePtr, bool force) {
-    SFTRACE_INT64(ftl::Concat("VSR-", __func__, " ", mId.value).c_str(),
+    SFTRACE_INT64(ftl::Concat("VSR-", __func__, " ", asDisplayId(mId).value).c_str(),
                   modePtr->getVsyncRate().getPeriodNsecs());
     std::lock_guard lock(mMutex);
     mLastHwVsync.reset();
+
+    if (FlagManager::getInstance().vd_aware_scheduler() && isVirtualDisplayId(mId)) {
+        mTracker.setDisplayModePtr(modePtr);
+        // Virtual Displays are synthetic and do not receive HW VSync samples.
+        // We must manually trigger resetModel() so the VSyncPredictor updates its
+        // internal rate map with the new idealPeriod() and seeds a fresh timestamp.
+        mTracker.resetModel();
+        endPeriodTransition();
+        setIgnorePresentFencesInternal(false);
+        mMoreSamplesNeeded = false;
+        mDisplayModeId = modePtr->getId();
+        return;
+    }
 
     // kernel idle timer is not applicable for VRR
     const bool supportKernelIdleTimer = mSupportKernelIdleTimer && !modePtr->getVrrConfig();
@@ -173,7 +186,8 @@ bool VSyncReactor::periodConfirmed(nsecs_t vsync_timestamp, std::optional<nsecs_
         return true;
     }
 
-    if (!mLastHwVsync.get() && !HwcVsyncPeriod) {
+    auto const lastHwVsync = mLastHwVsync.get();
+    if (!lastHwVsync && !HwcVsyncPeriod) {
         return false;
     }
 
@@ -184,6 +198,9 @@ bool VSyncReactor::periodConfirmed(nsecs_t vsync_timestamp, std::optional<nsecs_
     if (mSupportKernelIdleTimer && !periodIsChanging) {
         // Clear out the Composer-provided period and use the allowance logic below
         HwcVsyncPeriod = {};
+        if (!lastHwVsync) {
+            return false;
+        }
     }
 
     auto const period = newPeriod ? newPeriod->ns() : mTracker.currentPeriod();
@@ -194,7 +211,7 @@ bool VSyncReactor::periodConfirmed(nsecs_t vsync_timestamp, std::optional<nsecs_
         return std::abs(*HwcVsyncPeriod - period) < allowance;
     }
 
-    auto const distance = vsync_timestamp - *mLastHwVsync.get();
+    auto const distance = vsync_timestamp - *lastHwVsync;
     return std::abs(distance - period) < allowance;
 }
 
@@ -204,7 +221,7 @@ bool VSyncReactor::addHwVsyncTimestamp(nsecs_t timestamp, std::optional<nsecs_t>
 
     std::lock_guard lock(mMutex);
     if (periodConfirmed(timestamp, hwcVsyncPeriod)) {
-        SFTRACE_FORMAT("VSR %" PRIu64 ": period confirmed", mId.value);
+        SFTRACE_FORMAT("VSR %" PRIu64 ": period confirmed", asDisplayId(mId).value);
         if (mModePtrTransitioningTo) {
             mTracker.setDisplayModePtr(ftl::as_non_null(mModePtrTransitioningTo));
             *periodFlushed = true;
@@ -218,7 +235,7 @@ bool VSyncReactor::addHwVsyncTimestamp(nsecs_t timestamp, std::optional<nsecs_t>
         endPeriodTransition();
         mMoreSamplesNeeded = mTracker.needsMoreSamples();
     } else if (mPeriodConfirmationInProgress) {
-        SFTRACE_FORMAT("VSR %" PRIu64 ": still confirming period", mId.value);
+        SFTRACE_FORMAT("VSR %" PRIu64 ": still confirming period", asDisplayId(mId).value);
         mLastHwVsync.set(timestamp);
         // Add the first vsync callback to the tracker to be based on a fresh vsync
         if (mLastHwVsync.isFirst()) {
@@ -227,7 +244,7 @@ bool VSyncReactor::addHwVsyncTimestamp(nsecs_t timestamp, std::optional<nsecs_t>
         mMoreSamplesNeeded = true;
         *periodFlushed = false;
     } else {
-        SFTRACE_FORMAT("VSR %" PRIu64 ": adding sample", mId.value);
+        SFTRACE_FORMAT("VSR %" PRIu64 ": adding sample", asDisplayId(mId).value);
         *periodFlushed = false;
         addVsyncTimestampLocked(timestamp, source);
         mMoreSamplesNeeded = mTracker.needsMoreSamples();

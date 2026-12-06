@@ -18,11 +18,18 @@
 
 #include "InputReader.h"
 
+#include <android-base/logging.h>
+#include <android-base/result.h>
 #include <android-base/stringprintf.h>
 #include <com_android_input_flags.h>
-#include <errno.h>
+#if defined(__ANDROID__)
+#include <gui/SurfaceComposerClient.h>
+#endif
+#include <android/gui/WindowInfosUpdate.h>
+#include <input/DisplayTopologyGraph.h>
 #include <input/Input.h>
 #include <input/Keyboard.h>
+#include <input/PrintTools.h>
 #include <input/VirtualKeyMap.h>
 #include <inttypes.h>
 #include <jni.h>
@@ -33,14 +40,20 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <utils/Errors.h>
+#include <utils/StrongPointer.h>
+
+#include <mutex>
 #include <string>
 
 #include "InputDevice.h"
 #include "InputTracingPerfettoBackend.h"
 #include "InputTracingThreadedBackend.h"
+#include "NotifyArgs.h"
 #include "include/gestures.h"
 
 using android::base::StringPrintf;
+
+namespace input_flags = com::android::input::flags;
 
 namespace android {
 
@@ -73,10 +86,6 @@ bool isSubDevice(const InputDeviceIdentifier& identifier1,
 
 bool isCompatibleSubDevice(ftl::Flags<InputDeviceClass> classes1,
                            ftl::Flags<InputDeviceClass> classes2) {
-    if (!com::android::input::flags::prevent_merging_input_pointer_devices()) {
-        return true;
-    }
-
     const ftl::Flags<InputDeviceClass> pointerFlags =
             ftl::Flags<InputDeviceClass>{InputDeviceClass::TOUCH, InputDeviceClass::TOUCH_MT,
                                          InputDeviceClass::CURSOR, InputDeviceClass::TOUCHPAD};
@@ -139,7 +148,8 @@ InputReader::InputReader(std::shared_ptr<EventHubInterface> eventHub,
         mNextInputDeviceId(END_RESERVED_ID),
         mDisableVirtualKeysTimeout(LLONG_MIN),
         mNextTimeout(LLONG_MAX),
-        mConfigurationChangesToRefresh(0) {
+        mConfigurationChangesToRefresh(0),
+        mWindowListener(sp<ReaderWindowListener>::make(*this)) {
     if (com::android::input::flags::low_level_tracing() && tracingBackend != nullptr) {
         mTracer = std::make_shared<InputReaderTracer>(tracingBackend);
         mEventHub->setTracer(mTracer);
@@ -157,6 +167,14 @@ status_t InputReader::start() {
     mThread = std::make_unique<InputThread>(
             "InputReader", [this]() { loopOnce(); }, [this]() { mEventHub->wake(); },
             /*isInCriticalPath=*/true, mVm);
+
+    mWindowListener->mStopped = false;
+#if defined(__ANDROID__)
+    android::base::Result<gui::WindowInfosUpdate> result =
+            SurfaceComposerClient::getDefault()->addWindowInfosListener(mWindowListener);
+    LOG_IF(FATAL, !result.has_value()) << "Can't listen for window info. Input will not work";
+    onWindowInfosChanged(*result);
+#endif
     return OK;
 }
 
@@ -165,6 +183,10 @@ status_t InputReader::stop() {
         ALOGE("InputReader cannot be stopped from its own thread!");
         return INVALID_OPERATION;
     }
+    mWindowListener->mStopped = true;
+#if defined(__ANDROID__)
+    SurfaceComposerClient::getDefault()->removeWindowInfosListener(mWindowListener);
+#endif
     mThread.reset();
     return OK;
 }
@@ -239,6 +261,10 @@ void InputReader::loopOnce() {
     // listener is actually the input dispatcher, which calls into the window manager,
     // which occasionally calls into the input reader.
     for (const NotifyArgs& args : notifyArgs) {
+        if (input_flags::stop_sending_device_reset() &&
+            std::get_if<NotifyDeviceResetArgs>(&args) != nullptr) {
+            continue;
+        }
         mNextListener.notify(args);
     }
 
@@ -461,8 +487,10 @@ void InputReader::refreshConfigurationLocked(ConfigurationChanges changes) {
     ALOGI("Reconfiguring input devices, changes=%s", changes.string().c_str());
     nsecs_t now = systemTime(SYSTEM_TIME_MONOTONIC);
 
-    if (changes.test(Change::MUST_REOPEN)) {
-        mEventHub->requestReopenDevices();
+    if (input_flags::only_reconfigure_merged_devices_once()) {
+        for (auto& [device, rawIds] : mDeviceToEventHubIdsMap) {
+            mPendingArgs += device->configure(now, mConfig, changes);
+        }
     } else {
         for (auto& devicePair : mDevices) {
             std::shared_ptr<InputDevice>& device = devicePair.second;
@@ -635,6 +663,16 @@ bool InputReader::hasKeys(DeviceId deviceId, uint32_t sourceMask,
 
     memset(outFlags, 0, keyCodes.size());
     return markSupportedKeyCodesLocked(deviceId, sourceMask, keyCodes, outFlags);
+}
+
+std::bitset<32> InputReader::getSupportedButtons(DeviceId deviceId, uint32_t sourceMask) const {
+    std::scoped_lock _l(mLock);
+
+    InputDevice* device = findInputDeviceLocked(deviceId);
+    if (!device || device->isIgnored() || !sourcesMatchMask(device->getSources(), sourceMask)) {
+        return {};
+    }
+    return device->getSupportedButtons(sourceMask);
 }
 
 bool InputReader::markSupportedKeyCodesLocked(DeviceId deviceId, uint32_t sourceMask,
@@ -962,6 +1000,12 @@ void InputReader::notifyMouseCursorFadedOnTyping() {
     mPreventingTouchpadTaps = true;
 }
 
+void InputReader::setInputMethodConnectionIsActive(bool isActive) {
+    if (mTracer) {
+        mTracer->setImeConnectionActive(isActive);
+    }
+}
+
 bool InputReader::setKernelWakeEnabled(DeviceId deviceId, bool enabled) {
     std::scoped_lock _l(mLock);
     InputDevice* device = findInputDeviceLocked(deviceId);
@@ -971,6 +1015,36 @@ bool InputReader::setKernelWakeEnabled(DeviceId deviceId, bool enabled) {
     return false;
 }
 
+std::optional<int64_t> InputReader::getKernelWakeupEventCount(DeviceId deviceId) const {
+    if (!com::android::input::flags::enable_read_input_device_wakeup_event_count()) {
+        return std::nullopt;
+    }
+    std::scoped_lock _l(mLock);
+    for (const auto& [eventHubId, device] : mDevices) {
+        if (device->getId() == deviceId) {
+            return mEventHub->getKernelWakeupEventCount(eventHubId);
+        }
+    }
+    return std::nullopt;
+}
+
+void InputReader::onWindowInfosChanged(const gui::WindowInfosUpdate& update) {
+    if (mTracer) {
+        mTracer->onWindowInfosChanged(update);
+    }
+
+    std::scoped_lock _l(mLock);
+    mPendingArgs.emplace_back(NotifyWindowInfosArgs{mContext.getNextId(), update});
+    mEventHub->wake();
+}
+
+void InputReader::onDisplayTopologyChanged(DisplayTopologyGraph&& topology) {
+    std::scoped_lock _l(mLock);
+    mPendingArgs.emplace_back(NotifyDisplayTopologyArgs{mContext.getNextId(),
+                                                        systemTime(SYSTEM_TIME_MONOTONIC),
+                                                        std::move(topology)});
+    mEventHub->wake();
+}
 void InputReader::dump(std::string& dump) {
     std::scoped_lock _l(mLock);
     dumpLocked(dump);
@@ -1014,8 +1088,8 @@ void InputReader::dumpLocked(std::string& dump) {
                          mConfig.wheelVelocityControlParameters.highThreshold,
                          mConfig.wheelVelocityControlParameters.acceleration);
 
-    dump += StringPrintf(INDENT2 "PointerGesture:\n");
-    dump += StringPrintf(INDENT3 "Enabled: %s\n", toString(mConfig.pointerGesturesEnabled));
+    dump += INDENT2 "PointerGesture:\n";
+    dump += INDENT3 "Enabled: " + constToString(mConfig.pointerGesturesEnabled) + "\n";
 
     dump += INDENT3 "Viewports:\n";
     mConfig.dump(dump);
@@ -1077,6 +1151,11 @@ void InputReader::ContextImpl::setLastKeyDownTimestamp(nsecs_t when) {
 
 nsecs_t InputReader::ContextImpl::getLastKeyDownTimestamp() {
     return mReader->mLastKeyDownTimestamp;
+}
+
+int32_t InputReader::ContextImpl::getSwitchState(int32_t switchCode) const {
+    return mReader->getStateLocked(/*deviceId=*/-1, AINPUT_SOURCE_ANY, switchCode,
+                                   &InputDevice::getSwitchState);
 }
 
 void InputReader::ContextImpl::disableVirtualKeysUntil(nsecs_t time) {

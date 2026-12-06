@@ -52,6 +52,8 @@ public:
     void resetModel() final {}
     bool needsMoreSamples() const final { return false; }
     bool isVSyncInPhase(nsecs_t, Fps) final { return false; }
+    bool isVsyncValid(TimePoint, uid_t) final { return true; }
+    void setFrameRateOverrides(std::vector<FrameRateOverride>) final {}
     void setDisplayModePtr(ftl::NonNull<DisplayModePtr>) final {}
     void setRenderRate(Fps, bool, std::vector<FrameRateOverride>) final {}
     void onFrameBegin(TimePoint, scheduler::FrameTime) final {}
@@ -170,7 +172,8 @@ TEST_F(VSyncDispatchRealtimeTest, triple_alarm) {
     auto tracker = std::make_shared<FixedRateIdealStubTracker>();
     auto dispatch =
             std::make_shared<VSyncDispatchTimerQueue>(std::make_unique<Timer>(), tracker,
-                                                      mDispatchGroupThreshold, mVsyncMoveThreshold);
+                                                      mDispatchGroupThreshold, mVsyncMoveThreshold,
+                                                      false /* recomputeVsyncBeforeDispatch */);
 
     static size_t constexpr num_clients = 3;
     std::array<RepeatingCallbackReceiver, num_clients>
@@ -200,7 +203,8 @@ TEST_F(VSyncDispatchRealtimeTest, vascillating_vrr) {
     auto tracker = std::make_shared<VRRStubTracker>(next_vsync_interval);
     auto dispatch =
             std::make_shared<VSyncDispatchTimerQueue>(std::make_unique<Timer>(), tracker,
-                                                      mDispatchGroupThreshold, mVsyncMoveThreshold);
+                                                      mDispatchGroupThreshold, mVsyncMoveThreshold,
+                                                      true /* recomputeVsyncBeforeDispatch */);
 
     RepeatingCallbackReceiver cb_receiver(dispatch, toNs(1ms), toNs(5ms));
 
@@ -219,7 +223,8 @@ TEST_F(VSyncDispatchRealtimeTest, fixed_jump) {
     auto tracker = std::make_shared<VRRStubTracker>(toNs(3ms));
     auto dispatch =
             std::make_shared<VSyncDispatchTimerQueue>(std::make_unique<Timer>(), tracker,
-                                                      mDispatchGroupThreshold, mVsyncMoveThreshold);
+                                                      mDispatchGroupThreshold, mVsyncMoveThreshold,
+                                                      true /* recomputeVsyncBeforeDispatch */);
 
     RepeatingCallbackReceiver cb_receiver(dispatch, toNs(1ms), toNs(5ms));
 

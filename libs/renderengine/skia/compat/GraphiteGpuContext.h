@@ -35,7 +35,8 @@ public:
     std::unique_ptr<SkiaBackendTexture> makeBackendTexture(AHardwareBuffer* buffer,
                                                            bool isOutputBuffer) override;
 
-    sk_sp<SkSurface> createRenderTarget(SkImageInfo imageInfo) override;
+    sk_sp<SkSurface> createRenderTarget(SkImageInfo imageInfo, const SkSurfaceProps* props,
+                                        const char* label) override;
 
     constexpr RenderEngine::SkiaBackend getBackend_onlyUseForCriticalWorkarounds() const override {
         return RenderEngine::SkiaBackend::Graphite;
@@ -45,6 +46,7 @@ public:
     bool isAbandonedOrDeviceLost() override;
     bool supportsProtectedContent() const override;
 
+    void setSupportsProtectedContextRecovery(bool supportsProtectedContextRecovery) override;
     void setResourceCacheLimit(size_t maxResourceBytes) override;
     void purgeUnlockedScratchResources() override;
     void purgeResourcesNotUsedIn(std::chrono::milliseconds) override;
@@ -57,11 +59,15 @@ public:
                                                     const size_t cacheLimit)>
                                          dumpCache) const override;
 
+    void setupForCapture(SkSharingSerialContext&) override;
+
 private:
     DISALLOW_COPY_AND_ASSIGN(GraphiteGpuContext);
 
     std::shared_ptr<skgpu::graphite::Context> mContext;
     std::shared_ptr<skgpu::graphite::Recorder> mRecorder;
+
+    bool mSupportsProtectedContextRecovery = false;
 };
 
 } // namespace android::renderengine::skia

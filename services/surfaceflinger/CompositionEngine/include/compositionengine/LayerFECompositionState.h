@@ -21,9 +21,11 @@
 #include <android/gui/BorderSettings.h>
 #include <android/gui/BoxShadowSettings.h>
 #include <android/gui/CachingHint.h>
+#include <android/gui/ISystemContentPriorityConstants.h>
 #include <common/LayerFilter.h>
 #include <gui/DisplayLuts.h>
 #include <gui/HdrMetadata.h>
+#include <include/private/SkHdrMetadata.h>
 #include <math/mat4.h>
 #include <ui/BlurRegion.h>
 #include <ui/FloatRect.h>
@@ -46,6 +48,7 @@
 #include <ui/StretchEffect.h>
 
 #include "DisplayHardware/Hal.h"
+#include "Tracking/Trackers.h"
 
 #include <aidl/android/hardware/graphics/composer3/Composition.h>
 
@@ -89,6 +92,78 @@ inline void PrintTo(const GenericLayerMetadataEntry& v, ::std::ostream* os) {
 
 using GenericLayerMetadataMap = std::unordered_map<std::string, GenericLayerMetadataEntry>;
 
+class UnboundedSupportFloatRect {
+public:
+    UnboundedSupportFloatRect() : mIsUnbounded(true) {}
+    explicit UnboundedSupportFloatRect(const FloatRect& rect) : mValue(rect), mIsUnbounded(false) {}
+
+    bool isUnbounded() const { return mIsUnbounded.get(); }
+
+    FloatRect toFloatRect() const {
+        return mIsUnbounded.get() ? mUnboundedValue.get() : mValue.get();
+    }
+
+    void setValue(const FloatRect& rect) {
+        mValue = rect;
+        mIsUnbounded = false;
+    }
+
+    void setUnboundedValue(const FloatRect& unboundedValue) {
+        mIsUnbounded = true;
+        mUnboundedValue = unboundedValue;
+    }
+
+    std::string toString() const {
+        if (isUnbounded()) {
+            return "unbounded";
+        }
+        return toFloatRect().toString();
+    }
+
+    // Allow UnboundedSupportFloatRect to be used where FloatRect is expected.
+    //
+    // Example:
+    //
+    //   void floatRectConsumer(const FloatRect& rect);
+    //   UnboundedSupportFloatRect unboundedSupportFloatRect;
+    //   floatRectConsumer(unboundedSupportFloatRect)
+    operator FloatRect() const {
+        return toFloatRect();
+    }
+
+    // Allow UnboundedSupportFloatRect to be assigned from FloatRect.
+    //
+    // Example:
+    //
+    //   UnboundedSupportFloatRect unbounded = floatRect;
+    UnboundedSupportFloatRect& operator=(const FloatRect& rect) {
+        setValue(rect);
+        return *this;
+    }
+
+    UnboundedSupportFloatRect intersect(const UnboundedSupportFloatRect& other) const {
+        FloatRect intersectedRect = toFloatRect().intersect(other.toFloatRect());
+        if (isUnbounded() && other.isUnbounded()) {
+            UnboundedSupportFloatRect result;
+            result.setUnboundedValue(intersectedRect);
+            return result;
+        } else {
+            return UnboundedSupportFloatRect(intersectedRect);
+        }
+    }
+
+    UnboundedSupportFloatRect intersect(const FloatRect& other) const {
+        return UnboundedSupportFloatRect(toFloatRect().intersect(other));
+    }
+
+private:
+    TrackedPrimitive<FloatRect, TrackedField::kBounds> mValue;
+    TrackedPrimitive<FloatRect, TrackedField::kBounds> mUnboundedValue{kDefaultUnboundedRect};
+    TrackedPrimitive<bool, TrackedField::kBounds> mIsUnbounded{true};
+
+    static constexpr FloatRect kDefaultUnboundedRect = {-50000.f, -50000.f, 50000.f, 50000.f};
+};
+
 /*
  * Used by LayerFE::getCompositionState
  * Note that fields that affect HW composer state may need to be mirrored into
@@ -106,7 +181,7 @@ struct LayerFECompositionState {
      */
 
     // The filter that determines which outputs include this layer
-    LayerFilter outputFilter;
+    TrackedLayerFilter<TrackedField::kLayerStack> outputFilter;
 
     // If false, this layer should not be considered visible
     bool isVisible{true};
@@ -115,13 +190,13 @@ struct LayerFECompositionState {
     bool isOpaque{true};
 
     // If true, invalidates the entire visible region
-    bool contentDirty{false};
+    TrackedPrimitive<bool, TrackedField::kInvalidate> contentDirty{false};
 
     // The alpha value for this layer
     float alpha{1.f};
 
     // Background blur in pixels
-    int backgroundBlurRadius{0};
+    TrackedPrimitive<int, TrackedField::kBackgroundBlurRadius> backgroundBlurRadius{0};
 
     // Background blur content scale factor, between 0.0 and 1.0
     float backgroundBlurScale{1.0f};
@@ -130,7 +205,7 @@ struct LayerFECompositionState {
     bool isTextureSamplingBehind{false};
 
     // The transform from layer local coordinates to composition coordinates
-    ui::Transform geomLayerTransform;
+    TrackedTransform<TrackedField::kPosition, TrackedField::kTransform> geomLayerTransform;
 
     // The inverse of the layer transform
     ui::Transform geomInverseLayerTransform;
@@ -139,14 +214,16 @@ struct LayerFECompositionState {
     // transparent.
     Region transparentRegionHint;
 
+    virtual Region getOpaqueRegion() const;
+
     // The blend mode for this layer
     hal::BlendMode blendMode{hal::BlendMode::INVALID};
 
     // The bounds of the layer in layer local coordinates
-    FloatRect geomLayerBounds;
+    UnboundedSupportFloatRect geomLayerBounds;
 
     // The crop to apply to the layer in layer local coordinates
-    FloatRect geomLayerCrop;
+    UnboundedSupportFloatRect geomLayerCrop;
 
     ShadowSettings shadowSettings;
 
@@ -187,13 +264,13 @@ struct LayerFECompositionState {
     // The buffer and related state
     sp<GraphicBuffer> buffer;
     sp<Fence> acquireFence = Fence::NO_FENCE;
-    Region surfaceDamage;
+    TrackedRegion<TrackedField::kDamageRegion> surfaceDamage;
     uint64_t frameNumber = 0;
 
     // Most recent frameId for the RenderCommandBuffer path when using
     // compositor side rendering. Mostly passed through here as a way to
     // check diffs when caching.
-    uint64_t renderCommandBufferFrameId;
+    uint64_t renderCommandBufferFrameId = 0;
 
     // The handle to use for a sideband stream for this layer
     sp<NativeHandle> sidebandStream;
@@ -201,7 +278,7 @@ struct LayerFECompositionState {
     bool sidebandStreamHasFrame{false};
 
     // The color for this layer
-    half4 color;
+    TrackedColor<TrackedField::kColor> color;
 
     /*
      * Per-frame presentation state
@@ -212,17 +289,17 @@ struct LayerFECompositionState {
     bool isColorspaceAgnostic{false};
 
     // The dataspace for this layer
-    ui::Dataspace dataspace{ui::Dataspace::UNKNOWN};
+    TrackedPrimitive<ui::Dataspace, TrackedField::kDataspace> dataspace{ui::Dataspace::UNKNOWN};
 
     // The metadata for this layer
     HdrMetadata hdrMetadata;
 
     // The color transform
-    mat4 colorTransform;
+    TrackedPrimitive<mat4, TrackedField::kColorTransform> colorTransform;
     bool colorTransformIsIdentity{true};
 
     // True if the layer has protected content
-    bool hasProtectedContent{false};
+    TrackedPrimitive<bool, TrackedField::kIsProtected> hasProtectedContent{false};
 
     /*
      * Cursor state
@@ -240,6 +317,8 @@ struct LayerFECompositionState {
     float currentHdrSdrRatio = 1.f;
     float desiredHdrSdrRatio = 0.f;
 
+    std::optional<skhdr::AdaptiveGlobalToneMap> agtm;
+
     // A picture profile handle refers to a PictureProfile configured on the display, which is a
     // set of parameters that configures the picture processing hardware that is used to enhance
     // the quality of buffer contents.
@@ -249,6 +328,8 @@ struct LayerFECompositionState {
     int64_t pictureProfilePriority;
 
     gui::CachingHint cachingHint = gui::CachingHint::Enabled;
+
+    int32_t systemContentPriority = gui::ISystemContentPriorityConstants::Unset;
 
     std::shared_ptr<gui::DisplayLuts> luts;
 

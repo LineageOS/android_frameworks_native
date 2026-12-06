@@ -63,8 +63,8 @@ std::list<NotifyArgs> RelativeModeGestureConverter::reset(nsecs_t when) {
         mButtonState = 0;
         if (pointerDown) {
             coords.setAxisValue(AMOTION_EVENT_AXIS_PRESSURE, 0.0f);
-            out.push_back(makeMotionArgs(when, when, AMOTION_EVENT_ACTION_UP, /*actionButton=*/0,
-                                         mButtonState, &coords));
+            out.push_back(makeMotionArgs(when, when, AMOTION_EVENT_ACTION_CANCEL,
+                                         /*actionButton=*/0, mButtonState, &coords));
         }
     }
     mDownTime = 0;
@@ -198,9 +198,9 @@ NotifyMotionArgs RelativeModeGestureConverter::makeMotionArgs(nsecs_t when, nsec
                                                               int32_t action, int32_t actionButton,
                                                               int32_t buttonState,
                                                               const PointerCoords* pointerCoords) {
-    int32_t flags = 0;
+    ftl::Flags<MotionFlag> flags = {};
     if (action == AMOTION_EVENT_ACTION_CANCEL) {
-        flags |= AMOTION_EVENT_FLAG_CANCELED;
+        flags |= MotionFlag::CANCELED;
     }
 
     PointerProperties pointerProperties;
@@ -209,7 +209,7 @@ NotifyMotionArgs RelativeModeGestureConverter::makeMotionArgs(nsecs_t when, nsec
     pointerProperties.toolType = ToolType::MOUSE;
 
     return NotifyMotionArgs(mReaderContext.getNextId(), when, readTime, mDeviceId, SOURCE,
-                            ui::LogicalDisplayId::INVALID, POLICY_FLAG_WAKE, action, actionButton,
+                            ui::LogicalDisplayId::INVALID, PolicyFlag::WAKE, action, actionButton,
                             flags, mReaderContext.getGlobalMetaState(), buttonState,
                             MotionClassification::NONE, /*pointerCount=*/1, &pointerProperties,
                             pointerCoords, /*xPrecision=*/1.0f, /*yPrecision=*/1.0f,

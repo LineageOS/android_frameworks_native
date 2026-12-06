@@ -27,6 +27,7 @@
 #include <ftl/enum.h>
 #include <ftl/expected.h>
 #include <gui/WindowInfo.h>
+#include <flat_map>
 #include <unordered_set>
 
 #include "DebugConfig.h"
@@ -34,6 +35,7 @@
 
 using android::gui::FocusRequest;
 using android::gui::WindowInfoHandle;
+using android::os::FocusDirection;
 
 namespace android::inputdispatcher {
 
@@ -61,51 +63,73 @@ std::optional<FocusRequest> FocusResolver::getFocusRequest(ui::LogicalDisplayId 
  * for focus ('isTokenFocusable' returns OK), then we will continue to grant it focus otherwise
  * we will check if the previous focus request is eligible to receive focus.
  */
-std::optional<FocusResolver::FocusChanges> FocusResolver::setInputWindows(
-        ui::LogicalDisplayId displayId, const std::vector<sp<WindowInfoHandle>>& windows) {
-    std::string removeFocusReason;
+std::vector<FocusResolver::FocusChanges> FocusResolver::setInputWindows(
+        const std::flat_map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>>&
+                windowsByDisplay) {
+    std::vector<FocusChanges> allChanges;
+    // If the display is losing focus, insert the focus change at the front to ensure all focus
+    // losses are processed before focus gains.
 
-    const std::optional<FocusRequest> request = getFocusRequest(displayId);
-    const sp<IBinder> currentFocus = getFocusedWindowToken(displayId);
+    for (const auto& [displayId, windows] : windowsByDisplay) {
+        const sp<IBinder> currentFocus = getFocusedWindowToken(displayId);
+        const std::optional<FocusRequest> request = getFocusRequest(displayId);
+        sp<IBinder> newFocus = nullptr;
+        std::string reason;
+        std::string tokenName;
 
-    // Find the next focused token based on the latest FocusRequest. If the requested focus window
-    // cannot be focused, focus will be removed.
-    if (request) {
-        sp<IBinder> requestedFocus = request->token;
-        ftl::Expected<sp<WindowInfoHandle>, Focusability> result =
-                getResolvedFocusWindow(requestedFocus, windows);
-        if (result.has_value() && result.value()->getToken() == currentFocus) {
-            return std::nullopt;
+        // Find the next focused token based on the latest FocusRequest. If the requested focus
+        // window cannot be focused, focus will be removed.
+        if (request) {
+            sp<IBinder> requestedFocus = request->token;
+            ftl::Expected<sp<WindowInfoHandle>, Focusability> result =
+                    getResolvedFocusWindow(requestedFocus, windows);
+            if (result.has_value()) {
+                const sp<WindowInfoHandle>& window = result.value();
+                LOG_ALWAYS_FATAL_IF(window == nullptr,
+                                    "Focused window should be non-null when result is OK!");
+                newFocus = window->getToken();
+                tokenName = window->getName();
+                mLastFocusResultByDisplay[displayId] = Focusability::OK;
+            } else {
+                reason = ftl::enum_string(result.error());
+                mLastFocusResultByDisplay[displayId] = result.error();
+            }
         }
-        const Focusability previousResult = mLastFocusResultByDisplay[displayId];
-        mLastFocusResultByDisplay[displayId] =
-                result.has_value() ? Focusability::OK : result.error();
-        if (result.has_value()) {
-            const sp<WindowInfoHandle>& window = result.value();
-            LOG_ALWAYS_FATAL_IF(window == nullptr,
-                                "Focused window should be non-null when result is OK!");
-            return updateFocusedWindow(displayId,
-                                       "Window became focusable. Previous reason: " +
-                                               ftl::enum_string(previousResult),
-                                       window->getToken(), window->getName());
+
+        if (newFocus == currentFocus) {
+            continue;
         }
-        removeFocusReason =
-                ftl::enum_string(result.has_value() ? Focusability::OK : result.error());
+
+        // Focused window is no longer focusable and we don't have a suitable focus request to
+        // grant. Remove focus if needed.
+        if (newFocus == nullptr) {
+            std::vector<FocusChanges> focusChanges =
+                    updateFocusedWindow(displayId, reason, nullptr, FocusDirection::UNDEFINED);
+            allChanges.insert(allChanges.begin(), focusChanges.begin(), focusChanges.end());
+        } else {
+            const Focusability previousResult = mLastFocusResultByDisplay[displayId];
+
+            std::string gainReason =
+                    "Window became focusable. Previous reason: " + ftl::enum_string(previousResult);
+
+            std::vector<FocusChanges> focusChanges =
+                    updateFocusedWindow(displayId, gainReason, newFocus, request->direction,
+                                        tokenName);
+            allChanges.insert(allChanges.end(), focusChanges.begin(), focusChanges.end());
+        }
     }
 
-    // Focused window is no longer focusable and we don't have a suitable focus request to grant.
-    // Remove focus if needed.
-    return updateFocusedWindow(displayId, removeFocusReason, nullptr);
+    return allChanges;
 }
 
-std::optional<FocusResolver::FocusChanges> FocusResolver::setFocusedWindow(
+std::vector<FocusResolver::FocusChanges> FocusResolver::setFocusedWindow(
         const FocusRequest& request, const std::vector<sp<WindowInfoHandle>>& windows) {
     const ui::LogicalDisplayId displayId = ui::LogicalDisplayId{request.displayId};
     const sp<IBinder> currentFocus = getFocusedWindowToken(displayId);
     if (currentFocus == request.token) {
         ALOGD_IF(DEBUG_FOCUS, "setFocusedWindow %s on display %s ignored, reason: already focused",
                  request.windowName.c_str(), displayId.toString().c_str());
-        return std::nullopt;
+        return {};
     }
 
     ftl::Expected<sp<WindowInfoHandle>, Focusability> result =
@@ -120,7 +144,7 @@ std::optional<FocusResolver::FocusChanges> FocusResolver::setFocusedWindow(
         LOG_ALWAYS_FATAL_IF(window == nullptr,
                             "Focused window should be non-null when result is OK!");
         return updateFocusedWindow(displayId, "setFocusedWindow", window->getToken(),
-                                   window->getName());
+                                   request.direction, window->getName());
     }
 
     // The requested window is not currently focusable. Wait for the window to become focusable
@@ -130,7 +154,7 @@ std::optional<FocusResolver::FocusChanges> FocusResolver::setFocusedWindow(
                                "Waiting for window because " +
                                        ftl::enum_string(result.has_value() ? Focusability::OK
                                                                            : result.error()),
-                               nullptr);
+                               nullptr, FocusDirection::UNDEFINED);
 }
 
 /**
@@ -202,12 +226,12 @@ FocusResolver::isTokenFocusable(const sp<IBinder>& token,
     return visibleWindowHandle;
 }
 
-std::optional<FocusResolver::FocusChanges> FocusResolver::updateFocusedWindow(
+std::vector<FocusResolver::FocusChanges> FocusResolver::updateFocusedWindow(
         ui::LogicalDisplayId displayId, const std::string& reason, const sp<IBinder>& newFocus,
-        const std::string& tokenName) {
+        FocusDirection direction, const std::string& tokenName) {
     sp<IBinder> oldFocus = getFocusedWindowToken(displayId);
     if (newFocus == oldFocus) {
-        return std::nullopt;
+        return {};
     }
     if (newFocus) {
         mFocusedWindowTokenByDisplay[displayId] = {tokenName, newFocus};
@@ -215,7 +239,7 @@ std::optional<FocusResolver::FocusChanges> FocusResolver::updateFocusedWindow(
         mFocusedWindowTokenByDisplay.erase(displayId);
     }
 
-    return {{oldFocus, newFocus, displayId, reason}};
+    return {{oldFocus, newFocus, displayId, reason, tokenName, direction}};
 }
 
 std::string FocusResolver::dumpFocusedWindows() const {
@@ -229,8 +253,7 @@ std::string FocusResolver::dumpFocusedWindows() const {
     std::string dump;
     dump += INDENT "FocusedWindows:\n";
     for (const auto& [displayId, namedToken] : mFocusedWindowTokenByDisplay) {
-        dump += base::StringPrintf(INDENT2 "displayId=%s, name='%s'\n",
-                                   displayId.toString().c_str(), namedToken.first.c_str());
+        dump += INDENT2 "displayId=" + displayId.toString() + ", name='" + namedToken.first + "'\n";
     }
     return dump;
 }
@@ -246,9 +269,8 @@ std::string FocusResolver::dump() const {
         auto it = mLastFocusResultByDisplay.find(displayId);
         std::string result =
                 it != mLastFocusResultByDisplay.end() ? ftl::enum_string(it->second) : "";
-        dump += base::StringPrintf(INDENT2 "displayId=%s, name='%s' result='%s'\n",
-                                   displayId.toString().c_str(), request.windowName.c_str(),
-                                   result.c_str());
+        dump += INDENT2 "displayId=" + displayId.toString() + ", name='" + request.windowName +
+                "' result='" + result + "'\n";
     }
     return dump;
 }

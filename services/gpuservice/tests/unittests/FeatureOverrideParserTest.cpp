@@ -22,10 +22,13 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <com_android_graphicsenv_flags.h>
 #include <feature_override/FeatureOverrideParser.h>
 
 using ::testing::AtLeast;
 using ::testing::Return;
+
+namespace graphicsenv_flags = com::android::graphicsenv::flags;
 
 namespace android {
 namespace {
@@ -392,9 +395,115 @@ testing::AssertionResult validatePackageOverrides3(const FeatureOverrides &overr
 
 TEST_F(FeatureOverrideParserTest, packageOverrides3) {
     FeatureOverrideParser featureOverrideParser(getTestBinarypbPath(kFilename));
-        const FeatureOverrides &overrides = featureOverrideParser.getCachedFeatureOverrides();
+    const FeatureOverrides& overrides = featureOverrideParser.getCachedFeatureOverrides();
 
     EXPECT_TRUE(validatePackageOverrides3(overrides));
+}
+
+testing::AssertionResult validateVendorOverrides(const FeatureOverrides& overrides) {
+    size_t expectedGlobalFeaturesSize = 4;
+    if (overrides.mGlobalFeatures.size() != expectedGlobalFeaturesSize) {
+        return testing::AssertionFailure()
+                << "overrides.mGlobalFeatures.size(): " << overrides.mGlobalFeatures.size()
+                << ", expected: " << expectedGlobalFeaturesSize;
+    }
+
+    bool foundGlobalOverrides1 = false;
+    bool foundGlobalOverridesVendorOnly = false;
+    for (const auto& cfg : overrides.mGlobalFeatures) {
+        if (cfg.mFeatureName == "globalOverrides1") {
+            foundGlobalOverrides1 = true;
+            if (!cfg.mEnabled) {
+                return testing::AssertionFailure()
+                        << "globalOverrides1 should be overridden to True by vendor config";
+            }
+        } else if (cfg.mFeatureName == "globalOverridesVendorOnly") {
+            foundGlobalOverridesVendorOnly = true;
+            if (!cfg.mEnabled) {
+                return testing::AssertionFailure() << "globalOverridesVendorOnly should be enabled";
+            }
+        } else if (cfg.mFeatureName == "globalOverrides2" ||
+                   cfg.mFeatureName == "globalOverrides3") {
+            // Retained system global feature overrides
+        } else {
+            return testing::AssertionFailure() << "unrecognized global override features";
+        }
+    }
+    if (!foundGlobalOverrides1 || !foundGlobalOverridesVendorOnly) {
+        return testing::AssertionFailure()
+                << "Missing expected global features after combining system and vendor configs";
+    }
+
+    size_t expectedPackageFeaturesSize = 4;
+    if (overrides.mPackageFeatures.size() != expectedPackageFeaturesSize) {
+        return testing::AssertionFailure()
+                << "overrides.mPackageFeatures.size(): " << overrides.mPackageFeatures.size()
+                << ", expected: " << expectedPackageFeaturesSize;
+    }
+
+    const std::string pkg1 = "com.gpuservice_unittest.packageOverrides1";
+    if (!overrides.mPackageFeatures.count(pkg1)) {
+        return testing::AssertionFailure() << "Missing package " << pkg1;
+    }
+    const auto& pkg1Features = overrides.mPackageFeatures.at(pkg1);
+    if (pkg1Features.size() != 2) {
+        return testing::AssertionFailure()
+                << "pkg1Features.size(): " << pkg1Features.size() << ", expected: 2";
+    }
+    for (const auto& cfg : pkg1Features) {
+        if (cfg.mFeatureName == "packageOverrides1") {
+            if (cfg.mEnabled) {
+                return testing::AssertionFailure()
+                        << "packageOverrides1 should be overridden to False by vendor config";
+            }
+        } else if (cfg.mFeatureName == "packageOverridesVendorOnly") {
+            if (!cfg.mEnabled) {
+                return testing::AssertionFailure()
+                        << "packageOverridesVendorOnly should be enabled";
+            }
+        } else {
+            return testing::AssertionFailure() << "unrecognized pkg1 override features";
+        }
+    }
+
+    const std::string pkgVendor = "com.gpuservice_unittest.packageOverridesVendorOnly";
+    if (!overrides.mPackageFeatures.count(pkgVendor)) {
+        return testing::AssertionFailure() << "Missing package " << pkgVendor;
+    }
+    const auto& pkgVendorFeatures = overrides.mPackageFeatures.at(pkgVendor);
+    if (pkgVendorFeatures.size() != 1 || pkgVendorFeatures[0].mFeatureName != "pkgVendorFeature") {
+        return testing::AssertionFailure() << "Incorrect features for vendor only package";
+    }
+
+    return testing::AssertionSuccess();
+}
+
+TEST_F(FeatureOverrideParserTest, vendorOverridesSystemAndCombines) {
+    const std::string kVendorFilename = "gpuservice_unittest_feature_config_vendor_vk.binarypb";
+
+    // When feature is disabled, it should only contain system feature config flags.
+    if (!graphicsenv_flags::vendor_angle_feature_overrides()) {
+        FeatureOverrideParser parserDisabled(getTestBinarypbPath(kFilename),
+                                             getTestBinarypbPath(kVendorFilename));
+        const FeatureOverrides& overridesDisabled = parserDisabled.getCachedFeatureOverrides();
+
+        EXPECT_TRUE(validateFeatureConfigTestTxtpbSizes(overridesDisabled));
+        EXPECT_TRUE(validateGlobalOverrides1(overridesDisabled));
+        EXPECT_TRUE(validateGlobalOverrides2(overridesDisabled));
+        EXPECT_TRUE(validateGlobalOverrides3(overridesDisabled));
+        EXPECT_TRUE(validatePackageOverrides1(overridesDisabled));
+        EXPECT_TRUE(validatePackageOverrides2(overridesDisabled));
+        EXPECT_TRUE(validatePackageOverrides3(overridesDisabled));
+    }
+
+    // When feature is enabled, it should contain both system and vendor config flags.
+    if (graphicsenv_flags::vendor_angle_feature_overrides()) {
+        FeatureOverrideParser parserEnabled(getTestBinarypbPath(kFilename),
+                                            getTestBinarypbPath(kVendorFilename));
+        const FeatureOverrides& overridesEnabled = parserEnabled.getCachedFeatureOverrides();
+
+        EXPECT_TRUE(validateVendorOverrides(overridesEnabled));
+    }
 }
 
 } // namespace

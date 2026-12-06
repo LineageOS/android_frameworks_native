@@ -14,27 +14,35 @@
 
 //! Service for managing VMs for trusted AI compute
 
+mod atom;
 mod config;
 mod instance_data;
+mod memory;
 mod package_manager;
 mod payload;
 mod vsock_selinux;
 
+use crate::atom::record_aiseal_vm_ready;
 use crate::config::{AiSealConfig, ExportedServiceWithOwner};
-use crate::instance_data::{invalidate_current_vm, InstanceData};
+use crate::instance_data::{
+    InstanceData, invalidate_current_vm, read_boot_history, reset_boot_history, write_boot_history,
+};
 use crate::package_manager::PackageManager;
 use crate::payload::VmPayload;
 use crate::vsock_selinux::connect_with_cid_port_context;
+use android_aiseal_flags::aiseal_enable_ramdump;
+
 use aiseal_internal_service_aidl::aidl::com::android::internal::aiseal::IAiSealInternalService::{
     BnAiSealInternalService, IAiSealInternalService,
 };
 use aisealhostservice_aidl::aidl::android::aiseal::IAiSealHostService::{
     BnAiSealHostService, IAiSealHostService,
 };
+use aiseal_internal_service_aidl::aidl::com::android::internal::aiseal::IAiSealSystemInternalService::IAiSealSystemInternalService;
 use android_os_permissions_aidl::aidl::android::os::IPermissionController::IPermissionController;
 use android_system_virtualizationcommon::aidl::android::system::virtualizationcommon::{
     ICEStoreKEK::{BnCEStoreKEK, ICEStoreKEK},
-    IGuestAgent::IGuestAgent,
+    IMicrodroidGuestAgent::{BpMicrodroidGuestAgent, IMicrodroidGuestAgent},
 };
 use android_system_virtualizationservice::aidl::android::system::virtualizationservice::{
     CpuOptions::CpuOptions,
@@ -46,10 +54,10 @@ use android_system_virtualizationservice::aidl::android::system::virtualizations
     },
     VirtualMachineConfig::VirtualMachineConfig,
 };
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use binder::{
-    add_service, BinderFeatures, ExceptionCode, Interface, IntoBinderResult, ParcelFileDescriptor,
-    ProcessState, Strong, ThreadState,
+    BinderFeatures, DeathRecipient, ExceptionCode, IBinder, Interface, IntoBinderResult,
+    ParcelFileDescriptor, ProcessState, Strong, ThreadState, add_service,
 };
 use log::{error, info, warn};
 use rustutils::android::system_properties::PropertyWatcher;
@@ -60,11 +68,14 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use vmclient::{DeathReason, ErrorCode, VmInstance, VmWaitError};
 
 const LOG_TAG: &str = "AiSealHostService";
 const AISEAL_VM_START_TIMEOUT: Duration = Duration::from_secs(244);
+const MAX_BOOT_FAILURES: u32 = 5;
+
+const MICRODROID_VENDOR_IMAGE: &str = "/vendor/etc/avf/microdroid/microdroid_vendor.img";
 
 fn handle_vm_death(
     reason: DeathReason,
@@ -72,6 +83,12 @@ fn handle_vm_death(
     instance_id: &[u8; 64],
     vm_dir: &str,
 ) -> Result<()> {
+    let mut history = read_boot_history().unwrap_or_default();
+    history.death_reasons.push(format!("{:?}", reason));
+    if history.death_reasons.len() > MAX_BOOT_FAILURES as usize {
+        history.death_reasons.remove(0);
+    }
+
     match reason {
         DeathReason::PvmFirmwarePublicKeyMismatch
         | DeathReason::PvmFirmwareInstanceImageChanged
@@ -81,11 +98,22 @@ fn handle_vm_death(
             // All verification errors should invalidate stored data
             invalidate_current_vm(instance_id, vm_dir, virt_service)
         }
+        DeathReason::Hangup => {
+            error!("VM timed out during startup, not incrementing failure counter.");
+            write_boot_history(&history)
+        }
         _ => {
             error!("Unexpected VM death: {reason:?}");
-            // All other death reasons may be temporary, don't invalidate data
-            // TODO: try to cleanup data on repeated failures
-            Ok(())
+            history.boot_failures += 1;
+            if history.boot_failures >= MAX_BOOT_FAILURES {
+                warn!(
+                    "Wiping VM storage due to {} consecutive boot failures. Reasons: {:?}",
+                    history.boot_failures, history.death_reasons
+                );
+                invalidate_current_vm(instance_id, vm_dir, virt_service)
+            } else {
+                write_boot_history(&history)
+            }
         }
     }
 }
@@ -121,6 +149,8 @@ fn try_main() -> Result<()> {
 
     wait_for_boot_completed()?;
 
+    let aiseal_ready_timer = Instant::now();
+
     ProcessState::start_thread_pool();
 
     let virtmgr: vmclient::VirtualizationService =
@@ -147,13 +177,26 @@ fn try_main() -> Result<()> {
 
     let payload = VmPayload::load(&pm, virtualization_service.as_ref(), &vm_dir, &aiseal_config)?;
 
-    let custom_config = Some(CustomConfig { ..Default::default() });
+    let vendor =
+        match std::fs::OpenOptions::new().read(true).write(false).open(MICRODROID_VENDOR_IMAGE) {
+            Ok(file) => {
+                info!("{MICRODROID_VENDOR_IMAGE} exists, booting with it");
+                Some(ParcelFileDescriptor::new(file))
+            }
+            Err(e) => {
+                warn!("Failed to open {MICRODROID_VENDOR_IMAGE}: {e:#?}");
+                None
+            }
+        };
+
+    let custom_config = Some(CustomConfig { vendorImage: vendor, ..Default::default() });
 
     info!(
         "Starting VM: debuggable={}, protected_vm={}",
         aiseal_config.debuggable, aiseal_config.protected_vm
     );
-
+    // Check the flag to determine if ramdump should be enabled
+    let ramdump = aiseal_enable_ramdump() && aiseal_config.debuggable;
     let config = VirtualMachineConfig::AppConfig(VirtualMachineAppConfig {
         name: String::from("AiSeal"),
         osName: String::from("microdroid"),
@@ -168,8 +211,13 @@ fn try_main() -> Result<()> {
         debugLevel: if aiseal_config.debuggable { DebugLevel::FULL } else { DebugLevel::NONE },
         protectedVm: aiseal_config.protected_vm,
         memoryMib: aiseal_config.memory_mib,
-        cpuOptions: CpuOptions { cpuTopology: CpuTopology::CpuCount(1) },
+        // The default implementation of `CpuOptions` yields standard AIDL defaults
+        // (e.g., false, 0, None). Using this guarantees that unassigned or newly added
+        // fields receive safe, predictable defaults without causing unintended
+        // behavior in the service.
+        cpuOptions: CpuOptions { cpuTopology: CpuTopology::CpuCount(1), ..Default::default() },
         customConfig: custom_config,
+        ramdump,
         ..Default::default()
     });
 
@@ -188,11 +236,19 @@ fn try_main() -> Result<()> {
     instance.start(Some(callback)).context("Failed to start VM")?;
 
     let ready = instance.wait_until_ready(AISEAL_VM_START_TIMEOUT);
+    record_aiseal_vm_ready(aiseal_ready_timer.elapsed(), ready.is_ok());
     match ready {
         Ok(()) => {
             info!("VM ready");
+            reset_boot_history()?;
         }
         Err(VmWaitError::TimedOut) => {
+            handle_vm_death(
+                DeathReason::Hangup,
+                virtualization_service.as_ref(),
+                &instance_id,
+                &vm_dir,
+            )?;
             bail!("VM timed out during startup");
         }
         Err(VmWaitError::Died { reason }) => {
@@ -212,6 +268,13 @@ fn try_main() -> Result<()> {
                 handle_vm_death(reason, virtualization_service.as_ref(), &instance_id, &vm_dir)?;
                 bail!("VM has unexpectedly finished - reason {:?}", reason);
             }
+            // If the VM finished without a death reason, we still treat it as a failure
+            handle_vm_death(
+                DeathReason::Unknown,
+                virtualization_service.as_ref(),
+                &instance_id,
+                &vm_dir,
+            )?;
             bail!("VM has unexpectedly finished");
         }
     }
@@ -221,8 +284,17 @@ fn try_main() -> Result<()> {
     add_service("aiseal_host", host_service.as_binder()).context("Registering host service")?;
 
     let internal_service = AiSealInternalService::new_binder(instance.clone());
-    add_service("aiseal_internal", internal_service.as_binder())
-        .context("Registering internal service")?;
+    let aiseal_system_service: Strong<dyn IAiSealSystemInternalService> =
+        binder::wait_for_interface("aiseal_system_internal")
+            .context("Failed to connect to AiSealSystemInternalService")?;
+    let mut on_system_server_death = DeathRecipient::new(move || {
+        error!("system_server (AiSealSystemInternalService) died, exiting aisealhostservice");
+        std::process::exit(1);
+    });
+    aiseal_system_service.as_binder().link_to_death(&mut on_system_server_death)?;
+    aiseal_system_service
+        .registerAiSealInternalService(&internal_service)
+        .context("Failed to register internal service")?;
 
     std::thread::spawn(move || {
         let reason = instance.wait_for_death();
@@ -335,6 +407,7 @@ struct AiSealHostService {
     pm: PackageManager,
     instance: Arc<VmInstance>,
     service_to_owner: HashMap<String, ExportedServiceWithOwner>,
+    memory_manager: memory::MemoryManager,
 }
 
 // TODO: implement dump
@@ -348,8 +421,13 @@ impl AiSealHostService {
         config: AiSealConfig,
     ) -> Strong<dyn IAiSealHostService> {
         let service_to_owner = config.aiseal_payload_config.get_service_to_owner_map();
+        let memory_manager = memory::MemoryManager::new(
+            instance.clone() as Arc<dyn memory::VmMemory>,
+            config.memory_mib,
+        );
+
         BnAiSealHostService::new_binder(
-            AiSealHostService { pm, instance, service_to_owner },
+            AiSealHostService { pm, instance, service_to_owner, memory_manager },
             BinderFeatures { set_requesting_sid: true, ..BinderFeatures::default() },
         )
     }
@@ -397,6 +475,21 @@ impl IAiSealHostService for AiSealHostService {
         connect_with_cid_port_context(self.instance.cid() as u32, port, &vsock_new_context)
             .or_binder_exception(ExceptionCode::SECURITY)
     }
+
+    fn donateMemoryBuffer(&self, key: &str, buffer: &ParcelFileDescriptor) -> binder::Result<()> {
+        check_manage_permission()?;
+        self.memory_manager.donate_memory_buffer(key, &memory::RealDmaBufDescriptor(buffer))
+    }
+
+    fn relinquishMemoryBuffer(&self, key: &str) -> binder::Result<()> {
+        check_manage_permission()?;
+        self.memory_manager.relinquish_memory_buffer(key)
+    }
+
+    fn isMemoryDonationSupported(&self) -> binder::Result<bool> {
+        check_manage_permission()?;
+        Ok(hypervisor_props::is_dynamic_zero_copy_memshare_supported().unwrap_or(false))
+    }
 }
 
 /// Implementation of the `IAiSealInternalService` AIDL interface.
@@ -414,12 +507,18 @@ impl AiSealInternalService {
         )
     }
 
-    fn get_guest_agent(&self) -> binder::Result<Strong<dyn IGuestAgent>> {
-        let Some(guest_agent) = self.instance.vm.getGuestAgent()? else {
-            return Err(anyhow!("No guest agent"))
-                .or_binder_exception(ExceptionCode::ILLEGAL_STATE);
-        };
-        Ok(guest_agent)
+    fn get_guest_agent(&self) -> binder::Result<Strong<dyn IMicrodroidGuestAgent>> {
+        let guest_agent = self.instance.get_guest_agent()?;
+
+        let ext_binder = guest_agent
+            .getAgentExtension(<BpMicrodroidGuestAgent as IMicrodroidGuestAgent>::get_descriptor())?
+            .ok_or_else(|| anyhow!("No IMicrodroidGuestAgent extension"))
+            .or_binder_exception(ExceptionCode::ILLEGAL_STATE)?;
+
+        ext_binder
+            .into_interface::<dyn IMicrodroidGuestAgent>()
+            .map_err(|_| anyhow!("Failed to cast extension to IMicrodroidGuestAgent"))
+            .or_binder_exception(ExceptionCode::ILLEGAL_STATE)
     }
 }
 
@@ -438,6 +537,16 @@ impl IAiSealInternalService for AiSealInternalService {
     fn onUserRemoved(&self, user_id: i32) -> binder::Result<()> {
         info!("onUserRemoved {user_id}");
         self.get_guest_agent()?.userRemoved(user_id)
+    }
+
+    fn trimMemory(&self) -> binder::Result<()> {
+        info!("Internal request to trim memory of AiSeal VM");
+        self.get_guest_agent()?.trimAsync()
+    }
+
+    fn pruneUsers(&self, users: &[i32]) -> binder::Result<()> {
+        info!("pruneUsers");
+        self.get_guest_agent()?.pruneUsers(users)
     }
 }
 

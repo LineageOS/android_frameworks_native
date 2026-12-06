@@ -31,6 +31,7 @@
 #include <binder/RpcThreads.h>
 #include <binder/RpcTransport.h>
 #include <binder/RpcTransportRaw.h>
+#include <log/log.h>
 #include <unistd.h>
 #include <cinttypes>
 #include <string>
@@ -102,7 +103,7 @@ static inline bool hasExperimentalRpc() {
 
 static inline std::vector<uint32_t> testVersions() {
     std::vector<uint32_t> versions;
-    for (size_t i = 0; i < RPC_WIRE_PROTOCOL_VERSION_NEXT; i++) {
+    for (size_t i = RPC_WIRE_PROTOCOL_VERSION_MIN; i < RPC_WIRE_PROTOCOL_VERSION_NEXT; i++) {
         versions.push_back(i);
     }
     if (hasExperimentalRpc()) {
@@ -341,7 +342,7 @@ public:
     }
     Status pingMe(const sp<IBinder>& binder, int32_t* out) override {
         if (binder == nullptr) {
-            std::cout << "Received null binder!" << std::endl;
+            ALOGE("Received null binder!");
             return Status::fromExceptionCode(Status::EX_NULL_POINTER);
         }
         *out = binder->pingBinder();
@@ -444,6 +445,18 @@ public:
         return doCallback(callback, oneway, delayed, value);
     }
 
+    HandoffChannel<int> mIntChannel;
+
+    Status blockingSendIntOneway(int n) override {
+        mIntChannel.write(n);
+        return Status::ok();
+    }
+
+    Status blockingRecvInt(int* n) override {
+        *n = mIntChannel.read();
+        return Status::ok();
+    }
+
 protected:
     // Generic version of countBinders that works with both
     // RpcServer and RpcServerTrusty
@@ -494,12 +507,6 @@ public:
     Status blockingRecvFd(android::os::ParcelFileDescriptor* /*fd*/) override {
         return Status::fromStatusT(UNKNOWN_TRANSACTION);
     }
-
-    Status blockingSendIntOneway(int /*n*/) override {
-        return Status::fromStatusT(UNKNOWN_TRANSACTION);
-    }
-
-    Status blockingRecvInt(int* /*n*/) override { return Status::fromStatusT(UNKNOWN_TRANSACTION); }
 
     Status getClientUid(int* /*uid*/) override { return Status::fromStatusT(UNKNOWN_TRANSACTION); }
 };

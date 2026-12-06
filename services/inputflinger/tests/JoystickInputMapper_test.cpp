@@ -109,7 +109,7 @@ protected:
                         .keyCode = ftl::to_underlying(keyCode),
                         .originalKeyCode = originalKeyCode,
                         .metaState = 0,
-                        .flags = 0u,
+                        .flags = {},
                 }));
     }
 };
@@ -793,6 +793,141 @@ TEST_F(JoystickInputMapperTest, Dump) {
     ASSERT_THAT(dump, HasSubstr("Key to Axis Remappings:"));
     ASSERT_THAT(dump, HasSubstr("BTN_GAMEPAD -> ABS_GAS"));
     ASSERT_THAT(dump, HasSubstr("BTN_EAST -> ABS_THROTTLE"));
+}
+
+TEST_F(JoystickInputMapperTest, Configure_PrunesAxesWhenTooManyAxes) {
+    // We already have X and Y explicitly mapped from SetUp().
+    // Let's explicitly set up and map 6 more axes, making a total of 8 explicitly mapped axes.
+    const std::vector<int32_t> extraMappedAxes = {ABS_Z,        ABS_RX,    ABS_RY,
+                                                  ABS_THROTTLE, ABS_WHEEL, ABS_GAS};
+    for (int32_t abs : extraMappedAxes) {
+        setupAxis(abs, /*valid=*/true, /*min=*/-127, /*max=*/127, /*resolution=*/0);
+    }
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_Z), MotionEventAxis::Z);
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_RX), MotionEventAxis::HAT_X);
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_RY), MotionEventAxis::HAT_Y);
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_THROTTLE), MotionEventAxis::THROTTLE);
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_WHEEL), MotionEventAxis::GAS);
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_GAS), MotionEventAxis::BRAKE);
+
+    // Set up 30 additional unmapped axes starting from ABS_HAT0X (0x10) to avoid
+    // any overlap with the explicitly mapped axes in the range [0, 9].
+    // Total raw axes = 10 (mapped) + 30 (unmapped) = 40 axes.
+    for (int32_t abs = ABS_HAT0X; abs < ABS_HAT0X + 30; abs++) {
+        setupAxis(abs, /*valid=*/true, /*min=*/-127, /*max=*/127, /*resolution=*/0);
+    }
+
+    // Configure the mapper. This should prune excess axes.
+    mMapper = createInputMapper<JoystickInputMapper>(*mDeviceContext, mReaderConfiguration);
+
+    // Populate device info and verify the number of motion ranges.
+    InputDeviceInfo info;
+    mMapper->populateDeviceInfo(info);
+
+    const auto& ranges = info.getMotionRanges();
+    const int32_t joystickRangeCount =
+            std::count_if(ranges.begin(), ranges.end(),
+                          [](const auto& range) { return range.source == AINPUT_SOURCE_JOYSTICK; });
+
+    // Capped at MAX_AXES - 2 (exactly 28, to reserve 2 slots for potential triggers)
+    EXPECT_EQ(joystickRangeCount, PointerCoords::MAX_AXES - 2);
+}
+
+TEST_F(JoystickInputMapperTest, Configure_PrunesAxesPrioritizingExplicitlyMapped) {
+    // We already have X and Y explicitly mapped from SetUp().
+    // Let's explicitly set up and map 6 more axes, making a total of 8 explicitly mapped axes.
+    const std::vector<int32_t> extraMappedAxes = {ABS_Z,        ABS_RX,    ABS_RY,
+                                                  ABS_THROTTLE, ABS_WHEEL, ABS_GAS};
+    for (int32_t abs : extraMappedAxes) {
+        setupAxis(abs, /*valid=*/true, /*min=*/-127, /*max=*/127, /*resolution=*/0);
+    }
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_Z), MotionEventAxis::Z);
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_RX), MotionEventAxis::HAT_X);
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_RY), MotionEventAxis::HAT_Y);
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_THROTTLE), MotionEventAxis::THROTTLE);
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_WHEEL), MotionEventAxis::GAS);
+    setAxisMapping(static_cast<EvdevAbsCode>(ABS_GAS), MotionEventAxis::BRAKE);
+
+    // Set up 30 additional unmapped axes starting from ABS_HAT0X (0x10) to avoid
+    // any overlap with the explicitly mapped axes in the range [0, 9].
+    // Total raw axes = 10 (mapped) + 30 (unmapped) = 40 axes.
+    for (int32_t abs = ABS_HAT0X; abs < ABS_HAT0X + 30; abs++) {
+        setupAxis(abs, /*valid=*/true, /*min=*/-127, /*max=*/127, /*resolution=*/0);
+    }
+
+    // Configure the mapper. This calls reconfigure() -> pruneAxes().
+    mMapper = createInputMapper<JoystickInputMapper>(*mDeviceContext, mReaderConfiguration);
+
+    // Populate device info and verify the number of motion ranges.
+    InputDeviceInfo info;
+    mMapper->populateDeviceInfo(info);
+
+    // 1. Verify that all 8 explicitly mapped axes are preserved.
+    EXPECT_NE(info.getMotionRange(ftl::to_underlying(MotionEventAxis::X), AINPUT_SOURCE_JOYSTICK),
+              nullptr);
+    EXPECT_NE(info.getMotionRange(ftl::to_underlying(MotionEventAxis::Y), AINPUT_SOURCE_JOYSTICK),
+              nullptr);
+    EXPECT_NE(info.getMotionRange(ftl::to_underlying(MotionEventAxis::Z), AINPUT_SOURCE_JOYSTICK),
+              nullptr);
+    EXPECT_NE(info.getMotionRange(ftl::to_underlying(MotionEventAxis::HAT_X),
+                                  AINPUT_SOURCE_JOYSTICK),
+              nullptr);
+    EXPECT_NE(info.getMotionRange(ftl::to_underlying(MotionEventAxis::HAT_Y),
+                                  AINPUT_SOURCE_JOYSTICK),
+              nullptr);
+    EXPECT_NE(info.getMotionRange(ftl::to_underlying(MotionEventAxis::THROTTLE),
+                                  AINPUT_SOURCE_JOYSTICK),
+              nullptr);
+    EXPECT_NE(info.getMotionRange(ftl::to_underlying(MotionEventAxis::GAS), AINPUT_SOURCE_JOYSTICK),
+              nullptr);
+    EXPECT_NE(info.getMotionRange(ftl::to_underlying(MotionEventAxis::BRAKE),
+                                  AINPUT_SOURCE_JOYSTICK),
+              nullptr);
+
+    // 2. Verify that the total number of joystick motion ranges is capped at
+    // PointerCoords::MAX_AXES - 2.
+    const auto& ranges = info.getMotionRanges();
+    const int32_t joystickRangeCount =
+            std::count_if(ranges.begin(), ranges.end(),
+                          [](const auto& range) { return range.source == AINPUT_SOURCE_JOYSTICK; });
+
+    // Capped at MAX_AXES - 2
+    EXPECT_EQ(joystickRangeCount, PointerCoords::MAX_AXES - 2);
+}
+
+TEST_F(JoystickInputMapperTest, Configure_PrunesAxesWhenTooManyMappedAxes) {
+    // We already have X and Y explicitly mapped from SetUp() (axes 0 and 1).
+    // Let's set up and explicitly map 29 additional axes, bringing the total
+    // mapped axes to 31. We map these additional axes to generic axis IDs
+    // (starting at AMOTION_EVENT_AXIS_GENERIC_1) to completely avoid triggering
+    // any compatibility axis mappings (like GAS/BRAKE for LTRIGGER/RTRIGGER).
+    // This ensures pruning is deterministic and exactly 28 ranges remain.
+    for (int32_t abs = 2; abs < 31; abs++) {
+        setupAxis(abs, /*valid=*/true, /*min=*/-127, /*max=*/127, /*resolution=*/0);
+        EXPECT_CALL(mMockEventHub, mapAxis(EVENTHUB_ID, abs, testing::_))
+                .WillRepeatedly([=](int32_t deviceId, int32_t axis, AxisInfo* outAxisInfo) {
+                    outAxisInfo->axis = AMOTION_EVENT_AXIS_GENERIC_1 + (abs - 2);
+                    return OK;
+                });
+    }
+
+    // Configure the mapper. This calls reconfigure() -> pruneAxes().
+    // On the original codebase, this is GUARANTEED to hang in pruneAxes(true)
+    // because mAxes.begin()->second.explicitlyMapped is always true.
+    mMapper = createInputMapper<JoystickInputMapper>(*mDeviceContext, mReaderConfiguration);
+
+    // Populate device info and verify the number of motion ranges.
+    InputDeviceInfo info;
+    mMapper->populateDeviceInfo(info);
+
+    const auto& ranges = info.getMotionRanges();
+    const int32_t joystickRangeCount =
+            std::count_if(ranges.begin(), ranges.end(),
+                          [](const auto& range) { return range.source == AINPUT_SOURCE_JOYSTICK; });
+
+    // Since we avoided LTRIGGER/RTRIGGER and GAS/BRAKE, no compat axes are generated.
+    // The physical axes are capped at MAX_AXES - 2, so exactly 28 ranges remain.
+    EXPECT_EQ(joystickRangeCount, PointerCoords::MAX_AXES - 2);
 }
 
 } // namespace android

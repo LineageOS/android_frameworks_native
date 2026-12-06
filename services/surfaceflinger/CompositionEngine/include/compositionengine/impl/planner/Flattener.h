@@ -19,6 +19,7 @@
 #include <compositionengine/Output.h>
 #include <compositionengine/impl/planner/CachedSet.h>
 #include <compositionengine/impl/planner/LayerState.h>
+#include <scheduler/Fps.h>
 
 #include <chrono>
 #include <numeric>
@@ -72,12 +73,25 @@ public:
 
         static const constexpr std::chrono::milliseconds kDefaultActiveLayerTimeout = 150ms;
 
+        static const constexpr Fps kDefaultActiveFpsThreshold = Fps::fromValue(1.f);
+
         static const constexpr bool kDefaultEnableHolePunch = true;
+
+        static const constexpr size_t kDefaultMinPoolSize = 3;
+
+        static const constexpr size_t kDefaultMaxPoolSize = 4;
+
+        static const constexpr bool kDefaultEnableExcludedProtectedLayers = false;
+
+        static constexpr size_t kDefaultMaxLowPriorityDeferralAttempts = 6;
 
         // Threshold for determing whether a layer is active. A layer whose properties, including
         // the buffer, have not changed in at least this time is considered inactive and is
         // therefore a candidate for flattening.
         const std::chrono::milliseconds mActiveLayerTimeout;
+
+        // Threshold for determining whether a layer is active based on its FPS.
+        const Fps mActiveFpsThreshold;
 
         // Toggles for scheduling when it's safe to render a cached set.
         // See: RenderScheduling
@@ -85,14 +99,25 @@ public:
 
         // True if the hole punching feature should be enabled.
         const bool mEnableHolePunch;
+
+        // Minimum number of textures preallocated in the texture pool.
+        const size_t mMinPoolSize;
+
+        // Maximum number of textures retained in the texture pool.
+        const size_t mMaxPoolSize;
+
+        // Toggles allowing layer caching when protected layers exist but are excluded from the
+        // cache itself.
+        const bool mEnableExcludedProtectedLayers;
+
+        // Maximum number of consecutive frames a low priority layer buffer update can be deferred.
+        const size_t mMaxLowPriorityDeferralAttempts = kDefaultMaxLowPriorityDeferralAttempts;
     };
 
     // Constants not yet backed by a sysprop
     // CachedSets that contain no more than this many layers may be considered inactive on the basis
     // of FPS.
     static constexpr int kNumLayersFpsConsideration = 1;
-    // Frames/Second threshold below which these CachedSets may be considered inactive.
-    static constexpr float kFpsActiveThreshold = 1.f;
 
     Flattener(renderengine::RenderEngine& renderEngine, const Tunables& tunables);
 
@@ -173,19 +198,23 @@ private:
                 const bool requiresHolePunch =
                         mHolePunchCandidate && mHolePunchCandidate->requiresHolePunch();
 
+                auto isOopr = [](auto set) {
+                    return set->getLayerCount() == 1 &&
+                            set->getFirstLayer().getState()->getRenderCommandBufferFrameId() > 0;
+                };
+
                 if (!requiresHolePunch && mBlurringLayer == nullptr) {
-                    // If we don't require a hole punch and we're not being blurred, then treat
-                    // solid color layers at the front to be "cheap", so remove them from the
-                    // candidate cached set.
+                    // Treat solid color layers at the front as "cheap" and remove them
+                    // from the candidate cached set.
                     while (mNumSets > 1 && mStart->getLayerCount() == 1 &&
-                           mStart->getFirstLayer().getBuffer() == nullptr) {
+                           mStart->getFirstLayer().getBuffer() == nullptr && !isOopr(mStart)) {
                         mStart++;
                         mNumSets--;
                     }
 
-                    // Only allow for single cached sets if a hole punch or blur is required.
-                    // Neither is true if we're here.
-                    if (mNumSets <= 1) {
+                    // Only allow single cached sets if a hole punch, blur, oopr is required, or the
+                    // set is stale.
+                    if (mNumSets <= 1 && !isOopr(mStart) && !mStart->isStale()) {
                         return std::nullopt;
                     }
                 }

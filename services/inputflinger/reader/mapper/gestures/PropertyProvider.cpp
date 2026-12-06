@@ -159,7 +159,6 @@ GesturesProp::GesturesProp(std::string name, const char** dataPointer,
 }
 
 std::string GesturesProp::dump() const {
-    using android::base::StringPrintf;
     std::string type, values;
     switch (mDataPointer.index()) {
         case 0:
@@ -180,7 +179,7 @@ std::string GesturesProp::dump() const {
             break;
     }
     std::string typeAndSize = mCount == 1 ? type : std::to_string(mCount) + " " + type + "s";
-    return StringPrintf("%s (%s): %s", mName.c_str(), typeAndSize.c_str(), values.c_str());
+    return mName + " (" + typeAndSize + "): " + values;
 }
 
 void GesturesProp::registerHandlers(void* handlerData, GesturesPropGetHandler getter,

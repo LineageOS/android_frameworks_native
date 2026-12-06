@@ -20,6 +20,7 @@
 #include <android/native_window.h>
 #include <gui/AdditionalOptions.h>
 #include <gui/BufferQueueDefs.h>
+#include <atomic>
 
 #include <gui/IGraphicBufferProducer.h>
 
@@ -217,6 +218,8 @@ public:
     status_t setProducerThrottlingEnabled(bool enabled) override;
     status_t isProducerThrottlingEnabled(bool* outEnabled) const override;
 
+    sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const override;
+
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_EXTENDEDALLOCATE)
     status_t setAdditionalOptions(const std::vector<gui::AdditionalOptions>& options) override;
 #endif
@@ -238,6 +241,9 @@ protected:
 private:
     // This is required by the IBinder::DeathRecipient interface
     virtual void binderDied(const wp<IBinder>& who);
+
+    status_t connectCommonLocked(const sp<IProducerListener>& listener, int api,
+                                 bool producerControlledByApp, QueueBufferOutput* output);
 
     // Returns the slot of the next free buffer if one is available or
     // BufferQueueCore::INVALID_BUFFER_SLOT otherwise
@@ -290,12 +296,10 @@ private:
     // Take-a-ticket system for ensuring that onFrame* callbacks are called in
     // the order that frames are queued. While the BufferQueue lock
     // (mCore->mMutex) is held, a ticket is retained by the producer. After
-    // dropping the BufferQueue lock, the producer must wait on the condition
-    // variable until the current callback ticket matches its retained ticket.
-    std::mutex mCallbackMutex;
-    int mNextCallbackTicket; // Protected by mCore->mMutex
-    int mCurrentCallbackTicket; // Protected by mCallbackMutex
-    std::condition_variable mCallbackCondition;
+    // dropping the BufferQueue lock, the producer must wait atomically
+    // until the current callback ticket matches its retained ticket.
+    uint32_t mNextCallbackTicket;                 // Protected by mCore->mMutex
+    std::atomic<uint32_t> mCurrentCallbackTicket; // Atomic ticket
 
     // Sets how long dequeueBuffer or attachBuffer will block if a buffer or
     // slot is not yet available.

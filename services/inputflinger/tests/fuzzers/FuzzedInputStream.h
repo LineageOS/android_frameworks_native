@@ -25,9 +25,9 @@ static constexpr int32_t MAX_RANDOM_DEVICES = 4;
 // bits to be set for this since we're just trying to generate a fuzzed event stream that doesn't
 // cause crashes when enum values are converted to Rust — we don't necessarily want it to be valid.)
 //
-// AMOTION_EVENT_BUTTON_STYLUS_SECONDARY should be replaced with whatever AMOTION_EVENT_BUTTON_
+// AMOTION_EVENT_BUTTON_TASK should be replaced with whatever AMOTION_EVENT_BUTTON_
 // value is highest if the enum is edited.
-static constexpr int8_t MAX_ACTION_BUTTON_VALUE = (AMOTION_EVENT_BUTTON_STYLUS_SECONDARY << 1) - 1;
+static constexpr int8_t MAX_ACTION_BUTTON_VALUE = (AMOTION_EVENT_BUTTON_TASK << 1) - 1;
 
 int getFuzzedMotionAction(FuzzedDataProvider& fdp) {
     int actionMasked = fdp.PickValueInArray<int>({
@@ -80,6 +80,7 @@ int getFuzzedSource(FuzzedDataProvider& fdp) {
 int getFuzzedButtonState(FuzzedDataProvider& fdp) {
     return fdp.PickValueInArray<int>({
             0,
+            // LINT.IfChange(AMOTION_EVENT_BUTTON)
             // AMOTION_EVENT_BUTTON_PRIMARY,
             // AMOTION_EVENT_BUTTON_SECONDARY,
             // AMOTION_EVENT_BUTTON_TERTIARY,
@@ -87,27 +88,31 @@ int getFuzzedButtonState(FuzzedDataProvider& fdp) {
             // AMOTION_EVENT_BUTTON_FORWARD,
             // AMOTION_EVENT_BUTTON_STYLUS_PRIMARY,
             // AMOTION_EVENT_BUTTON_STYLUS_SECONDARY,
+            // AMOTION_EVENT_BUTTON_EXTRA,
+            // AMOTION_EVENT_BUTTON_SIDE,
+            // AMOTION_EVENT_BUTTON_TASK,
+            // LINT.ThenChange(/frameworks/native/include/android/input.h)
     });
 }
 
-int32_t getFuzzedFlags(FuzzedDataProvider& fdp, int32_t action) {
-    constexpr std::array<int32_t, 4> FLAGS{
-            AMOTION_EVENT_FLAG_WINDOW_IS_OBSCURED,
-            AMOTION_EVENT_FLAG_WINDOW_IS_PARTIALLY_OBSCURED,
-            AMOTION_EVENT_FLAG_IS_ACCESSIBILITY_EVENT,
-            AMOTION_EVENT_FLAG_NO_FOCUS_CHANGE,
+ftl::Flags<MotionFlag> getFuzzedFlags(FuzzedDataProvider& fdp, int32_t action) {
+    constexpr std::array<MotionFlag, 4> FLAGS{
+            MotionFlag::WINDOW_IS_OBSCURED,
+            MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED,
+            MotionFlag::IS_ACCESSIBILITY_EVENT,
+            MotionFlag::NO_FOCUS_CHANGE,
     };
 
-    int32_t flags = 0;
+    ftl::Flags<MotionFlag> flags;
     for (size_t i = 0; i < fdp.ConsumeIntegralInRange(size_t(0), FLAGS.size()); i++) {
-        flags |= fdp.PickValueInArray<int32_t>(FLAGS);
+        flags |= fdp.PickValueInArray<MotionFlag>(FLAGS);
     }
     if (action == AMOTION_EVENT_ACTION_CANCEL) {
-        flags |= AMOTION_EVENT_FLAG_CANCELED;
+        flags |= MotionFlag::CANCELED;
     }
     if (MotionEvent::getActionMasked(action) == AMOTION_EVENT_ACTION_POINTER_UP) {
         if (fdp.ConsumeBool()) {
-            flags |= AMOTION_EVENT_FLAG_CANCELED;
+            flags |= MotionFlag::CANCELED;
         }
     }
     return flags;
@@ -198,11 +203,11 @@ NotifyMotionArgs generateFuzzedMotionArgs(IdGenerator& idGenerator, FuzzedDataPr
     const float cursorX = fdp.ConsumeIntegralInRange<int>(-10000, 10000);
     const float cursorY = fdp.ConsumeIntegralInRange<int>(-10000, 10000);
     return NotifyMotionArgs(idGenerator.nextId(), eventTime, readTime, deviceId, source, displayId,
-                            POLICY_FLAG_PASS_TO_USER, action, actionButton,
+                            PolicyFlag::PASS_TO_USER, action, actionButton,
                             getFuzzedFlags(fdp, action), AMETA_NONE, getFuzzedButtonState(fdp),
                             MotionClassification::NONE, pointerCount, pointerProperties.data(),
-                            pointerCoords.data(), /*xPrecision=*/0, /*yPrecision=*/0, cursorX,
-                            cursorY, downTime, /*videoFrames=*/{});
+                            pointerCoords.data(), /*xPrecision=*/0,
+                            /*yPrecision=*/0, cursorX, cursorY, downTime, /*videoFrames=*/{});
 }
 
 } // namespace android

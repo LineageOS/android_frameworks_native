@@ -17,9 +17,14 @@
 #pragma once
 
 #include <android-base/thread_annotations.h>
+#include <android/gui/WindowInfosUpdate.h>
+#include <gui/WindowInfosListener.h>
+#include <input/DisplayTopologyGraph.h>
 #include <input/Input.h>
 #include <jni.h>
 
+#include <atomic>
+#include <bitset>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -39,6 +44,7 @@
 #include "InputReaderTracer.h"
 #include "InputThread.h"
 #include "InputTracingBackendInterface.h"
+#include "NotifyArgs.h"
 
 namespace android {
 
@@ -85,6 +91,8 @@ public:
 
     bool hasKeys(DeviceId deviceId, uint32_t sourceMask, const std::vector<int32_t>& keyCodes,
                  uint8_t* outFlags) override;
+
+    std::bitset<32> getSupportedButtons(DeviceId deviceId, uint32_t sourceMask) const override;
 
     void requestRefreshConfiguration(ConfigurationChanges changes) override;
 
@@ -138,7 +146,14 @@ public:
 
     void notifyMouseCursorFadedOnTyping() override;
 
+    void setInputMethodConnectionIsActive(bool isActive) override;
+
     bool setKernelWakeEnabled(DeviceId deviceId, bool enabled) override;
+
+    std::optional<int64_t> getKernelWakeupEventCount(DeviceId deviceId) const override;
+
+    void onWindowInfosChanged(const gui::WindowInfosUpdate& update);
+    void onDisplayTopologyChanged(DisplayTopologyGraph&& topology) override;
 
 protected:
     // These members are protected so they can be instrumented by test cases.
@@ -181,6 +196,7 @@ protected:
         void setLastKeyDownTimestamp(nsecs_t when) REQUIRES(mReader->mLock)
                 REQUIRES(mLock) override;
         nsecs_t getLastKeyDownTimestamp() REQUIRES(mReader->mLock) REQUIRES(mLock) override;
+        int32_t getSwitchState(int32_t switchCode) const REQUIRES(mReader->mLock) override;
         KeyboardClassifier& getKeyboardClassifier() override;
     } mContext;
 
@@ -289,6 +305,22 @@ private:
 
     // find an InputDevice from an InputDevice id
     InputDevice* findInputDeviceLocked(DeviceId deviceId) const REQUIRES(mLock);
+
+    class ReaderWindowListener : public gui::WindowInfosListener {
+    public:
+        explicit ReaderWindowListener(InputReader& reader) : mStopped(false), mReader(reader) {}
+        void onWindowInfosChanged(const gui::WindowInfosUpdate& update) override {
+            if (!mStopped) {
+                mReader.onWindowInfosChanged(update);
+            }
+        }
+
+        std::atomic_bool mStopped;
+
+    private:
+        InputReader& mReader;
+    };
+    sp<ReaderWindowListener> mWindowListener;
 
     std::shared_ptr<InputReaderTracer> mTracer;
 };

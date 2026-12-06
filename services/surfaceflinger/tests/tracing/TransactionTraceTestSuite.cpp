@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <android-base/file.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <filesystem>
@@ -41,14 +42,17 @@ public:
     static constexpr std::string_view sLayersTracePrefix = "layers_trace_";
     static constexpr std::string_view sTracePostfix = ".winscope";
 
-    perfetto::protos::TransactionTraceFile mTransactionTrace;
-    perfetto::protos::LayersTraceFileProto mExpectedLayersTraceProto;
-    perfetto::protos::LayersTraceFileProto mActualLayersTraceProto;
+    com::android::internal::TransactionTraceFile mTransactionTrace;
+    com::android::internal::LayersTraceFileProto mExpectedLayersTraceProto;
+    com::android::internal::LayersTraceFileProto mActualLayersTraceProto;
 
 protected:
     void SetUp() override {
         std::filesystem::path transactionTracePath = GetParam();
-        parseTransactionTraceFromFile(transactionTracePath.c_str(), mTransactionTrace);
+        EXPECT_TRUE(
+                LayerTraceGenerator().parseTransactionTraceFromFile(transactionTracePath.string(),
+                                                                    mTransactionTrace))
+                << "Failed to parse " << transactionTracePath;
 
         std::string expectedLayersFilename = std::string(sLayersTracePrefix) +
                 transactionTracePath.filename().string().substr(sTransactionTracePrefix.length());
@@ -56,16 +60,21 @@ protected:
                 transactionTracePath.parent_path().string() + "/" + expectedLayersFilename;
         EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(expectedLayersTracePath)));
         parseLayersTraceFromFile(expectedLayersTracePath.c_str(), mExpectedLayersTraceProto);
-        TemporaryDir temp_dir;
-
+        TemporaryDir tempDir;
         std::string actualLayersTracePath =
-                std::string(temp_dir.path) + "/" + expectedLayersFilename + "_actual";
+                std::string(tempDir.path) + "/" + expectedLayersFilename + "_actual";
         {
             auto traceFlags = LayerTracing::TRACE_INPUT | LayerTracing::TRACE_BUFFERS;
-            std::ofstream outStream{actualLayersTracePath, std::ios::binary | std::ios::app};
-            auto layerTracing = LayerTracing{outStream};
-            EXPECT_TRUE(LayerTraceGenerator().generate(mTransactionTrace, traceFlags, layerTracing,
-                                                       /*onlyLastEntry=*/true))
+            std::ofstream outStream{actualLayersTracePath, std::ios::binary | std::ios::out};
+            auto callback = [&](com::android::internal::LayersSnapshotProto&& snapshot) {
+                auto fileProto = LayerTracing::createTraceFileProto();
+                *fileProto.add_entry() = std::move(snapshot);
+                outStream << fileProto.SerializeAsString();
+            };
+            EXPECT_TRUE(LayerTraceGenerator()
+                                .generateLayersFromTransactionProto(mTransactionTrace, traceFlags,
+                                                                    callback,
+                                                                    /*onlyLastEntry=*/true))
                     << "Failed to generate layers trace from " << transactionTracePath;
         }
 
@@ -73,17 +82,8 @@ protected:
         parseLayersTraceFromFile(actualLayersTracePath.c_str(), mActualLayersTraceProto);
     }
 
-    void parseTransactionTraceFromFile(const char* transactionTracePath,
-                                       perfetto::protos::TransactionTraceFile& outProto) {
-        ALOGD("Parsing file %s...", transactionTracePath);
-        std::fstream input(transactionTracePath, std::ios::in | std::ios::binary);
-        EXPECT_TRUE(input) << "Error could not open " << transactionTracePath;
-        EXPECT_TRUE(outProto.ParseFromIstream(&input))
-                << "Failed to parse " << transactionTracePath;
-    }
-
     void parseLayersTraceFromFile(const char* layersTracePath,
-                                  perfetto::protos::LayersTraceFileProto& outProto) {
+                                  com::android::internal::LayersTraceFileProto& outProto) {
         ALOGD("Parsing file %s...", layersTracePath);
         std::fstream input(layersTracePath, std::ios::in | std::ios::binary);
         EXPECT_TRUE(input) << "Error could not open " << layersTracePath;
@@ -132,7 +132,7 @@ struct find_id {
     bool operator()(LayerInfo const& m) const { return m.id == id; }
 };
 
-static LayerInfo getLayerInfoFromProto(perfetto::protos::LayerProto& proto) {
+static LayerInfo getLayerInfoFromProto(com::android::internal::LayerProto& proto) {
     Rect touchableRegionBounds = Rect::INVALID_RECT;
     // ignore touchable region for layers without buffers, the new fe aggressively avoids
     // calculating state for layers that are not visible which could lead to mismatches
@@ -156,7 +156,8 @@ static LayerInfo getLayerInfoFromProto(perfetto::protos::LayerProto& proto) {
             touchableRegionBounds};
 }
 
-static std::vector<LayerInfo> getLayerInfosFromProto(perfetto::protos::LayersSnapshotProto& entry) {
+static std::vector<LayerInfo> getLayerInfosFromProto(
+        com::android::internal::LayersSnapshotProto& entry) {
     std::unordered_map<uint64_t /* snapshotId*/, uint64_t /*layerId*/> snapshotIdToLayerId;
     std::vector<LayerInfo> layers;
     layers.reserve(static_cast<size_t>(entry.layers().layers_size()));

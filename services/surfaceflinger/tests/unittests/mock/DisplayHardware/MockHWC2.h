@@ -30,6 +30,7 @@ public:
 
     MOCK_METHOD(hal::HWDisplayId, getId, (), (const, override));
     MOCK_METHOD(bool, isConnected, (), (const, override));
+    MOCK_METHOD(uint32_t, getPresentCount, (), (const, override));
     MOCK_METHOD(void, setConnected, (bool), (override));
     MOCK_METHOD(bool, hasCapability,
                 (aidl::android::hardware::graphics::composer3::DisplayCapability),
@@ -37,6 +38,7 @@ public:
     MOCK_METHOD(bool, isVsyncPeriodSwitchSupported, (), (const, override));
     MOCK_METHOD(void, onLayerDestroyed, (hal::HWLayerId), (override));
     MOCK_METHOD(std::optional<ui::Size>, getPhysicalSizeInMm, (), (const override));
+    MOCK_METHOD(void, setPhysicalSizeInMm, (std::optional<ui::Size>), (override));
 
     MOCK_METHOD(hal::Error, acceptChanges, (), (override));
     MOCK_METHOD((base::expected<std::shared_ptr<HWC2::Layer>, hal::Error>), createLayer, (),
@@ -79,9 +81,12 @@ public:
                 (override));
     MOCK_METHOD(ftl::Future<hal::Error>, setPowerMode, (hal::PowerMode), (override));
     MOCK_METHOD(hal::Error, setVsyncEnabled, (hal::Vsync), (override));
-    MOCK_METHOD(hal::Error, validate, (nsecs_t, int32_t, uint32_t*, uint32_t*), (override));
+
+    MOCK_METHOD(hal::Error, validate, (nsecs_t, int32_t, int64_t, uint32_t*, uint32_t*),
+                (override));
     MOCK_METHOD(hal::Error, presentOrValidate,
-                (nsecs_t, int32_t, uint32_t*, uint32_t*, android::sp<android::Fence>*, uint32_t*),
+                (nsecs_t, int32_t, int64_t, uint32_t*, uint32_t*, android::sp<android::Fence>*,
+                 uint32_t*),
                 (override));
     MOCK_METHOD(ftl::Future<hal::Error>, setDisplayBrightness,
                 (float, float, const Hwc2::Composer::DisplayBrightnessOptions &), (override));

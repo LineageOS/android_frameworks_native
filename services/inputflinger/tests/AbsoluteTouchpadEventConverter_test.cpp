@@ -20,10 +20,8 @@
 #include <memory>
 
 #include <EventHub.h>
-#include <com_android_input_flags.h>
 #include <gtest/gtest.h>
 #include <input/Input.h>
-#include <input/ScopedFlagOverride.h>
 #include <linux/input-event-codes.h>
 #include <linux/input.h>
 #include <utils/StrongPointer.h>
@@ -1036,7 +1034,6 @@ TEST_F(AbsoluteTouchpadEventConverterTest, MultipleButtonsPressedDuringTouch_Rep
 }
 
 TEST_F(AbsoluteTouchpadEventConverterTest, ResetCancelsFingers) {
-    SCOPED_FLAG_OVERRIDE(cancel_touches_on_absolute_capture_release, true);
     AbsoluteTouchpadEventConverter conv = createConverter();
 
     processAxis(conv, EV_ABS, ABS_MT_SLOT, 0);

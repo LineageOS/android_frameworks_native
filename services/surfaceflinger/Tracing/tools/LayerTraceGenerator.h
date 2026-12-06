@@ -17,19 +17,25 @@
 #pragma once
 
 #include <Tracing/TransactionTracing.h>
+#include <frameworks/native/tracing/winscope/layertracegenerator_trace.pb.h>
 
 #include <functional>
 #include <optional>
 #include <ostream>
 #include <string>
+#include <string_view>
 
 namespace android {
 
-class LayerTracing;
-
 class LayerTraceGenerator {
 public:
-    bool generate(const perfetto::protos::TransactionTraceFile&, std::uint32_t traceFlags,
-                  LayerTracing& layerTracing, bool onlyLastEntry = false);
+    bool generateLayersFromTransactionProto(
+            const com::android::internal::TransactionTraceFile&, std::uint32_t traceFlags,
+            std::function<void(com::android::internal::LayersSnapshotProto&&)> callback,
+            bool onlyLastEntry = false);
+    bool parseTransactionTraceFromFile(std::string_view tracePath,
+                                       com::android::internal::TransactionTraceFile& outTraceFile);
+    bool generateFromFile(std::string_view tracePath, std::uint32_t traceFlags, bool onlyLastEntry,
+                          std::ostream& outStream);
 };
 } // namespace android

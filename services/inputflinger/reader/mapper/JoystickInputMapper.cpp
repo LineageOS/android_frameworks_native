@@ -199,12 +199,7 @@ std::list<NotifyArgs> JoystickInputMapper::reconfigure(nsecs_t when,
 
         // If there are too many axes, start dropping them.
         // Prefer to keep explicitly mapped axes.
-        if (mAxes.size() > PointerCoords::MAX_AXES) {
-            ALOGI("Joystick '%s' has %zu axes but the framework only supports a maximum of %d.",
-                  getDeviceName().c_str(), mAxes.size(), PointerCoords::MAX_AXES);
-            pruneAxes(true);
-            pruneAxes(false);
-        }
+        pruneAxes();
 
         // Assign generic axis ids to remaining axes.
         int32_t nextGenericAxisId = AMOTION_EVENT_AXIS_GENERIC_1;
@@ -379,15 +374,47 @@ bool JoystickInputMapper::haveAxis(int32_t axisId) {
     return false;
 }
 
-void JoystickInputMapper::pruneAxes(bool ignoreExplicitlyMappedAxes) {
-    while (mAxes.size() > PointerCoords::MAX_AXES) {
-        auto it = mAxes.begin();
-        if (ignoreExplicitlyMappedAxes && it->second.explicitlyMapped) {
-            continue;
+void JoystickInputMapper::pruneAxes() {
+    // To allow for up to 2 compatibility axes (BRAKE and GAS, which are generated
+    // by getCompatAxis() for LTRIGGER and RTRIGGER), we must conservatively cap
+    // the physical axes at MAX_AXES - 2. Otherwise, if all 30 axes are populated
+    // and compatibility axes are added, we will exceed PointerCoords::MAX_AXES,
+    // resulting in silent data loss during PointerCoords::setAxisValue.
+    // The limitation is that a joystick without LTRIGGER/RTRIGGER is artificially
+    // capped at 28 axes instead of the true maximum of 30.
+    static constexpr size_t kMaxAxes = PointerCoords::MAX_AXES - 2;
+
+    if (mAxes.size() <= kMaxAxes) {
+        return;
+    }
+
+    size_t numToErase = mAxes.size() - kMaxAxes;
+
+    // First pass: remove unmapped axes (not explicitlyMapped)
+    std::erase_if(mAxes, [&numToErase, this](const auto& item) {
+        const auto& [rawAxis, axis] = item;
+        if (numToErase > 0 && !axis.explicitlyMapped) {
+            LOG(INFO) << "Discarding joystick '" << getDeviceName() << "' axis " << rawAxis
+                      << " because there are too many axes.";
+            numToErase--;
+            return true;
         }
-        ALOGI("Discarding joystick '%s' axis %d because there are too many axes.",
-              getDeviceName().c_str(), it->first);
-        mAxes.erase(it);
+        return false;
+    });
+
+    // Second pass: remove explicitly mapped axes if still over the limit
+    if (mAxes.size() > kMaxAxes) {
+        numToErase = mAxes.size() - kMaxAxes;
+        std::erase_if(mAxes, [&numToErase, this](const auto& item) {
+            const auto& [rawAxis, axis] = item;
+            if (numToErase > 0) {
+                LOG(INFO) << "Discarding joystick '" << getDeviceName() << "' axis " << rawAxis
+                          << " because there are too many axes.";
+                numToErase--;
+                return true;
+            }
+            return false;
+        });
     }
 }
 
@@ -572,7 +599,7 @@ std::list<NotifyArgs> JoystickInputMapper::sync(nsecs_t when, nsecs_t readTime, 
     // be fairly noisy even when not in use.  On the other hand, pushing a gamepad
     // button will likely wake the device.
     // TODO: Use the input device configuration to control this behavior more finely.
-    uint32_t policyFlags = 0;
+    ftl::Flags<PolicyFlag> policyFlags = {};
     ui::LogicalDisplayId displayId = ui::LogicalDisplayId::INVALID;
     if (getDeviceContext().getAssociatedViewport()) {
         displayId = getDeviceContext().getAssociatedViewport()->displayId;
@@ -580,7 +607,7 @@ std::list<NotifyArgs> JoystickInputMapper::sync(nsecs_t when, nsecs_t readTime, 
 
     out.push_back(NotifyMotionArgs(getContext()->getNextId(), when, readTime, getDeviceId(),
                                    AINPUT_SOURCE_JOYSTICK, displayId, policyFlags,
-                                   AMOTION_EVENT_ACTION_MOVE, 0, 0, metaState, buttonState,
+                                   AMOTION_EVENT_ACTION_MOVE, 0, {}, metaState, buttonState,
                                    MotionClassification::NONE, 1, &pointerProperties,
                                    &pointerCoords, 0, 0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
                                    AMOTION_EVENT_INVALID_CURSOR_POSITION, 0, /*videoFrames=*/{}));

@@ -198,8 +198,11 @@ auto LayerHistory::summarize(nsecs_t now) -> Summary {
             constexpr bool roundOutwards = true;
             Rect transformed = transform.transform(bounds, roundOutwards);
 
-            const float layerArea = transformed.getWidth() * transformed.getHeight();
-            float weight = mDisplayArea ? layerArea / mDisplayArea : 0.0f;
+            const float layerArea = transformed.isValid()
+                    ? static_cast<float>(transformed.getWidth()) *
+                            static_cast<float>(transformed.getHeight())
+                    : 0.0f;
+            float weight = mDisplayArea ? std::clamp(layerArea / mDisplayArea, 0.0f, 1.0f) : 0.0f;
 
             if (CC_UNLIKELY(SFTRACE_ENABLED())) {
                 const std::string categoryString = vote.category == FrameRateCategory::Default
@@ -222,6 +225,17 @@ auto LayerHistory::summarize(nsecs_t now) -> Summary {
                     .focused = layerFocused,
                     .layerFilter = info->getLayerFilter(),
             });
+
+            // Account for mirrored layers and add identical requirement with different for layer
+            // stacks.
+            const auto& clones = info->getCloneFilters();
+            if (!clones.empty()) {
+                RefreshRateSelector::LayerRequirement requirement = summary.back();
+                for (const auto& filter : clones) {
+                    requirement.layerFilter = filter;
+                    summary.push_back(requirement);
+                }
+            }
 
             if (CC_UNLIKELY(mTraceEnabled)) {
                 trace(*info, vote.type, vote.fps.getIntValue());

@@ -2,26 +2,80 @@ package {
     default_applicable_licenses: ["frameworks_native_license"],
 }
 
-rust_binary {
-    name: "aisealhostservice",
+genrule {
+    name: "statslog_aiseal_header.rs",
+    tools: ["stats-log-api-gen"],
+    cmd: "$(location stats-log-api-gen)" +
+        " --module aiseal" +
+        " --minApiLevel 34" +
+        " --rustHeader $(genDir)/statslog_aiseal_header.rs" +
+        " --rustHeaderCrate statslog_aiseal_rust_header",
+    out: ["statslog_aiseal_header.rs"],
+}
+
+rust_library {
+    name: "libstatslog_aiseal_rust_header",
+    crate_name: "statslog_aiseal_rust_header",
+    srcs: [
+        "statslog_header_wrapper.rs",
+        ":statslog_aiseal_header.rs",
+    ],
+    rustlibs: [
+        "libstatspull_bindgen",
+        "libthiserror",
+    ],
+    prefer_rlib: true,
+}
+
+genrule {
+    name: "statslog_aiseal.rs",
+    tools: ["stats-log-api-gen"],
+    cmd: "$(location stats-log-api-gen)" +
+        " --module aiseal" +
+        " --minApiLevel 34" +
+        " --rustHeaderCrate statslog_aiseal_rust_header" +
+        " --rust $(genDir)/statslog_aiseal.rs",
+    out: ["statslog_aiseal.rs"],
+}
+
+rust_library {
+    name: "libstatslog_aiseal_rust",
+    crate_name: "statslog_aiseal_rust",
+    srcs: [
+        "statslog_wrapper.rs",
+        ":statslog_aiseal.rs",
+    ],
+    rustlibs: [
+        "libstatslog_aiseal_rust_header",
+        "libstatspull_bindgen",
+    ],
+    prefer_rlib: true,
+}
+
+rust_defaults {
+    name: "aisealhostservice_defaults",
     srcs: ["src/main.rs"],
     edition: "2021",
     prefer_rlib: true,
-    init_rc: ["aisealhostservice.rc"],
     rustlibs: [
         "aisealhostservice_aidl-rust",
         "aiseal_internal_service_aidl-rust",
         "android.os.permissions_aidl-rust",
         "android.system.virtualizationcommon-rust",
         "android.system.virtualizationservice-rust",
+        "libandroid_aiseal_flags_rust",
         "libandroid_logger",
         "libanyhow",
         "libbinder_rs",
         "liblog_rust",
         "libmicrodroid_payload_config",
+        "libhypervisor_props",
+        "libnix",
+        "librand",
         "librustutils",
         "libserde",
         "libserde_json",
+        "libstatslog_aiseal_rust",
         "libvmclient",
         "libvsock",
         "libzip",
@@ -30,4 +84,20 @@ rust_binary {
     shared_libs: [
         "libselinux",
     ],
+}
+
+rust_binary {
+    name: "aisealhostservice",
+    defaults: ["aisealhostservice_defaults"],
+    init_rc: ["aisealhostservice.rc"],
+}
+
+rust_test {
+    name: "aisealhostservice_test",
+    team: "trendy_team_machine_learning",
+    defaults: ["aisealhostservice_defaults"],
+    rustlibs: [
+        "libmockall",
+    ],
+    test_suites: ["general-tests"],
 }

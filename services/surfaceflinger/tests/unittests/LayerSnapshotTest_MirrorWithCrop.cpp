@@ -123,8 +123,8 @@ TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropWithInvalidTransform) {
     auto* snapshot = getSnapshot(21);
     ASSERT_NE(snapshot, nullptr);
 
-    // Should be skipped in updateMirrorLayerCrops, so defaults to 0
-    EXPECT_TRUE(snapshot->mirrorCrop->isEmpty());
+    // Should be skipped in updateMirrorLayerCrops
+    EXPECT_FALSE(snapshot->mirrorCrop.has_value());
 }
 
 TEST_F(LayerSnapshotMirrorWithCropTest, noChangesEarlyReturn) {
@@ -149,12 +149,11 @@ TEST_F(LayerSnapshotMirrorWithCropTest, noChangesEarlyReturn) {
     LayerSnapshotBuilder::Args args{.root = mHierarchyBuilder.getHierarchy(),
                                     .layerLifecycleManager = mLifecycleManager,
                                     .forceUpdate =
-                                        LayerSnapshotBuilder::ForceUpdateFlags::HIERARCHY,
+                                            LayerSnapshotBuilder::ForceUpdateFlags::HIERARCHY,
                                     .includeMetadata = false,
                                     .displays = mFrontEndDisplayInfos,
                                     .displayChanges = false,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
 
@@ -204,7 +203,6 @@ TEST_F(LayerSnapshotMirrorWithCropTest, updateWithRootLayerAndStopLayers) {
                                     .displays = mFrontEndDisplayInfos,
                                     .displayChanges = false,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
     mSnapshotBuilder.update(args);
@@ -339,6 +337,48 @@ TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropWithRotationOnSourceLayer) {
     EXPECT_EQ(cloneSnapshot->localTransform.ty(), 0.f);
 }
 
+TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropInheritsMaxDisplayBoundsExactly) {
+    // Source layer 11 is at (50, 50)
+    setPosition(11, 50, 50);
+
+    // Crop layer 12 is at origin, with no explicit crop set.
+    // It should inherit the max display bounds exactly.
+    setPosition(12, 0, 0);
+
+    mirrorLayerWithCrop(21, 2, 11, 12);
+
+    update(mSnapshotBuilder);
+
+    auto* snapshot = getSnapshot(21);
+    ASSERT_NE(snapshot, nullptr);
+
+    // Because the crop layer inherited max display bounds exactly, the mirrorCrop
+    // should be reset/empty.
+    EXPECT_FALSE(snapshot->mirrorCrop.has_value());
+}
+
+TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropInheritsMaxDisplayBoundsShifted) {
+    // Source layer 11 is at (50, 50)
+    setPosition(11, 50, 50);
+
+    // Crop layer 12 has a transform but no explicit crop set.
+    // It should inherit the max display bounds but translated/scaled.
+    // The width/height checks will catch it as unbounded.
+    setPosition(12, 100, 150);
+    setMatrix(12, 1.5f, 0, 0, 1.5f);
+
+    mirrorLayerWithCrop(21, 2, 11, 12);
+
+    update(mSnapshotBuilder);
+
+    auto* snapshot = getSnapshot(21);
+    ASSERT_NE(snapshot, nullptr);
+
+    // Because the crop layer inherited max display bounds (even though shifted),
+    // the mirrorCrop should be reset/empty.
+    EXPECT_FALSE(snapshot->mirrorCrop.has_value());
+}
+
 TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropWithRotationOnCropLayer) {
     // Source layer 11 is at (0, 0)
     setPosition(11, 0, 0);
@@ -359,6 +399,43 @@ TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropWithRotationOnCropLayer) {
     // Bounding box of rotated crop
     // Observed behavior from failures: FloatRect(50, 100, 100, 200).
     EXPECT_EQ(snapshot->mirrorCrop, FloatRect(50, 100, 100, 200));
+}
+
+TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropWithTouchableRegion) {
+    // Source layer 11 is at (50, 50)
+    setPosition(11, 50, 50);
+
+    // Crop layer 12 is at (100, 100) with size (100, 100)
+    setPosition(12, 100, 100);
+    setCrop(12, Rect(0, 0, 100, 100));
+
+    // Layer 111 is a child of 11. It will be cloned under 21.
+    // Give it a touchable region crop that resolves within the mirror hierarchy, i.e., 11
+    Region touchRegion(Rect(0, 0, 100, 100));
+    setTouchableRegionCrop(111, touchRegion, /*touchCropId=*/11, /*replace=*/true);
+
+    mirrorLayerWithCrop(21, 2, 11, 12);
+
+    update(mSnapshotBuilder);
+
+    // Find the clone snapshot of 111
+    LayerSnapshot* clone111 = nullptr;
+    for (const auto& snap : mSnapshotBuilder.getSnapshots()) {
+        if (snap->path.id == 111 && snap->path.isClone()) {
+            clone111 = snap.get();
+            break;
+        }
+    }
+    ASSERT_NE(clone111, nullptr);
+
+    // Verify touchCropId remains the same reference on the clone
+    EXPECT_EQ(clone111->touchCropId, 11u);
+
+    // clone11 (mirror of 11) has its global crop influenced by layer 12 at (100, 100).
+    // Because it replaces the touchable region with the touchCropId's bounds,
+    // the touchableRegion of clone111 in layer space resolves to Rect(0, 0, 100, 100).
+    const Rect bounds = clone111->inputInfo.get().touchableRegion.getBounds();
+    EXPECT_EQ(bounds, Rect(0, 0, 100, 100));
 }
 
 class LayerSnapshotMirrorWithCropDisabledTest : public LayerSnapshotTestBase {
@@ -387,7 +464,6 @@ TEST_F(LayerSnapshotMirrorWithCropDisabledTest, flagDisabledEarlyReturn) {
                                             .displays = mFrontEndDisplayInfos,
                                             .displayChanges = true,
                                             .globalShadowSettings = globalShadowSettings,
-                                            .supportsBlur = true,
                                             .supportedLayerGenericMetadata = {},
                                             .genericLayerMetadataKeyMap = {}};
     mSnapshotBuilder.update(snapshotArgs);
@@ -398,3 +474,4 @@ TEST_F(LayerSnapshotMirrorWithCropDisabledTest, flagDisabledEarlyReturn) {
 }
 
 } // namespace android::surfaceflinger::frontend
+

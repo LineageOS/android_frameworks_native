@@ -258,7 +258,7 @@ std::string toString(const RefreshRateSelector::PolicyVariant& policy) {
 
 auto RefreshRateSelector::createFrameRateModes(
         const Policy& policy, std::function<bool(const DisplayMode&)>&& filterModes,
-        const FpsRange& renderRange, bool onlyDivisorsForSameGroup) const
+        const FpsRange& renderRange, bool onlyDivisorsForSameGroup, bool isPrimary) const
         -> std::vector<FrameRateMode> {
     struct Key {
         Fps fps;
@@ -364,7 +364,24 @@ auto RefreshRateSelector::createFrameRateModes(
                                  return isStrictlyLess(lhs.modePtr->getVsyncRate(),
                                                        rhs.modePtr->getVsyncRate());
                              });
-    frameRateModes.erase(frameRateModes.begin(), lowestRefreshRateIt);
+    if (lowestRefreshRateIt != frameRateModes.end()) {
+        if (FlagManager::getInstance().bugfix_force_recompute_content_requirements() &&
+            !isPrimary) {
+            const FrameRateMode lowestMode = *lowestRefreshRateIt;
+            for (auto it = frameRateModes.begin();
+                 it != frameRateModes.end() && *it != lowestMode;) {
+                if (std::find(mPrimaryFrameRates.begin(), mPrimaryFrameRates.end(), *it) ==
+                    mPrimaryFrameRates.end()) {
+                    it = frameRateModes.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        } else {
+            const auto dist = std::distance(frameRateModes.begin(), lowestRefreshRateIt);
+            frameRateModes.erase(frameRateModes.begin(), frameRateModes.begin() + dist);
+        }
+    }
 
     return frameRateModes;
 }
@@ -594,6 +611,24 @@ auto RefreshRateSelector::getRankedFrameRates(const std::vector<LayerRequirement
     }
 
     cache.result = getRankedFrameRatesLocked(allLayers, signals, pacesetterFps);
+    if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+        const bool isSelectedModeAllowed = cache.result.ranking.empty() ||
+                std::find(mAppRequestFrameRates.cbegin(), mAppRequestFrameRates.cend(),
+                          cache.result.ranking.front().frameRateMode) !=
+                        mAppRequestFrameRates.cend();
+        if (!isSelectedModeAllowed) {
+            const auto& selected = cache.result.ranking.front().frameRateMode;
+            const auto* policy = getCurrentPolicyLocked();
+            std::string allowedModesStr;
+            for (const auto& mode : mAppRequestFrameRates) {
+                allowedModesStr += to_string(mode) + " ";
+            }
+            LOG_ALWAYS_FATAL("Selected mode %s (Group %d) is not allowed by policy: %s. "
+                             "Allowed modes: %s",
+                             to_string(selected).c_str(), selected.modePtr->getGroup(),
+                             policy->toString().c_str(), allowedModesStr.c_str());
+        }
+    }
     mGetRankedFrameRatesCache = std::move(cache);
     return mGetRankedFrameRatesCache->result;
 }
@@ -812,7 +847,31 @@ auto RefreshRateSelector::getRankedFrameRatesLocked(const std::vector<LayerRequi
         ALOGV("All layers NoPreference");
         constexpr float kScore = std::numeric_limits<float>::max();
         FrameRateRanking currentMode;
-        currentMode.emplace_back(ScoredFrameRate{getActiveModeLocked(), kScore});
+        const auto& activeMode = getActiveModeLocked();
+        bool useActiveMode = true;
+        if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+            const bool isActiveModeAllowed =
+                    std::find(mAppRequestFrameRates.cbegin(), mAppRequestFrameRates.cend(),
+                              activeMode) != mAppRequestFrameRates.cend();
+            useActiveMode = isActiveModeAllowed;
+        }
+
+        if (useActiveMode) {
+            currentMode.emplace_back(ScoredFrameRate{activeMode, kScore});
+        } else {
+            auto it = std::find_if(mAppRequestFrameRates.crbegin(), mAppRequestFrameRates.crend(),
+                                   [&](const FrameRateMode& mode) {
+                                       return mode.modePtr->getId() == defaultMode->getId();
+                                   });
+            if (it != mAppRequestFrameRates.crend()) {
+                currentMode.emplace_back(ScoredFrameRate{*it, kScore});
+            } else {
+                ALOGW("Default mode %d is not allowed by policy. Fallback to %s",
+                      ftl::to_underlying(defaultMode->getId()),
+                      to_string(mAppRequestFrameRates.front().fps).c_str());
+                currentMode.emplace_back(ScoredFrameRate{mAppRequestFrameRates.front(), kScore});
+            }
+        }
         SFTRACE_FORMAT_INSTANT("%s (All layers NoPreference)",
                               to_string(currentMode.front().frameRateMode.fps).c_str());
         return {currentMode, kNoSignals};
@@ -1495,7 +1554,7 @@ bool RefreshRateSelector::isPolicyValidLocked(const Policy& policy) const {
 
 auto RefreshRateSelector::setPolicy(const PolicyVariant& policy) -> SetPolicyResult {
     Policy oldPolicy;
-    PhysicalDisplayId displayId;
+    DisplayId displayId;
     {
         std::lock_guard lock(mLock);
         oldPolicy = *getCurrentPolicyLocked();
@@ -1568,7 +1627,7 @@ auto RefreshRateSelector::setPolicy(const PolicyVariant& policy) -> SetPolicyRes
 
         constructAvailableRefreshRates();
 
-        displayId = getActiveModeLocked().modePtr->getPhysicalDisplayId();
+        displayId = asDisplayId(getActiveModeLocked().modePtr->getDisplayIdVariant());
     }
 
     const unsigned numModeChanges = std::exchange(mNumModeSwitchesInPolicy, 0u);
@@ -1579,6 +1638,19 @@ auto RefreshRateSelector::setPolicy(const PolicyVariant& policy) -> SetPolicyRes
           "%u mode changes were performed under the previous policy",
           to_string(displayId).c_str(), oldPolicy.toString().c_str(), toString(policy).c_str(),
           numModeChanges);
+
+    return SetPolicyResult::Changed;
+}
+
+auto RefreshRateSelector::testPolicy(const DisplayManagerPolicy& policy) -> SetPolicyResult {
+    std::lock_guard lock(mLock);
+    if (!isPolicyValidLocked(policy)) {
+        return SetPolicyResult::Invalid;
+    }
+
+    if (policy.similarExceptIdleConfig(*getCurrentPolicyLocked())) {
+        return SetPolicyResult::Unchanged;
+    }
 
     return SetPolicyResult::Changed;
 }
@@ -1622,11 +1694,10 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
                                             });
 
     const auto filterRefreshRates = [&](const FpsRanges& ranges, const char* rangeName,
-                                        bool allowAllGroups = false) REQUIRES(mLock) {
+                                        bool allowAllGroups = false,
+                                        bool isPrimary = false) REQUIRES(mLock) {
         const auto filterModes = [&](const DisplayMode& mode) {
-            bool hdrOutputTypeMatches = FlagManager::getInstance().enable_user_preferred_hdr_mode()
-                    ? mode.getHdrOutputType() == defaultMode->getHdrOutputType()
-                    : true;
+            bool hdrOutputTypeMatches = mode.getHdrOutputType() == defaultMode->getHdrOutputType();
             return mode.getResolution() == defaultMode->getResolution() &&
                     mode.getDpi() == defaultMode->getDpi() &&
                     (allowAllGroups || policy->allowGroupSwitching ||
@@ -1637,7 +1708,7 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
         };
 
         auto frameRateModes = createFrameRateModes(*policy, filterModes, ranges.render,
-                                                   allowAllGroups && !mIsVrrDisplay);
+                                                   allowAllGroups && !mIsVrrDisplay, isPrimary);
         if (frameRateModes.empty()) {
             ALOGW("No matching frame rate modes for %s range. policy: %s", rangeName,
                   policy->toString().c_str());
@@ -1645,7 +1716,7 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
             // the min supported. See b/292047939.
             //  For not we just ignore the render ranges.
             frameRateModes = createFrameRateModes(*policy, filterModes, {},
-                                                  allowAllGroups && !mIsVrrDisplay);
+                                                  allowAllGroups && !mIsVrrDisplay, isPrimary);
         }
         LOG_ALWAYS_FATAL_IF(frameRateModes.empty(),
                             "No matching frame rate modes for %s range even after ignoring the "
@@ -1665,11 +1736,12 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
         return frameRateModes;
     };
 
-    mPrimaryFrameRates = filterRefreshRates(policy->primaryRanges, "primary");
-    mAppRequestFrameRates = filterRefreshRates(policy->appRequestRanges, "app request");
+    mPrimaryFrameRates = filterRefreshRates(policy->primaryRanges, "primary",
+                                            /*allowAllGroups*/ false, /*isPrimary*/ true);
+    mAppRequestFrameRates = filterRefreshRates(policy->appRequestRanges, "app request",
+                                               /*allowAllGroups*/ false, /*isPrimary*/ false);
 
-    const bool useMrrFullList =
-            FlagManager::getInstance().mrr_full_frame_rate_list() && !mIsVrrDisplay;
+    const bool useMrrFullList = !mIsVrrDisplay;
     const FpsRange fullRange = useMrrFullList
             ? FpsRange{0_Hz, mGlobalMaxRefreshRateModeIt->second->getPeakFps()}
             : getSupportedFrameRateRangeLocked();
@@ -1840,6 +1912,15 @@ FpsRange RefreshRateSelector::getFrameRateCategoryRange(FrameRateCategory catego
             LOG_ALWAYS_FATAL("Invalid frame rate category for range: %s",
                              ftl::enum_string(category).c_str());
     }
+}
+
+Fps RefreshRateSelector::getDivisorAlignedRate(Fps pacesetterRate, Fps requestedRate) {
+    if (!requestedRate.isValid() || requestedRate.getValue() <= 0.f) {
+        return pacesetterRate;
+    }
+    const float ratio = pacesetterRate.getValue() / requestedRate.getValue();
+    const int divisor = std::max(1, static_cast<int>(std::ceil(ratio - 1e-4f)));
+    return Fps::fromValue(pacesetterRate.getValue() / divisor);
 }
 
 } // namespace android::scheduler

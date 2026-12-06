@@ -74,7 +74,7 @@ bool Display::hasSecureLayers() const {
     const auto layers = getOutputLayersOrderedByZ();
     return std::any_of(layers.begin(), layers.end(), [](const auto& layer) {
         const auto* state = layer->getLayerFE().getCompositionState();
-        return state && (state->isSecure || state->hasProtectedContent);
+        return state && (state->isSecure || state->hasProtectedContent.get());
     });
 }
 
@@ -275,7 +275,8 @@ bool Display::chooseCompositionStrategy(
     if (status_t result = hwc.getDeviceCompositionChanges(*halDisplayId, requiresClientComposition,
                                                           getState().earliestPresentTime,
                                                           getState().expectedPresentTime,
-                                                          getState().frameInterval, outChanges);
+                                                          getState().frameInterval,
+                                                          getState().vsyncId, outChanges);
         result != NO_ERROR) {
         ALOGE("chooseCompositionStrategy failed for %s: %d (%s)", getName().c_str(), result,
               strerror(-result));
@@ -444,7 +445,11 @@ compositionengine::Output::FrameFences Display::presentFrame() {
             continue;
         }
 
-        fences.layerFences.emplace(hwcLayer, hwc.getLayerReleaseFence(*halDisplayIdOpt, hwcLayer));
+        // If the layer has a previous buffer, add the layer fence to the list of fences.
+        if (layer->getLayerFE().hasPreviousBuffer()) {
+            fences.layerFences.emplace(hwcLayer,
+                                       hwc.getLayerReleaseFence(*halDisplayIdOpt, hwcLayer));
+        }
     }
 
     hwc.clearReleaseFences(*halDisplayIdOpt);
@@ -463,10 +468,6 @@ void Display::setExpensiveRenderingExpected(bool enabled) {
 bool Display::isPowerHintSessionEnabled() {
     return getCompositionEngine().isPowerHintSessionEnabled() && mPowerAdvisor != nullptr &&
             mPowerAdvisor->usePowerHintSession();
-}
-
-bool Display::isPowerHintSessionGpuReportingEnabled() {
-    return mPowerAdvisor != nullptr && mPowerAdvisor->supportsGpuReporting();
 }
 
 // For ADPF GPU v0 this is expected to set start time to when the GPU commands are submitted with

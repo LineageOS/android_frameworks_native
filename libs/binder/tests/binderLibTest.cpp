@@ -19,6 +19,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <fstream>
@@ -90,13 +91,6 @@ using testing::WithParamInterface;
 MATCHER_P(StatusEq, expected, (negation ? "not " : "") + statusToString(expected)) {
     *result_listener << statusToString(arg);
     return expected == arg;
-}
-
-// The error code that is expected when a transaction is sent to a frozen
-// process.
-int frozenError() {
-    return android::os::binder::flags::enable_frozen_object_error() ? FROZEN_OBJECT
-                                                                    : FAILED_TRANSACTION;
 }
 
 static ::testing::AssertionResult IsPageAligned(void *buf) {
@@ -520,7 +514,7 @@ class BinderLibTestEvent
         pthread_t m_triggeringThread;
 };
 
-[[clang::no_destroy]] static const StaticString16 kBinderLibTestCallbackDescriptor(
+[[clang::no_destroy]] static const String16 kBinderLibTestCallbackDescriptor(
         u"BinderLibTestCallBack");
 class BinderLibTestCallBack : public BBinder, public BinderLibTestEvent
 {
@@ -730,7 +724,7 @@ TEST_F(BinderLibTest, Freeze) {
     }
 
     EXPECT_EQ(NO_ERROR, IPCThreadState::self()->freeze(pid, true, 1000));
-    EXPECT_EQ(frozenError(), m_server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
+    EXPECT_EQ(FROZEN_OBJECT, m_server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
 
     uint32_t sync_received, async_received;
 
@@ -756,7 +750,7 @@ TEST_F(BinderLibTest, FreezeTxn) {
     int32_t pid = replypid.readInt32();
 
     EXPECT_EQ(NO_ERROR, IPCThreadState::self()->freeze(pid, true, 1000));
-    EXPECT_EQ(frozenError(), server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
+    EXPECT_EQ(FROZEN_OBJECT, server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
     EXPECT_EQ(NO_ERROR, IPCThreadState::self()->freeze(pid, false, 0));
     EXPECT_EQ(NO_ERROR, server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
 }
@@ -1480,6 +1474,21 @@ TEST_F(BinderLibTest, CheckHandleZeroBinderHighBitsZeroCookie) {
     EXPECT_EQ((uint64_t)0, (uint64_t)fb->binder >> 32);
 }
 
+// TODO(518903190) remove this and always EXPECT_DEATH once the rust kernel
+// driver supports the extended errors
+template <typename F>
+static void dieOrExpect(const sp<IBinder>& server, uint32_t code, const Parcel& data, Parcel& reply,
+                        F assert_status) {
+    /* Returns DEAD_OBJECT (-32) if target crashes and
+     * FAILED_TRANSACTION if the driver rejects the invalid
+     * object.
+     * Will crash if the kernel driver fills in the extended error.
+     */
+    status_t ret = server->transact(code, data, &reply);
+    assert_status(ret);
+    LOG_ALWAYS_FATAL("BAD: Incorrect usage of binder APIs.");
+}
+
 TEST_F(BinderLibTest, FreedBinder) {
     status_t ret;
 
@@ -1508,12 +1517,11 @@ TEST_F(BinderLibTest, FreedBinder) {
         struct flat_binder_object *strong = (struct flat_binder_object *)(data.data());
         __u32 oldHandle = strong->handle;
         strong->handle = freedHandle;
-        ret = server->transact(BINDER_LIB_TEST_ADD_STRONG_REF_TRANSACTION, data, &reply);
-        /* Returns DEAD_OBJECT (-32) if target crashes and
-         * FAILED_TRANSACTION if the driver rejects the invalid
-         * object.
-         */
-        EXPECT_EQ((status_t)FAILED_TRANSACTION, ret);
+        EXPECT_DEATH(dieOrExpect(server, BINDER_LIB_TEST_ADD_STRONG_REF_TRANSACTION, data, reply,
+                                 [](status_t ret) {
+                                     EXPECT_EQ((status_t)FAILED_TRANSACTION, ret);
+                                 }),
+                     "BAD: Incorrect usage of binder APIs.");
         /* Restore original handle so parcel destructor does not use
          * the wrong handle.
          */
@@ -1805,11 +1813,12 @@ TEST_F(BinderLibTest, BufRejected) {
 
     EXPECT_EQ(data.objectsCount(), 1u);
 
-    // Either the kernel should reject this transaction (if it's correct), but
-    // if it's not, the server implementation should return an error if it
-    // finds an object in the received Parcel.
-    EXPECT_THAT(server->transact(BINDER_LIB_TEST_REJECT_OBJECTS, data, &reply),
-                Not(StatusEq(NO_ERROR)));
+    // Either the kernel should reject this transaction (if it's correct)
+    // and libbinder will crash the process, but if it's not, the server implementation should
+    // return an error if it finds an object in the received Parcel.
+    EXPECT_DEATH(dieOrExpect(server, BINDER_LIB_TEST_REJECT_OBJECTS, data, reply,
+                             [](status_t ret) { EXPECT_NE((status_t)NO_ERROR, ret); }),
+                 "BAD: Incorrect usage of binder APIs.");
 }
 
 TEST_F(BinderLibTest, WeakRejected) {
@@ -2033,31 +2042,52 @@ TEST_F(BinderLibTest, PccAuditTestLogPccTransaction) {
     sp<ProcessState> ps = ProcessState::self();
     uid_t nonPccUid = AID_APP_START;
     uid_t pccUid = AID_PCC_COMPONENT_PROCESS_START;
+    sp<BBinder> binder = sp<BBinder>::make();
 
 #if !defined(PCC_LOGGING)
     // Case 0: PCC disabled: must return false
-    EXPECT_FALSE(IPCThreadState::logPccTransaction(nullptr, 0, nonPccUid));
-    EXPECT_FALSE(IPCThreadState::logPccTransaction(nullptr, 0, pccUid));
+    EXPECT_FALSE(IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
+    EXPECT_FALSE(IPCThreadState::logPccTransaction(binder.get(), 0, pccUid));
 #else
     auto sm = defaultServiceManager();
 
     // Case 1: Not auditable -> returns false
     ps->setIsOutgoingTransactionsAuditable(false);
-    EXPECT_FALSE(IPCThreadState::logPccTransaction(nullptr, 0, nonPccUid));
+    EXPECT_FALSE(IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
 
-    // Case 2: CallingUid is PCC -> returns false
     ps->setIsOutgoingTransactionsAuditable(true);
-    EXPECT_FALSE(IPCThreadState::logPccTransaction(nullptr, 0, pccUid));
 
-    // Case 3: CallingUid not PCC, no service -> returns false
-    // We can't remove the service here, this is tested in
-    // binderIPCThreadStateUnitTest's PccAuditTestLogPccTransactionNoService
+    // Case 2 (CallingUid is PCC, no service) and Case 3 (CallingUid not PCC, no service)
+    // both return false. We can't remove the service here to test them, so they are
+    // tested in binderIPCThreadStateUnitTest's PccAuditTestLogPccTransactionNoService.
 
     // Case 4: CallingUid not PCC, service available -> returns true
-    sp<BBinder> binder = sp<BBinder>::make();
     sp<FakePccSandboxManager> fakeService = sp<FakePccSandboxManager>::make();
     EXPECT_EQ(OK, sm->addService(String16("pcc_sandbox_native"), fakeService));
     EXPECT_TRUE(IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
+
+    // Case 5: CallingUid is PCC, receiver is non-PCC, service available -> returns true
+    EXPECT_TRUE(IPCThreadState::logPccTransaction(binder.get(), 0, pccUid));
+
+    // Case 6: CallingUid is PCC, receiver is PCC, service available -> returns false (skipped)
+    struct ScopedUidRestore {
+        uid_t r = -1, e = -1, s = -1;
+        bool success = false;
+        ScopedUidRestore() { success = (getresuid(&r, &e, &s) == 0); }
+        ~ScopedUidRestore() {
+            if (success) {
+                EXPECT_EQ(0, setresuid(r, e, s));
+            }
+        }
+    } restoreGuard;
+
+    if (setresuid(pccUid, pccUid, 0) == 0) {
+        EXPECT_FALSE(IPCThreadState::logPccTransaction(binder.get(), 0, pccUid));
+        // Receiver is PCC, sender is non-PCC -> should NOT skip
+        EXPECT_TRUE(IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
+    } else {
+        ADD_FAILURE() << "Failed to setresuid to PCC UID, errno: " << errno;
+    }
 #endif
 }
 
@@ -2356,8 +2386,7 @@ TEST_F(BinderLibTest, BinderNetlinkFrozenReply) {
 
     EXPECT_EQ(NO_ERROR, IPCThreadState::self()->freeze(pid, true, 1000));
     binderNetlink.expect(getpid(), pid, BINDER_LIB_TEST_NOP_TRANSACTION, BR_FROZEN_REPLY);
-    EXPECT_EQ(FAILED_TRANSACTION,
-              m_server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
+    EXPECT_EQ(FROZEN_OBJECT, m_server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
     binderNetlink.waitEvent(10);
     EXPECT_EQ(TestBinderNetlink::FOUND, binderNetlink.getResult());
     EXPECT_EQ(NO_ERROR, IPCThreadState::self()->freeze(pid, false, 0));
@@ -2585,8 +2614,7 @@ bool runCommandGetInt(const std::string& command, int& outputValue) {
 }
 
 // Ensure that this works only for non-recovery android
-#if defined(LIBBINDER_BINDER_OBSERVER) && defined(__ANDROID__) && \
-        !defined(__ANDROID_RECOVERY__) && defined(BINDER_WITH_KERNEL_IPC)
+#if defined(__ANDROID__) && !defined(__ANDROID_RECOVERY__) && defined(BINDER_WITH_KERNEL_IPC)
 constexpr bool kEnableBinderObserver = true;
 #else
 constexpr bool kEnableBinderObserver = false;
@@ -2632,7 +2660,7 @@ TEST_F(BinderLibRpcTest, BinderObserverIntegrationTest) {
 INSTANTIATE_TEST_SUITE_P(BinderLibTest, BinderLibRpcTestP, testing::Bool(),
                          BinderLibRpcTestP::ParamToString);
 
-[[clang::no_destroy]] static const StaticString16 kBinderLibTestServiceDescriptor(
+[[clang::no_destroy]] static const String16 kBinderLibTestServiceDescriptor(
         u"BinderLibTestService");
 class BinderLibTestService : public BBinder {
 public:

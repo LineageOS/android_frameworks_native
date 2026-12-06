@@ -32,7 +32,7 @@ namespace protolog {
 struct ProtoLogGroupConfig {
     bool collect_stacktrace = false;
     // To default to never log anything.
-    enum ProtoLogLevel log_from = (ProtoLogLevel)(static_cast<uint32_t>(ProtoLogLevel::WTF) + 1);
+    ProtoLogLevel log_from = ProtoLogLevel::NONE;
 };
 
 struct StringHash {
@@ -44,8 +44,7 @@ struct StringHash {
 struct ProtoLogConfig {
     std::unordered_map<std::string, ProtoLogGroupConfig, StringHash, std::equal_to<>> group_configs;
     TracingMode tracing_mode = TracingMode::DEFAULT;
-    ProtoLogLevel default_log_from_level =
-            static_cast<ProtoLogLevel>(static_cast<uint32_t>(ProtoLogLevel::WTF) + 1);
+    ProtoLogLevel default_log_from_level = ProtoLogLevel::NONE;
 
     ProtoLogGroupConfig getConfigForGroup(const std::string_view group_name) const;
 

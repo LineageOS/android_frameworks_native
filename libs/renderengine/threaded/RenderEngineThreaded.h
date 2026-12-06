@@ -37,9 +37,10 @@ using CreateInstanceFactory = std::function<std::unique_ptr<renderengine::Render
  */
 class RenderEngineThreaded : public RenderEngine {
 public:
-    static std::unique_ptr<RenderEngineThreaded> create(CreateInstanceFactory factory);
+    static std::unique_ptr<RenderEngineThreaded> create(CreateInstanceFactory factory,
+                                                        bool mayCreateInstanceOffRenderingThread);
 
-    RenderEngineThreaded(CreateInstanceFactory factory);
+    RenderEngineThreaded(CreateInstanceFactory factory, bool mayCreateInstanceOffRenderingThread);
     ~RenderEngineThreaded() override;
     std::future<void> primeCache(PrimeCacheConfig config) override;
 
@@ -49,16 +50,21 @@ public:
     size_t getMaxViewportDims() const override;
 
     bool supportsProtectedContent() const override;
+    bool supportsProtectedContextRecovery() const override;
+    bool isProtectedContextInTeardown() const override;
     void cleanupPostRender() override;
 
-    ftl::Future<FenceResult> drawLayers(const DisplaySettings& display,
-                                        const std::vector<LayerSettings>& layers,
-                                        const std::shared_ptr<ExternalTexture>& buffer,
-                                        base::unique_fd&& bufferFence) override;
+    std::future<void> drainOOPRBuffers(const std::vector<OoprLayer>& layers) override;
+
+    ftl::Future<FenceResult> drawLayers(
+            const DisplaySettings& display, const std::vector<LayerSettings>& layers,
+            const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
+            const ftl::Flags<DrawingOptions> options = DrawingOptions::None) override;
     ftl::Future<FenceResult> tonemapAndDrawGainmap(
             const std::shared_ptr<ExternalTexture>& hdr, base::borrowed_fd&& hdrFence,
             float hdrSdrRatio, ui::Dataspace dataspace, const std::shared_ptr<ExternalTexture>& sdr,
-            const std::shared_ptr<ExternalTexture>& gainmap) override;
+            const std::shared_ptr<ExternalTexture>& gainmap,
+            const ftl::Flags<DrawingOptions> options) override;
 
     int getContextPriority() override;
     bool supportsBackgroundBlur() override;
@@ -71,6 +77,11 @@ public:
         mRenderEngine->rdocCaptureNextFrame();
     }
 
+    renderengine::RenderEngine* getWrappedRE() {
+        waitUntilInitialized();
+        return mRenderEngine.get();
+    }
+
 protected:
     void mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer, bool isRenderable) override;
     void unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) override;
@@ -79,12 +90,14 @@ protected:
                             const DisplaySettings& display,
                             const std::vector<LayerSettings>& layers,
                             const std::shared_ptr<ExternalTexture>& buffer,
-                            base::unique_fd&& bufferFence) override;
+                            base::unique_fd&& bufferFence,
+                            const ftl::Flags<DrawingOptions> options) override;
     void tonemapAndDrawGainmapInternal(
             const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
             const std::shared_ptr<ExternalTexture>& hdr, base::borrowed_fd&& hdrFence,
             float hdrSdrRatio, ui::Dataspace dataspace, const std::shared_ptr<ExternalTexture>& sdr,
-            const std::shared_ptr<ExternalTexture>& gainmap) override;
+            const std::shared_ptr<ExternalTexture>& gainmap,
+            const ftl::Flags<DrawingOptions> options) override;
 
 private:
     void threadMain(CreateInstanceFactory factory);

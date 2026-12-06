@@ -107,6 +107,7 @@ public:
     virtual bool hasDisplayIdleTimerCapability() const = 0;
     virtual void onLayerDestroyed(hal::HWLayerId layerId) = 0;
     virtual std::optional<ui::Size> getPhysicalSizeInMm() const = 0;
+    virtual void setPhysicalSizeInMm(std::optional<ui::Size>) = 0;
 
     static const int kLutFileDescriptorMapperSize = 20;
     using LutOffsetAndProperties = std::vector<std::pair<int32_t, composer3::LutProperties>>;
@@ -164,9 +165,10 @@ public:
     [[nodiscard]] virtual ftl::Future<hal::Error> setPowerMode(hal::PowerMode mode) = 0;
     [[nodiscard]] virtual hal::Error setVsyncEnabled(hal::Vsync enabled) = 0;
     [[nodiscard]] virtual hal::Error validate(nsecs_t expectedPresentTime, int32_t frameIntervalNs,
-                                              uint32_t* outNumTypes, uint32_t* outNumRequests) = 0;
+                                              int64_t vsyncId, uint32_t* outNumTypes,
+                                              uint32_t* outNumRequests) = 0;
     [[nodiscard]] virtual hal::Error presentOrValidate(nsecs_t expectedPresentTime,
-                                                       int32_t frameIntervalNs,
+                                                       int32_t frameIntervalNs, int64_t vsyncId,
                                                        uint32_t* outNumTypes,
                                                        uint32_t* outNumRequests,
                                                        android::sp<android::Fence>* outPresentFence,
@@ -210,6 +212,8 @@ public:
     [[nodiscard]] virtual hal::Error setReadbackBuffer(const sp<GraphicBuffer>&,
                                                        const android::sp<android::Fence>&) = 0;
     [[nodiscard]] virtual hal::Error getReadbackBufferFence(android::sp<android::Fence>*) = 0;
+
+    [[nodiscard]] virtual uint32_t getPresentCount() const = 0;
 };
 
 namespace impl {
@@ -261,10 +265,10 @@ public:
                                const android::sp<android::Fence>& releaseFence) override;
     [[nodiscard]] ftl::Future<hal::Error> setPowerMode(hal::PowerMode) override;
     hal::Error setVsyncEnabled(hal::Vsync enabled) override;
-    hal::Error validate(nsecs_t expectedPresentTime, int32_t frameIntervalNs, uint32_t* outNumTypes,
-                        uint32_t* outNumRequests) override;
+    hal::Error validate(nsecs_t expectedPresentTime, int32_t frameIntervalNs, int64_t vsyncId,
+                        uint32_t* outNumTypes, uint32_t* outNumRequests) override;
     hal::Error presentOrValidate(nsecs_t expectedPresentTime, int32_t frameIntervalNs,
-                                 uint32_t* outNumTypes, uint32_t* outNumRequests,
+                                 int64_t vsyncId, uint32_t* outNumTypes, uint32_t* outNumRequests,
                                  android::sp<android::Fence>* outPresentFence,
                                  uint32_t* state) override;
     ftl::Future<hal::Error> setDisplayBrightness(
@@ -303,6 +307,8 @@ public:
     virtual hal::Error getReadbackBufferFence(
             android::sp<android::Fence>* outReleaseFence) override;
 
+    [[nodiscard]] uint32_t getPresentCount() const override { return mPresentCount.load(); }
+
     // Other Display methods
     hal::HWDisplayId getId() const override { return mId; }
     bool isConnected() const override { return mIsConnected; }
@@ -313,7 +319,7 @@ public:
     bool hasDisplayIdleTimerCapability() const override;
     void onLayerDestroyed(hal::HWLayerId layerId) override;
     hal::Error getPhysicalDisplayOrientation(Hwc2::AidlTransform* outTransform) const override;
-    void setPhysicalSizeInMm(std::optional<ui::Size> size);
+    void setPhysicalSizeInMm(std::optional<ui::Size> size) override;
     std::optional<ui::Size> getPhysicalSizeInMm() const override { return mPhysicalSize; }
 
 private:
@@ -338,6 +344,8 @@ private:
 
     using Layers = std::unordered_map<hal::HWLayerId, std::weak_ptr<HWC2::impl::Layer>>;
     Layers mLayers;
+
+    std::atomic<uint32_t> mPresentCount = 0;
 
     class DisplayCapabilities {
         using Capability = composer3::Capability;

@@ -22,49 +22,19 @@
 #include <SkEncodedImageFormat.h>
 #include <SkImage.h>
 #include <SkPngEncoder.h>
+#include <SkPngRustEncoder.h>
 #include <SkSurface.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
-#include <android/ipcrenderbuffer/RenderBufferHelpers.h>
+#include <com_android_graphics_hwui_flags.h>
 
 #include <getopt.h>
-#include <gui/RenderCommandBuffer.h>
+#include <gui/OoprQueue.h>
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <memory>
 
 using namespace android;
-
-bool renderCommandBufferToReplayCanvas(IPCServerResourceCache* cache, RenderCommandBuffer* buffer,
-                                       SkCanvas* canvas,
-                                       const std::function<void(int)>& renderProxyCallback,
-                                       bool dumpOps, bool noBitmaps) {
-    bool foundFirstDrawingOp = false;
-
-    if (dumpOps) {
-        ALOGE("Rendering command buffer");
-    }
-
-    for (IPCRenderBufferOp* op = buffer->getOps(); op; op = op->next) {
-        if (dumpOps) {
-            ALOGE("Rendering op %s", opTypeToString(op->type).c_str());
-            ALOGE("Details %s", opToString(op).c_str());
-        }
-        if (op->type == DrawImageRectOp::kType) {
-            if (noBitmaps) {
-                auto* imageRectOp = static_cast<DrawImageRectOp*>(op);
-                SkPaint p;
-                p.setColor(SkColorSetARGB(0xFF, rand() % 255, rand() % 255, rand() % 255));
-                canvas->drawRect(imageRectOp->dst, p);
-            } else {
-                LOG_ALWAYS_FATAL("Bitmap rendering not yet supported in replay");
-            }
-        } else {
-            renderOpToCanvas(cache, op, canvas, renderProxyCallback);
-        }
-    }
-    return true;
-}
 
 int main(int argc, char** argv) {
     srand(time(nullptr));
@@ -111,7 +81,10 @@ int main(int argc, char** argv) {
     const char* commandBufferFile = argv[optind];
 
     // Load from files
-    std::unique_ptr<RenderCommandBuffer> loadedCommandBuffer = std::unique_ptr<RenderCommandBuffer>(RenderCommandBuffer::loadFromFile(commandBufferFile));
+    std::unique_ptr<RenderCommandBuffer> loadedCommandBuffer;
+    // = std::unique_ptr<RenderCommandBuffer>(RenderCommandBuffer::loadFromFile(commandBufferFile));
+    // TODO(b/498329511): Reimplement RenderCommandBuffer saving and loading.
+    // We will want to dump the command buffer along with caches.
     if (!loadedCommandBuffer) {
         printf("Failed to load from files");
         return 1;
@@ -134,9 +107,9 @@ int main(int argc, char** argv) {
     canvas->clear(SK_ColorWHITE); // Example background
 
     // Replay the render commands
-    IPCServerResourceCache cache;
-    renderCommandBufferToCanvas(&cache, loadedCommandBuffer.get(), canvas,
-                                [&](int) {}); // Pass the canvas obtained from the surface
+    OoprServerCache cache;
+
+    // renderCommandBufferToCanvas(...);
 
     // Now you can display the surface's image or save it to a file.
     // For example, to save to a PNG:
@@ -146,9 +119,14 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    SkPngEncoder::Options options; // Use default options for now
-    sk_sp<SkData> pngData =
-            SkPngEncoder::Encode(nullptr, image.get(), options); // Encode using SkPngEncoder
+    sk_sp<SkData> pngData;
+    if (com::android::graphics::hwui::flags::enable_rust_png()) {
+        SkPngRustEncoder::Options options;
+        pngData = SkPngRustEncoder::Encode(nullptr, image.get(), options);
+    } else {
+        SkPngEncoder::Options options;
+        pngData = SkPngEncoder::Encode(nullptr, image.get(), options);
+    }
     if (pngData) {
         std::ofstream pngFile("/data/replay.png", std::ios::binary);
         pngFile.write(reinterpret_cast<const char*>(pngData->data()), pngData->size());

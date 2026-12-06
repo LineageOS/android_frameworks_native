@@ -25,8 +25,8 @@ use trusty_std::ffi::{CString, FallibleCString};
 
 test::init!();
 
-const SERVICE_PORT: &str = "com.android.trusty.binderRpcTestService.V1";
-const RUST_SERVICE_PORT: &str = "com.android.trusty.rust.binderRpcTestService.V1";
+const SERVICE_PORT: &str = "com.android.trusty.binderRpcTestService.V2";
+const RUST_SERVICE_PORT: &str = "com.android.trusty.rust.binderRpcTestService.V2";
 
 macro_rules! service_test {
     ($c_name:ident, $rust_name:ident, $body:expr) => {

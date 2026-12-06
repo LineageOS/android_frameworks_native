@@ -303,13 +303,19 @@ using ExternalDisplayPowerCase =
         DisplayPowerCase<ExternalDisplayVariant, DozeNotSupportedVariant<ExternalDisplayVariant>,
                          DispSyncNotSupportedVariant, TransitionVariant>;
 
-class SetPhysicalDisplayPowerModeTest : public DisplayTransactionTest {
+class SetPhysicalDisplayPowerModeTest : public DisplayTransactionTest,
+                                        public testing::WithParamInterface<bool> {
 public:
     static constexpr bool kWithMockScheduler = false;
-    SetPhysicalDisplayPowerModeTest() : DisplayTransactionTest(kWithMockScheduler) {}
+    SetPhysicalDisplayPowerModeTest()
+          : DisplayTransactionTest(kWithMockScheduler),
+            mFlagSetter(flags::set_power_mode_async, flags::set_power_mode_async, GetParam()) {}
 
     template <typename Case>
-    void transitionDisplayCommon();
+    void transitionDisplayCommon(bool isOuterPath = false);
+
+private:
+    TestFlagSetter mFlagSetter;
 };
 
 template <PowerMode PowerMode>
@@ -322,7 +328,7 @@ template <>
 struct PowerModeInitialVSyncEnabled<PowerMode::DOZE> : public std::true_type {};
 
 template <typename Case>
-void SetPhysicalDisplayPowerModeTest::transitionDisplayCommon() {
+void SetPhysicalDisplayPowerModeTest::transitionDisplayCommon(bool isOuterPath) {
     // --------------------------------------------------------------------
     // Preconditions
 
@@ -347,15 +353,138 @@ void SetPhysicalDisplayPowerModeTest::transitionDisplayCommon() {
     // --------------------------------------------------------------------
     // Invocation
 
-    mFlinger.setPhysicalDisplayPowerMode(display, Case::Transition::TARGET_POWER_MODE);
+    if (isOuterPath) {
+        mFlinger.setPowerMode(display->getDisplayToken().promote(),
+                              static_cast<int>(Case::Transition::TARGET_POWER_MODE));
+    } else {
+        mFlinger.setPhysicalDisplayPowerMode(display, Case::Transition::TARGET_POWER_MODE);
+    }
 
     // --------------------------------------------------------------------
     // Postconditions
 
     Case::Transition::verifyPostconditions(this);
+    EXPECT_EQ(Case::Transition::TARGET_POWER_MODE, display->getPowerMode());
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, setPhysicalDisplayPowerModeDoesNothingIfNoChange) {
+TEST_P(SetPhysicalDisplayPowerModeTest, asyncDisplayPowerModeStateChanges) {
+    using Case = PrimaryDisplayPowerCase<TransitionOffToOnVariant>;
+
+    const auto displayIdOpt = asPhysicalDisplayId(Case::Display::DISPLAY_ID::get());
+    ASSERT_TRUE(displayIdOpt);
+    injectMockScheduler(*displayIdOpt);
+
+    Case::Doze::setupComposerCallExpectations(this);
+    auto display = Case::injectDisplayWithInitialPowerMode(this, PowerMode::OFF);
+    Case::setInitialHwVsyncEnabled(this, *displayIdOpt, false);
+
+    Case::Transition::setupCallExpectations<Case>(this);
+
+    auto [future, finalizer] = mFlinger.setPhysicalDisplayPowerModeAsync(display, PowerMode::ON);
+
+    if (GetParam()) {
+        // When set_power_mode_async is true, display remains OFF and unrefreshable until hardware
+        // op completes.
+        EXPECT_EQ(PowerMode::OFF, display->getPowerMode());
+        EXPECT_FALSE(display->isPoweredOn());
+        EXPECT_FALSE(display->isRefreshable());
+    } else {
+        // When set_power_mode_async is false, power mode is set to ON immediately.
+        EXPECT_EQ(PowerMode::ON, display->getPowerMode());
+        EXPECT_TRUE(display->isPoweredOn());
+        EXPECT_TRUE(display->isRefreshable());
+    }
+
+    // Hardware op completes.
+    future.get();
+
+    // Hardware op completes when finalizer is executed/destroyed.
+    finalizer.reset();
+
+    // Final state is ON and refreshable.
+    EXPECT_EQ(PowerMode::ON, display->getPowerMode());
+    EXPECT_TRUE(display->isPoweredOn());
+    EXPECT_TRUE(display->isRefreshable());
+    Case::Transition::verifyPostconditions(this);
+}
+
+TEST_P(SetPhysicalDisplayPowerModeTest, asyncDisplayPowerModeSameFrontInternalDisplay) {
+    using Case = PrimaryDisplayPowerCase<TransitionOffToOnVariant>;
+
+    const auto displayIdOpt = asPhysicalDisplayId(Case::Display::DISPLAY_ID::get());
+    ASSERT_TRUE(displayIdOpt);
+    injectMockScheduler(*displayIdOpt);
+
+    Case::Doze::setupComposerCallExpectations(this);
+    auto display = Case::injectDisplayWithInitialPowerMode(this, PowerMode::OFF);
+    Case::setInitialHwVsyncEnabled(this, *displayIdOpt, false);
+
+    mFlinger.mutableFrontInternalDisplayId() = *displayIdOpt;
+
+    Case::Transition::setupCallExpectations<Case>(this);
+
+    auto [future, finalizer] = mFlinger.setPhysicalDisplayPowerModeAsync(display, PowerMode::ON);
+    future.get();
+    finalizer.reset();
+
+    EXPECT_EQ(PowerMode::ON, display->getPowerMode());
+    EXPECT_TRUE(display->isPoweredOn());
+}
+
+TEST_P(SetPhysicalDisplayPowerModeTest, asyncDisplayPowerModeOffToDozeSuspend) {
+    using Case = PrimaryDisplayPowerCase<TransitionOffToDozeSuspendVariant>;
+
+    const auto displayIdOpt = asPhysicalDisplayId(Case::Display::DISPLAY_ID::get());
+    ASSERT_TRUE(displayIdOpt);
+    injectMockScheduler(*displayIdOpt);
+
+    Case::Doze::setupComposerCallExpectations(this);
+    auto display = Case::injectDisplayWithInitialPowerMode(this, PowerMode::OFF);
+    Case::setInitialHwVsyncEnabled(this, *displayIdOpt, false);
+
+    Case::Transition::setupCallExpectations<Case>(this);
+
+    auto [future, finalizer] =
+            mFlinger.setPhysicalDisplayPowerModeAsync(display, PowerMode::DOZE_SUSPEND);
+
+    if (GetParam()) {
+        EXPECT_EQ(PowerMode::OFF, display->getPowerMode());
+        EXPECT_FALSE(display->isPoweredOn());
+    } else {
+        EXPECT_EQ(PowerMode::DOZE_SUSPEND, display->getPowerMode());
+    }
+
+    future.get();
+    finalizer.reset();
+
+    EXPECT_EQ(PowerMode::DOZE_SUSPEND, display->getPowerMode());
+    Case::Transition::verifyPostconditions(this);
+}
+
+TEST_P(SetPhysicalDisplayPowerModeTest, asyncDisplayPowerModeDifferentFrontInternalDisplay) {
+    using Case = PrimaryDisplayPowerCase<TransitionOffToOnVariant>;
+
+    const auto displayIdOpt = asPhysicalDisplayId(Case::Display::DISPLAY_ID::get());
+    ASSERT_TRUE(displayIdOpt);
+    injectMockScheduler(*displayIdOpt);
+
+    Case::Doze::setupComposerCallExpectations(this);
+    auto display = Case::injectDisplayWithInitialPowerMode(this, PowerMode::OFF);
+    Case::setInitialHwVsyncEnabled(this, *displayIdOpt, false);
+
+    mFlinger.mutableFrontInternalDisplayId() = PhysicalDisplayId::fromPort(254);
+
+    Case::Transition::setupCallExpectations<Case>(this);
+
+    auto [future, finalizer] = mFlinger.setPhysicalDisplayPowerModeAsync(display, PowerMode::ON);
+    future.get();
+    finalizer.reset();
+
+    EXPECT_EQ(PowerMode::ON, display->getPowerMode());
+    EXPECT_TRUE(display->isPoweredOn());
+}
+
+TEST_P(SetPhysicalDisplayPowerModeTest, setPhysicalDisplayPowerModeDoesNothingIfNoChange) {
     using Case = SimplePrimaryDisplayCase;
 
     // --------------------------------------------------------------------
@@ -380,7 +509,7 @@ TEST_F(SetPhysicalDisplayPowerModeTest, setPhysicalDisplayPowerModeDoesNothingIf
     EXPECT_EQ(PowerMode::ON, display.mutableDisplayDevice()->getPowerMode());
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, setPhysicalDisplayPowerModeDoesNothingIfVirtualDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, setPhysicalDisplayPowerModeDoesNothingIfVirtualDisplay) {
     using Case = HwcVirtualDisplayCase;
 
     // --------------------------------------------------------------------
@@ -410,85 +539,98 @@ TEST_F(SetPhysicalDisplayPowerModeTest, setPhysicalDisplayPowerModeDoesNothingIf
     EXPECT_EQ(PowerMode::ON, display.mutableDisplayDevice()->getPowerMode());
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOffToOnPrimaryDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOffToOnPrimaryDisplay) {
     transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionOffToOnVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOffToDozeSuspendPrimaryDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOffToDozeSuspendPrimaryDisplay) {
     transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionOffToDozeSuspendVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToOffPrimaryDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToOffPrimaryDisplay) {
     transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionOnToOffVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToOffPrimaryDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToOffPrimaryDisplay) {
     transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionDozeSuspendToOffVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToDozePrimaryDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToDozePrimaryDisplay) {
     transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionOnToDozeVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToDozePrimaryDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToDozePrimaryDisplay) {
     transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionDozeSuspendToDozeVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeToOnPrimaryDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeToOnPrimaryDisplay) {
     transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionDozeToOnVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToOnPrimaryDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToOnPrimaryDisplay) {
     transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionDozeSuspendToOnVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToDozeSuspendPrimaryDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToDozeSuspendPrimaryDisplay) {
     transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionOnToDozeSuspendVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToUnknownPrimaryDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToUnknownPrimaryDisplay) {
     transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionOnToUnknownVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOffToOnExternalDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOffToOnExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionOffToOnVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOffToDozeSuspendExternalDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOffToDozeSuspendExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionOffToDozeSuspendVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToOffExternalDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToOffExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionOnToOffVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToOffExternalDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToOffExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionDozeSuspendToOffVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToDozeExternalDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToDozeExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionOnToDozeVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToDozeExternalDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToDozeExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionDozeSuspendToDozeVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeToOnExternalDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeToOnExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionDozeToOnVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToOnExternalDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromDozeSuspendToOnExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionDozeSuspendToOnVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToDozeSuspendExternalDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToDozeSuspendExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionOnToDozeSuspendVariant>>();
 }
 
-TEST_F(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToUnknownExternalDisplay) {
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToUnknownExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionOnToUnknownVariant>>();
 }
+
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayOuterFromOnToOffPrimaryDisplay) {
+    transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionOnToOffVariant>>(
+            true /* isOuterPath */);
+}
+
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayOuterFromOffToOnPrimaryDisplay) {
+    transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionOffToOnVariant>>(
+            true /* isOuterPath */);
+}
+
+INSTANTIATE_TEST_SUITE_P(AsyncPowerMode, SetPhysicalDisplayPowerModeTest,
+                         testing::Values(false, true));
 
 } // namespace
 } // namespace android

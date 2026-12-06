@@ -32,8 +32,6 @@
 #include <android/gui/LayerCaptureArgs.h>
 #include <binder/IBinder.h>
 #include <binder/IInterface.h>
-#include <gui/GraphicBuffersRegisterInfo.h>
-#include <gui/GraphicBuffersUnregisterInfo.h>
 #include <gui/ITransactionCompletedListener.h>
 #include <gui/SpHash.h>
 #include <math/vec4.h>
@@ -111,20 +109,11 @@ public:
                                          const sp<IBinder>& applyToken) = 0;
 
     /**
-     * Registers a list of graphic buffers with SurfaceFlinger.
-     * This is used to notify SurfaceFlinger about buffers that will be used
-     * in the future, so that it can prepare them for use by out-of-process
-     * rendering.
-     */
-    virtual status_t registerGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info) = 0;
-
-    /**
      * Unregisters a list of graphic buffers from SurfaceFlinger.
      * This is used to notify SurfaceFlinger that the buffers are no longer
      * needed, so that it can release any resources associated with them for
      * out-of-process rendering.
      */
-    virtual status_t unregisterGraphicBuffers(const gui::GraphicBuffersUnregisterInfo& info) = 0;
 };
 
 // ----------------------------------------------------------------------------

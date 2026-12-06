@@ -22,6 +22,7 @@
 #include <input/InputDevice.h>
 #include <input/PropertyMap.h>
 
+#include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -113,11 +114,13 @@ public:
     int32_t getScanCodeState(uint32_t sourceMask, int32_t scanCode);
     int32_t getSwitchState(uint32_t sourceMask, int32_t switchCode);
     int32_t getKeyCodeForKeyLocation(int32_t locationKeyCode) const;
+    std::bitset<32> getSupportedButtons(uint32_t sourceMask) const;
     bool markSupportedKeyCodes(uint32_t sourceMask, const std::vector<int32_t>& keyCodes,
                                uint8_t* outFlags);
     [[nodiscard]] std::list<NotifyArgs> vibrate(const VibrationSequence& sequence, ssize_t repeat,
                                                 int32_t token);
     [[nodiscard]] std::list<NotifyArgs> cancelVibrate(int32_t token);
+    bool registerHapticWaveform(VibrationElement::Primitive primitive, uint16_t intensity);
     bool isVibrating();
     std::vector<int32_t> getVibratorIds();
     [[nodiscard]] std::list<NotifyArgs> cancelTouch(nsecs_t when, nsecs_t readTime);
@@ -447,6 +450,20 @@ public:
 
     inline std::optional<int32_t> getBatteryStatus(int32_t batteryId) {
         return mEventHub->getBatteryStatus(mId, batteryId);
+    }
+
+    inline bool registerHapticWaveform(VibrationElement::Primitive primitive,
+                                       uint16_t intensity) const {
+        return mDevice.registerHapticWaveform(primitive, intensity);
+    }
+
+    inline std::optional<int32_t> uploadHapticWaveform(int32_t hidUsage, uint16_t intensity) const {
+        return mEventHub->registerHapticWaveform(mId, hidUsage, intensity);
+    }
+
+    inline std::list<NotifyArgs> vibrateDevice(const VibrationSequence& sequence, ssize_t repeat,
+                                               int32_t token) {
+        return mDevice.vibrate(sequence, repeat, token);
     }
 
     inline bool hasAbsoluteAxis(int32_t code) const {

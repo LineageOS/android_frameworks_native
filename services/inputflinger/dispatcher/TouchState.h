@@ -17,8 +17,8 @@
 #pragma once
 
 #include <bitset>
+#include <functional>
 #include <ostream>
-#include <set>
 #include "TouchedWindow.h"
 
 namespace android {
@@ -49,8 +49,8 @@ struct TouchState {
             DeviceId deviceId, const std::vector<PointerProperties>& touchingPointers,
             std::optional<nsecs_t> firstDownTimeInTarget, sp<IBinder> forwardingWindowToken);
     void addHoveringPointerToWindow(const sp<android::gui::WindowInfoHandle>& windowHandle,
-                                    DeviceId deviceId, const PointerProperties& pointer, float x,
-                                    float y);
+                                    ftl::Flags<InputTarget::Flags> targetFlags, DeviceId deviceId,
+                                    const PointerProperties& pointer, float x, float y);
     void removeHoveringPointer(DeviceId deviceId, int32_t pointerId);
     void clearHoveringPointers(DeviceId deviceId);
 
@@ -76,8 +76,12 @@ struct TouchState {
 
     bool hasActiveStylus() const;
 
-    std::set<sp<android::gui::WindowInfoHandle>> getWindowsWithHoveringPointer(
-            DeviceId deviceId, int32_t pointerId) const;
+    bool hasAnyWindowWithHoveringPointer(DeviceId deviceId, int32_t pointerId) const;
+    bool hasHoveringPointer(const sp<android::gui::WindowInfoHandle>& windowHandle,
+                            DeviceId deviceId, int32_t pointerId) const;
+
+    void forEachHoveringWindow(DeviceId deviceId, int32_t pointerId,
+                               const std::function<void(const TouchedWindow&)>& callback) const;
     std::string dump() const;
 };
 

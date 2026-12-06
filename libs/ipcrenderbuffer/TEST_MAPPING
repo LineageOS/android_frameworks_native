@@ -1,0 +1,43 @@
+{
+  "imports": [
+    {
+      "path": "frameworks/native/services/surfaceflinger"
+    }
+  ],
+  "presubmit": [
+    {
+      "name": "SurfaceFlingerOOPR_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
+    },
+    {
+      "name": "libipcrenderbuffer_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
+    }
+  ],
+  "postsubmit": [
+    {
+      "name": "SurfaceFlingerOOPR_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
+    },
+    {
+      "name": "libipcrenderbuffer_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
+    }
+  ]
+}

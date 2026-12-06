@@ -24,6 +24,7 @@
 #include <common/trace.h>
 #include <ftl/enum.h>
 #include <gui/SurfaceComposerClient.h>
+#include <hardware/gralloc.h>
 #include <log/log.h>
 #include <renderengine/ExternalTexture.h>
 #include <renderengine/LayerSettings.h>
@@ -57,6 +58,10 @@ using namespace android::renderengine;
 ///////////////////////////////////////////////////////////////////////////////
 //  Helpers for calling drawLayers
 ///////////////////////////////////////////////////////////////////////////////
+
+struct BenchmarkArgs {
+    bool useProtectedOutputSurface = false;
+};
 
 std::pair<uint32_t, uint32_t> getDisplaySize() {
     // These will be retrieved from a ui::Size, which stores int32_t, but they will be passed
@@ -152,9 +157,11 @@ static std::shared_ptr<ExternalTexture> copyBuffer(RenderEngine& re,
  * outside of the for loop is excluded from the timing measurements.
  */
 static void benchDrawLayers(RenderEngine& re, const std::vector<LayerSettings>& layers,
-                            benchmark::State& benchState) {
+                            benchmark::State& benchState, BenchmarkArgs bmArgs) {
     auto [width, height] = getDisplaySize();
-    auto outputBuffer = allocateBuffer(re, width, height);
+    const uint64_t extraUsageFlags = bmArgs.useProtectedOutputSurface ? GRALLOC_USAGE_PROTECTED : 0;
+    auto outputBuffer =
+            allocateBuffer(re, width, height, extraUsageFlags, "output_" + benchState.name());
 
     const Rect displayRect(0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height));
     DisplaySettings display{
@@ -188,10 +195,11 @@ static void benchDrawLayers(RenderEngine& re, const std::vector<LayerSettings>& 
             nsecs_t cpuWorkDone = systemTime(SYSTEM_TIME_MONOTONIC);
 
             waitFence->waitForever(LOG_TAG);
-            nsecs_t gpuWorkDone = waitFence->getSignalTime();
+            nsecs_t gpuWorkDone = waitFence->isValid() ? waitFence->getSignalTime()
+                                                       : systemTime(SYSTEM_TIME_MONOTONIC);
 
             nsecs_t cpuDuration = cpuWorkDone - start;
-            nsecs_t gpuDuration = gpuWorkDone - cpuWorkDone;
+            nsecs_t gpuDuration = (gpuWorkDone > cpuWorkDone) ? (gpuWorkDone - cpuWorkDone) : 0;
             constexpr double kNsPerSec = 1000000000.0;
             benchState.SetIterationTime((cpuDuration + gpuDuration) / kNsPerSec);
 
@@ -201,9 +209,15 @@ static void benchDrawLayers(RenderEngine& re, const std::vector<LayerSettings>& 
         }
     }
 
+    // Note: changing the names of these counter metrics may impact dashboards, etc.
     constexpr double kNsPerMicrosec = 1000.0;
-    benchState.counters["cpuDurationMean"] = (cpuDurationSum / kNsPerMicrosec) / iterations;
-    benchState.counters["gpuDurationMean"] = (gpuDurationSum / kNsPerMicrosec) / iterations;
+    const benchmark::Counter cpuDurationMean = (cpuDurationSum / kNsPerMicrosec) / iterations;
+    const benchmark::Counter gpuDurationMean = (gpuDurationSum / kNsPerMicrosec) / iterations;
+    benchState.counters["cpuDurationMean"] = cpuDurationMean;
+    benchState.counters["gpuDurationMean"] = gpuDurationMean;
+    // Although this summation is trivial, having librenderengine_bench calculate it simplifies
+    // downstream consumers like dashboards, etc.
+    benchState.counters["combinedDurationMean"] = cpuDurationMean + gpuDurationMean;
 
     if (renderenginebench::save()) {
         // Copy to a CPU-accessible buffer so we can encode it.
@@ -240,12 +254,20 @@ static std::shared_ptr<ExternalTexture> createTexture(RenderEngine& re, const ch
 
 constexpr char kHomescreenPath[] = "/resources/homescreen.png";
 
+#define SKIP_IF_FALSY(STATE, VALUE)                                 \
+    if (!(VALUE)) {                                                 \
+        STATE.SkipWithError("!(" #VALUE ") -> failed requirement"); \
+        return;                                                     \
+    }
+
 /**
  * Draw a layer with texture and no additional shaders as a baseline to evaluate a shader's impact
  * on performance
  */
-void BM_homescreen(benchmark::State& benchState, const RenderEngineCreationArgs& creationArgs) {
+void BM_homescreen(benchmark::State& benchState, const RenderEngineCreationArgs& creationArgs,
+                   BenchmarkArgs bmArgs) {
     auto re = RenderEngine::create(creationArgs);
+    SKIP_IF_FALSY(benchState, re);
 
     auto [width, height] = getDisplaySize();
     auto srcBuffer = createTexture(*re, kHomescreenPath);
@@ -266,12 +288,13 @@ void BM_homescreen(benchmark::State& benchState, const RenderEngineCreationArgs&
             .alpha = half(1.0f),
     };
     auto layers = std::vector<LayerSettings>{layer};
-    benchDrawLayers(*re, layers, benchState);
+    benchDrawLayers(*re, layers, benchState, bmArgs);
 }
 
-void BM_homescreen_blur(benchmark::State& benchState,
-                        const RenderEngineCreationArgs& creationArgs) {
+void BM_homescreen_blur(benchmark::State& benchState, const RenderEngineCreationArgs& creationArgs,
+                        BenchmarkArgs bmArgs) {
     auto re = RenderEngine::create(creationArgs);
+    SKIP_IF_FALSY(benchState, re);
 
     auto [width, height] = getDisplaySize();
     auto srcBuffer = createTexture(*re, kHomescreenPath);
@@ -302,11 +325,13 @@ void BM_homescreen_blur(benchmark::State& benchState,
     };
 
     auto layers = std::vector<LayerSettings>{layer, blurLayer};
-    benchDrawLayers(*re, layers, benchState);
+    benchDrawLayers(*re, layers, benchState, bmArgs);
 }
 
-void BM_region_blur(benchmark::State& benchState, const RenderEngineCreationArgs& creationArgs) {
+void BM_region_blur(benchmark::State& benchState, const RenderEngineCreationArgs& creationArgs,
+                    BenchmarkArgs bmArgs) {
     auto re = RenderEngine::create(creationArgs);
+    SKIP_IF_FALSY(benchState, re);
 
     auto [width, height] = getDisplaySize();
     auto srcBuffer = createTexture(*re, kHomescreenPath);
@@ -355,12 +380,13 @@ void BM_region_blur(benchmark::State& benchState, const RenderEngineCreationArgs
     };
 
     auto layers = std::vector<LayerSettings>{layer, blurRegion};
-    benchDrawLayers(*re, layers, benchState);
+    benchDrawLayers(*re, layers, benchState, bmArgs);
 }
 
 void BM_region_blur_8_radii(benchmark::State& benchState,
-                            const RenderEngineCreationArgs& creationArgs) {
+                            const RenderEngineCreationArgs& creationArgs, BenchmarkArgs bmArgs) {
     auto re = RenderEngine::create(creationArgs);
+    SKIP_IF_FALSY(benchState, re);
 
     auto [width, height] = getDisplaySize();
     auto srcBuffer = createTexture(*re, kHomescreenPath);
@@ -409,12 +435,14 @@ void BM_region_blur_8_radii(benchmark::State& benchState,
     };
 
     auto layers = std::vector<LayerSettings>{layer, blurRegion};
-    benchDrawLayers(*re, layers, benchState);
+    benchDrawLayers(*re, layers, benchState, bmArgs);
 }
 
 void BM_homescreen_edgeExtension(benchmark::State& benchState,
-                                 const RenderEngineCreationArgs& creationArgs) {
+                                 const RenderEngineCreationArgs& creationArgs,
+                                 BenchmarkArgs bmArgs) {
     auto re = RenderEngine::create(creationArgs);
+    SKIP_IF_FALSY(benchState, re);
 
     auto [width, height] = getDisplaySize();
     auto srcBuffer = createTexture(*re, kHomescreenPath);
@@ -442,42 +470,53 @@ void BM_homescreen_edgeExtension(benchmark::State& benchState,
                                         /* right  */ false, /* top */ true, /* bottom */ false),
     };
     auto layers = std::vector<LayerSettings>{layer};
-    benchDrawLayers(*re, layers, benchState);
+    benchDrawLayers(*re, layers, benchState, bmArgs);
 }
 
+// Ex: GraphiteVk__BM_my_benchmark_case__argVariant2
 std::string GenerateBenchmarkVariantName(const char* benchmarkName,
-                                         const RenderEngineCreationArgs& args) {
-    std::stringstream ss;
-    ss << ftl::enum_string(args.skiaBackend);
-    ss << ftl::enum_string(args.graphicsApi);
+                                         const RenderEngineCreationArgs& reArgs,
+                                         BenchmarkArgs bmArgs) {
+    std::string genBmName;
+    genBmName += ftl::enum_string(reArgs.skiaBackend);
+    genBmName += ftl::enum_string(reArgs.graphicsApi);
 
-    if (args.blurAlgorithm != RenderEngine::BlurAlgorithm::None) {
-        ss << "_";
-        ss << ftl::enum_string(args.blurAlgorithm);
+    genBmName += "__" + std::string(benchmarkName);
+
+    std::vector<std::string> variantArgNames;
+    if (reArgs.blurAlgorithm != RenderEngine::BlurAlgorithm::None) {
+        variantArgNames.push_back(ftl::enum_string(reArgs.blurAlgorithm));
+    }
+    if (bmArgs.useProtectedOutputSurface) {
+        variantArgNames.push_back("protDest");
     }
 
-    ss << "__" << benchmarkName;
+    if (!variantArgNames.empty()) {
+        genBmName += "__";
+        for (const std::string& name : variantArgNames) {
+            genBmName += name + "_";
+        }
+        genBmName.pop_back(); // Remove trailing underscore
+    }
 
-    return ss.str();
+    return genBmName;
 }
 
 template <class Lambda, class... Args>
 void RegisterBenchmarkIfValid(Lambda&& benchmarkFn, const char* benchmarkName,
                               const RenderEngineCreationArgs& reCreationArgs,
-                              Args&&... benchmarkArgs) {
+                              BenchmarkArgs genericBmArgs, Args&&... extraBmSpecificArgs) {
     // Graphite only supports (native) Vulkan in RenderEngine.
     if (reCreationArgs.skiaBackend == RenderEngine::SkiaBackend::Graphite &&
         reCreationArgs.graphicsApi != RenderEngine::GraphicsApi::Vk) {
         return;
     }
 
-    if (!RenderEngine::canSupport(reCreationArgs.graphicsApi)) {
-        return;
-    }
-
-    auto bm = benchmark::RegisterBenchmark(GenerateBenchmarkVariantName(benchmarkName,
-                                                                        reCreationArgs),
-                                           benchmarkFn, reCreationArgs, benchmarkArgs...);
+    auto bm =
+            benchmark::RegisterBenchmark(GenerateBenchmarkVariantName(benchmarkName, reCreationArgs,
+                                                                      genericBmArgs),
+                                         benchmarkFn, reCreationArgs, genericBmArgs,
+                                         extraBmSpecificArgs...);
     // CPU time of the main thread is used by default to determine the number of iterations to run a
     // benchmark case. This is invalid for RenderEngine for two reasons: we always use the threaded
     // wrapping class to move RE's CPU work to a dedicated thread, and we want to measure GPU work
@@ -492,7 +531,7 @@ void RegisterBenchmarkIfValid(Lambda&& benchmarkFn, const char* benchmarkName,
 namespace renderenginebench {
 
 void registerBenchmarks() {
-    RenderEngineCreationArgs::Builder argBuilder =
+    RenderEngineCreationArgs::Builder creationArgBuilder =
             RenderEngineCreationArgs::Builder()
                     .setPixelFormat(static_cast<int>(ui::PixelFormat::RGBA_8888))
                     .setImageCacheSize(1)
@@ -501,31 +540,41 @@ void registerBenchmarks() {
                     .setContextPriority(RenderEngine::ContextPriority::Realtime)
                     .setThreaded(RenderEngine::Threaded::Yes);
 
-    for (RenderEngine::GraphicsApi graphicsApi :
-         {RenderEngine::GraphicsApi::GL, RenderEngine::GraphicsApi::Vk}) {
-        argBuilder.setGraphicsApi(graphicsApi);
+    BenchmarkArgs genericBmArgs;
 
-        for (RenderEngine::SkiaBackend skiaBackend : ftl::enum_range<RenderEngine::SkiaBackend>()) {
-            argBuilder.setSkiaBackend(skiaBackend);
+    for (Protection protectionMode : {Protection::Unprotected, Protection::Protected}) {
+        genericBmArgs.useProtectedOutputSurface = (protectionMode == Protection::Protected);
 
-            // BM_homescreen_blur
-            // BM_region_blur
-            // BM_region_blur_8_radii
-            for (RenderEngine::BlurAlgorithm blurAlgorithm :
-                 ftl::enum_range<RenderEngine::BlurAlgorithm>()) {
-                if (blurAlgorithm == RenderEngine::BlurAlgorithm::None) continue;
-                argBuilder.setBlurAlgorithm(blurAlgorithm);
-                REGISTER_BM_IF_VALID(BM_homescreen_blur, argBuilder.build());
-                REGISTER_BM_IF_VALID(BM_region_blur, argBuilder.build());
-                REGISTER_BM_IF_VALID(BM_region_blur_8_radii, argBuilder.build());
+        for (RenderEngine::GraphicsApi graphicsApi :
+             {RenderEngine::GraphicsApi::GL, RenderEngine::GraphicsApi::Vk}) {
+            creationArgBuilder.setGraphicsApi(graphicsApi);
+
+            for (RenderEngine::SkiaBackend skiaBackend :
+                 {RenderEngine::SkiaBackend::Ganesh, RenderEngine::SkiaBackend::Graphite}) {
+                creationArgBuilder.setSkiaBackend(skiaBackend);
+
+                // BM_homescreen_blur
+                // BM_region_blur
+                // BM_region_blur_8_radii
+                for (RenderEngine::BlurAlgorithm blurAlgorithm :
+                     ftl::enum_range<RenderEngine::BlurAlgorithm>()) {
+                    if (blurAlgorithm == RenderEngine::BlurAlgorithm::None) continue;
+                    creationArgBuilder.setBlurAlgorithm(blurAlgorithm);
+                    REGISTER_BM_IF_VALID(BM_homescreen_blur, creationArgBuilder.build(),
+                                         genericBmArgs);
+                    REGISTER_BM_IF_VALID(BM_region_blur, creationArgBuilder.build(), genericBmArgs);
+                    REGISTER_BM_IF_VALID(BM_region_blur_8_radii, creationArgBuilder.build(),
+                                         genericBmArgs);
+                }
+                creationArgBuilder.setBlurAlgorithm(RenderEngine::BlurAlgorithm::None);
+
+                // BM_homescreen
+                REGISTER_BM_IF_VALID(BM_homescreen, creationArgBuilder.build(), genericBmArgs);
+
+                // BM_homescreen_edgeExtension
+                REGISTER_BM_IF_VALID(BM_homescreen_edgeExtension, creationArgBuilder.build(),
+                                     genericBmArgs);
             }
-            argBuilder.setBlurAlgorithm(RenderEngine::BlurAlgorithm::None);
-
-            // BM_homescreen
-            REGISTER_BM_IF_VALID(BM_homescreen, argBuilder.build());
-
-            // BM_homescreen_edgeExtension
-            REGISTER_BM_IF_VALID(BM_homescreen_edgeExtension, argBuilder.build());
         }
     }
 }

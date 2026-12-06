@@ -50,6 +50,11 @@ public:
                                   const TracedEventMetadata& metadata) override;
     void traceEvdevDeviceRemoval(RawDeviceId deviceId,
                                  const TracedEventMetadata& metadata) override;
+    void traceEvdevDevicesSnapshot(std::unique_ptr<const std::vector<TracedEvdevDevice>> devices,
+                                   const TracedEventMetadata& metadata) override;
+    void registerIncrementalStateClearedCallback(void* owner,
+                                                 IncrementalStateClearedCallback callback) override;
+    void deregisterIncrementalStateClearedCallback(void* owner) override;
 
     /** Returns a function that, when called, will block until the tracing thread is idle. */
     std::function<void()> getIdleWaiterForTesting();
@@ -59,9 +64,11 @@ private:
     bool mThreadExit GUARDED_BY(mLock){false};
     std::condition_variable mThreadWakeCondition;
     Backend mBackend;
-    using TraceEntry = std::pair<std::variant<TracedKeyEvent, TracedMotionEvent, WindowDispatchArgs,
-                                              RawEvent, TracedEvdevDevice, RawDeviceId>,
-                                 TracedEventMetadata>;
+    using TraceEntry =
+            std::pair<std::variant<TracedKeyEvent, TracedMotionEvent, WindowDispatchArgs, RawEvent,
+                                   TracedEvdevDevice, RawDeviceId,
+                                   std::unique_ptr<const std::vector<TracedEvdevDevice>>>,
+                      TracedEventMetadata>;
     std::vector<TraceEntry> mQueue GUARDED_BY(mLock);
 
     struct IdleWaiter {

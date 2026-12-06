@@ -154,11 +154,7 @@ impl ThreadState {
             let sid = sys::AIBinder_getCallingSid();
             // AIBinder_getCallingSid() returns a '\0' terminated string
             // or NULL.
-            if sid.is_null() {
-                None
-            } else {
-                Some(core::ffi::CStr::from_ptr(sid))
-            }
+            if sid.is_null() { None } else { Some(core::ffi::CStr::from_ptr(sid)) }
         })
     }
 }

@@ -171,6 +171,7 @@ protected:
                       GetParam().enableFollowerArbitraryRate);
     SET_FLAG_FOR_TEST(flags::follower_arbitrary_refresh_rate_selection_platform,
                       GetParam().enableFollowerArbitraryRate);
+    SET_FLAG_FOR_TEST(flags::bugfix_force_recompute_content_requirements, true);
 
     static constexpr DisplayModeId kModeId60{0};
     static constexpr DisplayModeId kModeId90{1};
@@ -437,6 +438,42 @@ TEST_P(RefreshRateSelectorTest, unchangedPolicy) {
 
     EXPECT_EQ(SetPolicyResult::Changed,
               selector.setDisplayManagerPolicy({kModeId90, {30_Hz, 90_Hz}}));
+}
+
+TEST_P(RefreshRateSelectorTest, workDurationPolicy) {
+    using std::chrono::nanoseconds;
+    auto selector = createSelector(kModes_60_90, kModeId60);
+
+    gui::DisplayModeSpecs::WorkDuration workDuration1;
+    workDuration1.minSfDurationNanos = nanoseconds(10ms).count();
+    workDuration1.maxSfDurationNanos = nanoseconds(20ms).count();
+    workDuration1.appDurationNanos = nanoseconds(30ms).count();
+
+    gui::DisplayModeSpecs::WorkDuration workDuration2;
+    workDuration2.minSfDurationNanos = nanoseconds(15ms).count();
+    workDuration2.maxSfDurationNanos = nanoseconds(25ms).count();
+    workDuration2.appDurationNanos = nanoseconds(35ms).count();
+
+    EXPECT_EQ(SetPolicyResult::Changed,
+              selector.setDisplayManagerPolicy({/*defaultMode=*/kModeId60,
+                                                /*range=*/{60_Hz, 90_Hz},
+                                                /*allowGroupSwitching=*/false,
+                                                /*idleScreenConfigOpt=*/std::nullopt,
+                                                /*workDuration=*/workDuration1}));
+
+    EXPECT_EQ(SetPolicyResult::Unchanged,
+              selector.setDisplayManagerPolicy({/*defaultMode=*/kModeId60,
+                                                /*range=*/{60_Hz, 90_Hz},
+                                                /*allowGroupSwitching=*/false,
+                                                /*idleScreenConfigOpt=*/std::nullopt,
+                                                /*workDuration=*/workDuration1}));
+
+    EXPECT_EQ(SetPolicyResult::Changed,
+              selector.setDisplayManagerPolicy({/*defaultMode=*/kModeId60,
+                                                /*range=*/{60_Hz, 90_Hz},
+                                                /*allowGroupSwitching=*/false,
+                                                /*idleScreenConfigOpt=*/std::nullopt,
+                                                /*workDuration=*/workDuration2}));
 }
 
 TEST_P(RefreshRateSelectorTest, createFrameRateModesWithinPeakFrameRate) {
@@ -4279,6 +4316,38 @@ TEST_P(RefreshRateSelectorTest, SupportsLowPhysicalRefreshRates) {
     EXPECT_EQ(kMode1, selector.getMinRefreshRateByPolicy());
 }
 
+TEST_P(RefreshRateSelectorTest, primaryFrameRatesIsSubsetOfAppRequestFrameRates_singleRatePrimary) {
+    if (!GetParam().enableFrameRateOverride) {
+        return;
+    }
+
+    SET_FLAG_FOR_TEST(flags::bugfix_force_recompute_content_requirements, true);
+
+    EXPECT_NO_FATAL_FAILURE(([&]() {
+        auto selector = createSelector(kModes_60_90, kModeId90);
+
+        constexpr FpsRange kSingle90Hz = {90_Hz, 90_Hz};
+        constexpr FpsRange k30_60Hz = {30_Hz, 60_Hz};
+        constexpr FpsRange k30_90Hz = {30_Hz, 90_Hz};
+
+        EXPECT_EQ(SetPolicyResult::Changed,
+                  selector.setDisplayManagerPolicy(
+                          {/*defaultMode*/ kModeId90,
+                           /*primaryRanges*/
+                           FpsRanges{/*physical*/ kSingle90Hz, /*render*/ k30_60Hz},
+                           /*appRequestRanges*/
+                           FpsRanges{/*physical*/ k30_90Hz, /*render*/ k30_60Hz},
+                           /*allowGroupSwitching*/ false}));
+
+        std::vector<LayerRequirement> layers = {{.weight = 1.f}};
+        layers[0].name = "Test layer";
+        layers[0].vote = LayerVoteType::NoVote;
+
+        const auto [ranking, signals, _] = selector.getRankedFrameRates(layers, {});
+        EXPECT_FALSE(ranking.empty());
+    })());
+}
+
 TEST_P(RefreshRateSelectorTest, noLowerFrameRateOnMinVote) {
     auto selector = createSelector(kModes_60_90, kModeId60);
 
@@ -4640,30 +4709,11 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRates) {
     }
 }
 
-TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRRNonGroupMode) {
-    const bool enableFrameRateOverride = GetParam().enableFrameRateOverride;
-    if (!enableFrameRateOverride) {
-        return;
-    }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, false);
-    const auto selector = createSelector(kModes_1_10_60_90G1_120, kModeId90);
-
-    const std::vector<float> expected = {90.0f, 45.0f, 30.0f, 22.5f};
-    const auto allSupportedFrameRates = selector.getSupportedFrameRates();
-    ASSERT_EQ(expected.size(), allSupportedFrameRates.size());
-    constexpr float kEpsilon = 0.001f;
-    for (size_t i = 0; i < expected.size(); i++) {
-        EXPECT_TRUE(std::abs(expected[i] - allSupportedFrameRates[i]) <= kEpsilon)
-                << "expected " << expected[i] << " received " << allSupportedFrameRates[i];
-    }
-}
-
 TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRRNonGroupMode_FullList) {
     const bool enableFrameRateOverride = GetParam().enableFrameRateOverride;
     if (!enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
     const auto selector = createSelector(kModes_1_10_60_90G1_120, kModeId90);
 
     const std::vector<float> expected = {120.0f, 90.0f, 60.0f, 45.0f, 30.0f, 22.5f, 10.0f, 1.0f};
@@ -4776,7 +4826,6 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesAnchorListArr480) {
 }
 
 TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRRRealDevice) {
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
 
     const DisplayModeId kModeId0{0};
     const DisplayModeId kModeId1{1};
@@ -4830,7 +4879,6 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRR_60_90) {
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
 
     auto selector = createSelector(kModes_60_90, kModeId60);
     const auto allSupportedFrameRates = selector.getSupportedFrameRates();
@@ -4847,7 +4895,7 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRR_120_60) {
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
+
 
     auto selector = createSelector(kModes_60_120, kModeId120);
     const auto allSupportedFrameRates = selector.getSupportedFrameRates();
@@ -4870,7 +4918,7 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesVRR_240_120) {
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
+
 
     const DisplayModeId kModeId0{0};
     const DisplayModeId kModeId1{1};
@@ -4900,7 +4948,7 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRR_MixedResolution) {
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
+
 
     auto selector = createSelector(kModes_60_90_4K, kModeId60);
     const auto allSupportedFrameRates = selector.getSupportedFrameRates();
@@ -4924,7 +4972,7 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRR_DifferentGroupsSamePea
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
+
 
     const DisplayModeId kModeId0{0};
     const DisplayModeId kModeId1{1};
@@ -4947,7 +4995,7 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesVRR_SmallVsyncDiff) {
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
+
 
     const DisplayModeId kModeId0{0};
     const DisplayModeId kModeId1{1};
@@ -4971,6 +5019,210 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesVRR_SmallVsyncDiff) {
                     testing::Contains(
                             testing::AllOf(testing::Ge(rate - 0.01f), testing::Le(rate + 0.01f))));
     }
+}
+
+TEST_P(RefreshRateSelectorTest, vrrPolicyChangeDisallowsActiveMode) {
+    const DisplayModeId kModeId240{15};
+    const DisplayModeId kModeId120Group3{16};
+
+    const auto mode240 = ftl::as_non_null(
+            createVrrDisplayMode(kModeId240, 240_Hz,
+                                 hal::VrrConfig{.minFrameIntervalNs = (240_Hz).getPeriodNsecs()},
+                                 2));
+    const auto mode120Group3 = ftl::as_non_null(
+            createVrrDisplayMode(kModeId120Group3, 120_Hz,
+                                 hal::VrrConfig{.minFrameIntervalNs = (120_Hz).getPeriodNsecs()},
+                                 3));
+
+    DisplayModes modes = makeModes(mode240, mode120Group3);
+    auto selector = createSelector(std::move(modes), kModeId240);
+
+    // Initial policy: default = 240Hz (group 2), allowGroupSwitching = false
+    const FpsRange range0_240 = {0_Hz, 240_Hz};
+    const FpsRanges ranges0_240 = {range0_240, range0_240};
+    ASSERT_EQ(SetPolicyResult::Changed,
+              selector.setDisplayManagerPolicy(
+                      {kModeId240, ranges0_240, ranges0_240, false /* allowGroupSwitching */}));
+
+    // Verify active mode is 240Hz
+    ASSERT_EQ(kModeId240, selector.getActiveMode().getId());
+
+    // Now policy changes: defaultMode = 120Hz (group 3), allowGroupSwitching = false
+    const FpsRange range120_240 = {120_Hz, 240_Hz};
+    const FpsRanges ranges120_240 = {range120_240, range120_240};
+    selector.setDisplayManagerPolicy(
+            {kModeId120Group3, ranges120_240, ranges120_240, false /* allowGroupSwitching */});
+
+    // We have a NoPreference layer.
+    std::vector<LayerRequirement> layers;
+    layers.push_back({.name = "NoPreferenceLayer",
+                      .vote = LayerVoteType::ExplicitCategory,
+                      .frameRateCategory = FrameRateCategory::NoPreference});
+
+    // SF must switch to Group 3 because active mode (Group 2) is not allowed by policy.
+    // It should return mode120Group3 (Group 3) at 120Hz.
+    EXPECT_FRAME_RATE_MODE(mode120Group3, 120_Hz,
+                           selector.getBestScoredFrameRate(layers).frameRateMode);
+}
+
+TEST_P(RefreshRateSelectorTest, vrrPolicyChangeDisallowsActiveModeIdle) {
+    const DisplayModeId kModeId240{15};
+    const DisplayModeId kModeId120Group3{16};
+
+    const auto mode240 = ftl::as_non_null(
+            createVrrDisplayMode(kModeId240, 240_Hz,
+                                 hal::VrrConfig{.minFrameIntervalNs = (240_Hz).getPeriodNsecs()},
+                                 2));
+    const auto mode120Group3 = ftl::as_non_null(
+            createVrrDisplayMode(kModeId120Group3, 120_Hz,
+                                 hal::VrrConfig{.minFrameIntervalNs = (120_Hz).getPeriodNsecs()},
+                                 3));
+
+    DisplayModes modes = makeModes(mode240, mode120Group3);
+    auto selector = createSelector(std::move(modes), kModeId240);
+
+    // Initial policy: default = 240Hz (group 2), allowGroupSwitching = false
+    const FpsRange range0_240 = {0_Hz, 240_Hz};
+    const FpsRanges ranges0_240 = {range0_240, range0_240};
+    ASSERT_EQ(SetPolicyResult::Changed,
+              selector.setDisplayManagerPolicy(
+                      {kModeId240, ranges0_240, ranges0_240, false /* allowGroupSwitching */}));
+
+    // Verify active mode is 240Hz
+    ASSERT_EQ(kModeId240, selector.getActiveMode().getId());
+
+    // Now policy changes: defaultMode = 120Hz (group 3), allowGroupSwitching = false
+    const FpsRange range120_240 = {120_Hz, 240_Hz};
+    const FpsRanges ranges120_240 = {range120_240, range120_240};
+    selector.setDisplayManagerPolicy(
+            {kModeId120Group3, ranges120_240, ranges120_240, false /* allowGroupSwitching */});
+
+    // We are idle, no layers.
+    std::vector<LayerRequirement> layers;
+    RefreshRateSelector::GlobalSignals signals{.touch = false, .idle = true};
+
+    // SF must switch to Group 3 because active mode (Group 2) is not allowed by policy.
+    // It should return mode120Group3 (Group 3) at 120Hz.
+    EXPECT_FRAME_RATE_MODE(mode120Group3, 120_Hz,
+                           selector.getBestScoredFrameRate(layers, signals).frameRateMode);
+}
+
+TEST_P(RefreshRateSelectorTest, vrrPolicyChangeDisallowsActiveModeNoVotes) {
+    const DisplayModeId kModeId240{15};
+    const DisplayModeId kModeId120Group3{16};
+
+    const auto mode240 = ftl::as_non_null(
+            createVrrDisplayMode(kModeId240, 240_Hz,
+                                 hal::VrrConfig{.minFrameIntervalNs = (240_Hz).getPeriodNsecs()},
+                                 2));
+    const auto mode120Group3 = ftl::as_non_null(
+            createVrrDisplayMode(kModeId120Group3, 120_Hz,
+                                 hal::VrrConfig{.minFrameIntervalNs = (120_Hz).getPeriodNsecs()},
+                                 3));
+
+    DisplayModes modes = makeModes(mode240, mode120Group3);
+    auto selector = createSelector(std::move(modes), kModeId240);
+
+    // Initial policy: default = 240Hz (group 2), allowGroupSwitching = false
+    const FpsRange range0_240 = {0_Hz, 240_Hz};
+    const FpsRanges ranges0_240 = {range0_240, range0_240};
+    ASSERT_EQ(SetPolicyResult::Changed,
+              selector.setDisplayManagerPolicy(
+                      {kModeId240, ranges0_240, ranges0_240, false /* allowGroupSwitching */}));
+
+    // Verify active mode is 240Hz
+    ASSERT_EQ(kModeId240, selector.getActiveMode().getId());
+
+    // Now policy changes: defaultMode = 120Hz (group 3), allowGroupSwitching = false
+    const FpsRange range120_240 = {120_Hz, 240_Hz};
+    const FpsRanges ranges120_240 = {range120_240, range120_240};
+    selector.setDisplayManagerPolicy(
+            {kModeId120Group3, ranges120_240, ranges120_240, false /* allowGroupSwitching */});
+
+    // No layers, not idle.
+    std::vector<LayerRequirement> layers;
+    RefreshRateSelector::GlobalSignals signals{.touch = false, .idle = false};
+
+    // SF must switch to Group 3 because active mode (Group 2) is not allowed by policy.
+    // It should return mode120Group3 (Group 3) at 120Hz.
+    EXPECT_FRAME_RATE_MODE(mode120Group3, 120_Hz,
+                           selector.getBestScoredFrameRate(layers, signals).frameRateMode);
+}
+
+TEST_P(RefreshRateSelectorTest, vrrPolicyChangeDisallowsActiveModeRestrictedRenderRate) {
+    if (!GetParam().enableFrameRateOverride) {
+        GTEST_SKIP() << "Test requires frame rate override to be enabled";
+    }
+
+    const DisplayModeId kModeId240{15};
+    const DisplayModeId kModeId120Group3{16};
+
+    const auto mode240 = ftl::as_non_null(
+            createVrrDisplayMode(kModeId240, 240_Hz,
+                                 hal::VrrConfig{.minFrameIntervalNs = (240_Hz).getPeriodNsecs()},
+                                 2));
+    const auto mode120Group3 = ftl::as_non_null(
+            createVrrDisplayMode(kModeId120Group3, 120_Hz,
+                                 hal::VrrConfig{.minFrameIntervalNs = (120_Hz).getPeriodNsecs()},
+                                 3));
+
+    DisplayModes modes = makeModes(mode240, mode120Group3);
+    auto selector = createSelector(std::move(modes), kModeId240);
+
+    // Initial policy: default = 240Hz (group 2), allowGroupSwitching = false
+    const FpsRange range0_240 = {0_Hz, 240_Hz};
+    const FpsRanges ranges0_240 = {range0_240, range0_240};
+    ASSERT_EQ(SetPolicyResult::Changed,
+              selector.setDisplayManagerPolicy(
+                      {kModeId240, ranges0_240, ranges0_240, false /* allowGroupSwitching */}));
+
+    // Verify active mode is 240Hz
+    ASSERT_EQ(kModeId240, selector.getActiveMode().getId());
+
+    // Now policy changes: defaultMode = 120Hz (group 3), allowGroupSwitching = false
+    // BUT render range is restricted to 60Hz.
+    const FpsRange physicalRange = {120_Hz, 120_Hz};
+    const FpsRange renderRange = {60_Hz, 60_Hz};
+    const FpsRanges ranges = {physicalRange, renderRange};
+    selector.setDisplayManagerPolicy(
+            {kModeId120Group3, ranges, ranges, false /* allowGroupSwitching */});
+
+    // We have a NoPreference layer.
+    std::vector<LayerRequirement> layers;
+    layers.push_back({.name = "NoPreferenceLayer",
+                      .vote = LayerVoteType::ExplicitCategory,
+                      .frameRateCategory = FrameRateCategory::NoPreference});
+
+    // SF must switch to Group 3 because active mode (Group 2) is not allowed by policy.
+    // It should return mode120Group3 (Group 3) but at 60Hz render rate (not 120Hz).
+    EXPECT_FRAME_RATE_MODE(mode120Group3, 60_Hz,
+                           selector.getBestScoredFrameRate(layers).frameRateMode);
+}
+
+TEST(RefreshRateSelectorTest, getDivisorAlignedRate) {
+    EXPECT_EQ(120_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 144_Hz));
+    EXPECT_EQ(60_Hz, RefreshRateSelector::getDivisorAlignedRate(60_Hz, 90_Hz));
+    EXPECT_EQ(60_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 60_Hz));
+    EXPECT_EQ(30_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 30_Hz));
+    EXPECT_EQ(40_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 40_Hz));
+    EXPECT_EQ(60_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, Fps::fromValue(60.00001f)));
+    EXPECT_EQ(30_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 36_Hz));
+    EXPECT_EQ(40_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 45_Hz));
+    EXPECT_EQ(0_Hz, RefreshRateSelector::getDivisorAlignedRate(0_Hz, 60_Hz));
+
+    // Verify alignment with getFrameRateDivisor for exact divisor pairs
+    const auto checkDivisorRelation = [](Fps pacesetter, Fps requested) {
+        const int divisor = RefreshRateSelector::getFrameRateDivisor(pacesetter, requested);
+        ASSERT_GT(divisor, 0);
+        EXPECT_EQ(Fps::fromValue(pacesetter.getValue() / divisor),
+                  RefreshRateSelector::getDivisorAlignedRate(pacesetter, requested));
+    };
+
+    checkDivisorRelation(120_Hz, 60_Hz);
+    checkDivisorRelation(120_Hz, 40_Hz);
+    checkDivisorRelation(120_Hz, 30_Hz);
+    checkDivisorRelation(60_Hz, 30_Hz);
+    checkDivisorRelation(90_Hz, 30_Hz);
 }
 } // namespace
 } // namespace android::scheduler

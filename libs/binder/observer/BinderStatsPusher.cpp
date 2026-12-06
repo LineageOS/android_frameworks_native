@@ -21,6 +21,7 @@
 #include <android-base/properties.h>
 #include <android/os/binder/BinderCallsStats.h>
 #include <android/os/binder/BinderSpamStats.h>
+#include <android/os/binder/DroppedBinderStats.h>
 #include <android/os/binder/IBinderStatsConsumerService.h>
 #include <android_os_binder_flags.h>
 #include <binder/Functional.h>
@@ -35,7 +36,10 @@
 #include "HistogramScale.h"
 
 namespace android {
-[[clang::no_destroy]] static const StaticString16 kBinderStatsServiceName(u"binder_stats_consumer");
+[[clang::no_destroy]] static const String16StaticStorage kBinderStatsServiceName_static(
+        u"binder_stats_consumer");
+[[clang::no_destroy]] static const String16 kBinderStatsServiceName(kBinderStatsServiceName_static);
+constexpr bool kEnableParcelStats = android::os::binder::flags::binder_stats_v3();
 
 sp<os::binder::IBinderStatsConsumerService> BinderStatsPusher::getBinderStatsServiceLocked(
         const int64_t nowSec) {
@@ -64,41 +68,40 @@ sp<os::binder::IBinderStatsConsumerService> BinderStatsPusher::getBinderStatsSer
 constexpr int64_t kNanosPerSecond = 1000'000'000;
 constexpr bool kBinderStatsLatencyHistogram = android::os::binder::flags::binder_stats_v3();
 
+inline constexpr std::size_t kSize100KB = 100 * 1024;
+
 struct BinderCallDataByEndTimeLess {
     bool operator()(const BinderCallData& a, const BinderCallData& b) const {
         auto aEndTimeSec = a.endTimeNanos / kNanosPerSecond;
         auto bEndTimeSec = b.endTimeNanos / kNanosPerSecond;
-        return std::tie(aEndTimeSec, a.interfaceDescriptor, a.transactionCode, a.senderUid) <
-                std::tie(bEndTimeSec, b.interfaceDescriptor, b.transactionCode, b.senderUid);
+
+        auto aTuple = std::tie(aEndTimeSec, a.interfaceDescriptor, a.transactionCode, a.senderUid,
+                               a.isBlockingMainThread, a.processState);
+        auto bTuple = std::tie(bEndTimeSec, b.interfaceDescriptor, b.transactionCode, b.senderUid,
+                               b.isBlockingMainThread, b.processState);
+        return aTuple < bTuple;
     }
 };
 
-void aggregateSingleCallDataLocked(const BinderCallData& datum,
-                                   os::binder::SingleSecondBinderStats& stat) {
+void BinderStatsPusher::aggregateSingleCallDataLocked(const BinderCallData& datum,
+                                                      os::binder::SingleSecondBinderStats& stat) {
     stat.callCount++;
     if (datum.hasLatencyData()) {
         stat.durationCount++;
         int64_t durationNanos;
-        if (__builtin_sub_overflow(datum.endTimeNanos, datum.startTimeNanos, &durationNanos)) {
-            ALOGW("Duration nanos calculation overflow");
+        if (__builtin_sub_overflow(datum.endTimeNanos, datum.startTimeNanos, &durationNanos))
+                [[unlikely]] {
             durationNanos = 0;
+            increment_or_wrap_around(mDroppedStats.integerOverflowCount, 1);
         }
         int64_t durationMicros = durationNanos / 1000;
-        if (__builtin_add_overflow(durationMicros, stat.durationMicrosSum,
-                                   &stat.durationMicrosSum)) {
-            ALOGW("Duration Micros Sum calculation overflow");
-            stat.durationMicrosSum = std::numeric_limits<int32_t>::max();
-        }
+        addBounded(stat.durationMicrosSum, durationMicros, mDroppedStats.integerOverflowCount);
         int64_t square;
-        if (__builtin_mul_overflow(durationMicros, durationMicros, &square)) {
-            ALOGW("Duration Micros calculation overflow");
+        if (__builtin_mul_overflow(durationMicros, durationMicros, &square)) [[unlikely]] {
             stat.durationMicrosSquaredSum = std::numeric_limits<int64_t>::max();
+            increment_or_wrap_around(mDroppedStats.integerOverflowCount, 1);
         } else {
-            if (__builtin_add_overflow(stat.durationMicrosSquaredSum, square,
-                                       &stat.durationMicrosSquaredSum)) {
-                ALOGW("Duration Micros Squared Sum calculation overflow");
-                stat.durationMicrosSquaredSum = std::numeric_limits<int64_t>::max();
-            }
+            addBounded(stat.durationMicrosSquaredSum, square, mDroppedStats.integerOverflowCount);
         }
         if (kBinderStatsLatencyHistogram) {
             stat.durationBinIndices.push_back(HistogramScale::getBinIndex(durationNanos));
@@ -107,22 +110,22 @@ void aggregateSingleCallDataLocked(const BinderCallData& datum,
     if (datum.cpuTimeNanos > 0) {
         stat.cpuTimeCount++;
         int64_t cpuTimeMicros = (datum.cpuTimeNanos) / 1000;
-
-        if (__builtin_add_overflow(cpuTimeMicros, stat.cpuTimeMicrosSum, &stat.cpuTimeMicrosSum)) {
-            stat.cpuTimeMicrosSum = std::numeric_limits<int32_t>::max();
-            ALOGW("CPU Time Micros Sum calculation overflow");
-        }
+        addBounded(stat.cpuTimeMicrosSum, cpuTimeMicros, mDroppedStats.integerOverflowCount);
 
         int64_t square;
-        if (__builtin_mul_overflow(cpuTimeMicros, cpuTimeMicros, &square)) {
-            ALOGW("CPU Time Micros Squared calculation overflow");
+        if (__builtin_mul_overflow(cpuTimeMicros, cpuTimeMicros, &square)) [[unlikely]] {
             stat.cpuTimeMicrosSquaredSum = std::numeric_limits<uint64_t>::max();
+            increment_or_wrap_around(mDroppedStats.integerOverflowCount, 1);
         } else {
-            if (__builtin_add_overflow(stat.cpuTimeMicrosSquaredSum, square,
-                                       &stat.cpuTimeMicrosSquaredSum)) {
-                ALOGW("CPU Time Micros Squared Sum calculation overflow");
-                stat.cpuTimeMicrosSquaredSum = std::numeric_limits<uint64_t>::max();
-            }
+            addBounded(stat.cpuTimeMicrosSquaredSum, square, mDroppedStats.integerOverflowCount);
+        }
+    }
+    if (kEnableParcelStats) {
+        addBounded(stat.parcelSizeSum, datum.parcelSize, mDroppedStats.integerOverflowCount);
+        addBounded(stat.parcelSizeCount, 1, mDroppedStats.integerOverflowCount);
+
+        if (datum.parcelSize > kSize100KB) {
+            addBounded(stat.parcelsWithOver100KibData, 1, mDroppedStats.integerOverflowCount);
         }
     }
 }
@@ -144,12 +147,13 @@ void BinderStatsPusher::sortAndAggregateStatsLocked(const int64_t nowSec,
     if (isProcessSystemServer) {
         if (!isThreadAttachedToJVM()) {
             // TODO(b/458340205): Attach thread to JVM instead of setting service to nullptr.
-            // Setting it to nullptr will drop stats.
-            service = nullptr;
+            increment_or_wrap_around(mDroppedStats.jvmErrorCount, data.size());
+            return;
         }
     }
 
-    if (service == nullptr) {
+    if (service == nullptr) [[unlikely]] {
+        increment_or_wrap_around(mDroppedStats.serviceNotFoundCount, data.size());
         return;
     }
 
@@ -165,13 +169,13 @@ void BinderStatsPusher::sortAndAggregateStatsLocked(const int64_t nowSec,
     });
 
     auto reportStatsAndClearBuffer = [&]() {
-        if (service != nullptr) {
-            auto status = service->reportSecondGranularityStats(mSingleSecondStats);
-            if (!status.isOk()) {
-                ALOGW("reportSecondGranularityStats failed: %s", status.toString8().c_str());
-            }
-            mSingleSecondStats.clear();
+        os::binder::DroppedBinderStats droppedStats = populateDroppedStatsLocked();
+        auto status = service->reportSecondGranularityStats(mSingleSecondStats, droppedStats);
+        if (!status.isOk()) {
+            ALOGW("reportSecondGranularityStats failed: %s", status.toString8().c_str());
+            increment_or_wrap_around(mDroppedStats.reportingFailedCount, data.size());
         }
+        mSingleSecondStats.clear();
     };
 
     // Sort data to group calls by interface, transaction code, and sender UID within the same
@@ -193,7 +197,9 @@ void BinderStatsPusher::sortAndAggregateStatsLocked(const int64_t nowSec,
                             nextIt->endTimeNanos / kNanosPerSecond &&
                     chunkStart->senderUid == nextIt->senderUid &&
                     chunkStart->transactionCode == nextIt->transactionCode &&
-                    chunkStart->interfaceDescriptor == nextIt->interfaceDescriptor;
+                    chunkStart->interfaceDescriptor == nextIt->interfaceDescriptor &&
+                    chunkStart->isBlockingMainThread == nextIt->isBlockingMainThread &&
+                    chunkStart->processState == nextIt->processState;
             endOfChunk = !isSameChunk;
         }
 
@@ -206,6 +212,8 @@ void BinderStatsPusher::sortAndAggregateStatsLocked(const int64_t nowSec,
                 chunkStat.interfaceDescriptor = chunkStart->interfaceDescriptor;
                 chunkStat.aidlMethod = chunkStart->aidlMethodName;
                 chunkStat.clientUid = chunkStart->senderUid;
+                chunkStat.isBlockingMainThread = chunkStart->isBlockingMainThread;
+                chunkStat.clientProcessState = chunkStart->processState;
                 mSingleSecondStats.push_back(std::move(chunkStat));
             }
 
@@ -373,6 +381,18 @@ void BinderStatsPusher::pushLocked(const int64_t nowSec) {
 
 BinderStatsPusher::AddCallDataFunctor BinderStatsPusher::getAddCallDataToBufferLockedFunction() {
     return AddCallDataFunctor(this);
+}
+
+// unsigned integer overflow is intentional. This allows the counters to wrap around
+// and keep track of the delta correctly.
+__attribute__((no_sanitize("unsigned-integer-overflow"))) os::binder::DroppedBinderStats
+BinderStatsPusher::populateDroppedStatsLocked() {
+    BinderDroppedStats currentDroppedStats = mDroppedStats;
+
+    os::binder::DroppedBinderStats droppedStats = currentDroppedStats.computeDelta(mLastReportedStats);
+
+    mLastReportedStats = currentDroppedStats;
+    return droppedStats;
 }
 
 } // namespace android

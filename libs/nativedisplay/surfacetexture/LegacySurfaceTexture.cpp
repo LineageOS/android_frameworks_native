@@ -133,12 +133,10 @@ status_t LegacySurfaceTexture::updateTexImage() {
         return NO_INIT;
     }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(SURFACE_TEXTURE_UPDATETEXIMAGE_STOP_EARLY)
     if (mOpMode != OpMode::attachedToGL) {
         SFT_LOGE("updateTexImage: LegacySurfaceTexture is not attached!");
         return INVALID_OPERATION;
     }
-#endif
     return mEGLConsumer.updateTexImage(*this);
 }
 
@@ -515,8 +513,8 @@ void LegacySurfaceTexture::dumpLocked(String8& result, const char* prefix) const
 
 sp<GraphicBuffer> LegacySurfaceTexture::dequeueBuffer(
         int* outSlotid, android_dataspace* outDataspace, HdrMetadata* outHdrMetadata,
-        float* outTransformMatrix, uint32_t* outTransform, bool* outQueueEmpty,
-        LegacySurfaceTexture_createReleaseFence createFence,
+        float* outTransformMatrix, uint32_t* outTransform, uint32_t* outScalingMode,
+        bool* outQueueEmpty, LegacySurfaceTexture_createReleaseFence createFence,
         LegacySurfaceTexture_fenceWait fenceWait, void* fencePassThroughHandle,
         ARect* currentCrop) {
     Mutex::Autolock _l(mMutex);
@@ -536,6 +534,7 @@ sp<GraphicBuffer> LegacySurfaceTexture::dequeueBuffer(
                                           *this, createFence, fenceWait, fencePassThroughHandle);
     memcpy(outTransformMatrix, mCurrentTransformMatrix, sizeof(mCurrentTransformMatrix));
     *outTransform = mCurrentTransform;
+    *outScalingMode = mCurrentScalingMode;
     *currentCrop = mCurrentCrop;
     return buffer;
 }

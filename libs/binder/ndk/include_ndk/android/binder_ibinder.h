@@ -80,8 +80,10 @@ typedef struct AIBinder_Class AIBinder_Class;
  * intended for a client of a service to hold a strong reference to that service. This also means
  * that user data typically should hold a strong reference to a local AIBinder object. A remote
  * AIBinder object automatically holds a strong reference to the AIBinder object in the server's
- * process. A typically memory layout looks like this:
+ * process.
+ * A typical memory layout looks like this:
  *
+ * @code
  * Key:
  *   --->         Ownership/a strong reference
  *   ...>         A weak reference
@@ -94,6 +96,7 @@ typedef struct AIBinder_Class AIBinder_Class;
  *      |                v         |          v
  *   UserData  <---   AIBinder   <-|-      AIBinder
  *                                 |
+ * @endcode
  *
  * In this way, you'll notice that a proxy for the interface holds a strong reference to the
  * implementation and that in the server process, the AIBinder object which was sent can be resent
@@ -104,7 +107,8 @@ typedef struct AIBinder_Class AIBinder_Class;
  *
  * If the process containing an AIBinder dies, it is possible to be holding a strong reference to
  * an object which does not exist. In this case, transactions to this binder will return
- * STATUS_DEAD_OBJECT. See also AIBinder_linkToDeath, AIBinder_unlinkToDeath, and AIBinder_isAlive.
+ * STATUS_DEAD_OBJECT. See also AIBinder_linkToDeath(), AIBinder_unlinkToDeath(), and
+ * AIBinder_isAlive().
  *
  * Once an AIBinder is created, anywhere it is passed (remotely or locally), there is a 1-1
  * correspondence between the address of an AIBinder and the object it represents. This means that
@@ -124,7 +128,7 @@ struct AIBinder_Weak;
 typedef struct AIBinder_Weak AIBinder_Weak;
 
 /**
- * Represents a handle on a death notification. See AIBinder_linkToDeath/AIBinder_unlinkToDeath.
+ * Represents a handle on a death notification. See AIBinder_linkToDeath()/AIBinder_unlinkToDeath().
  */
 struct AIBinder_DeathRecipient;
 typedef struct AIBinder_DeathRecipient AIBinder_DeathRecipient;
@@ -151,7 +155,7 @@ typedef void (*AIBinder_Class_onDestroy)(void* userData);
  * This is called whenever a transaction needs to be processed by a local implementation.
  *
  * This method will be called after the equivalent of
- * android.os.Parcel#enforceInterface is called. That is, the interface
+ * `android.os.Parcel#enforceInterface` is called. That is, the interface
  * descriptor associated with the AIBinder_Class descriptor will already be
  * checked.
  *
@@ -209,7 +213,7 @@ typedef binder_status_t (*AIBinder_onDump)(AIBinder* binder, int fd, const char*
  * This sets the implementation of the dump method for a class.
  *
  * If this isn't set, nothing will be dumped when dump is called (for instance with
- * android.os.Binder#dump). Must be called before any instance of the class is created.
+ * `android.os.Binder#dump`). Must be called before any instance of the class is created.
  *
  * Available since API level 29.
  *
@@ -265,8 +269,8 @@ const char* AIBinder_Class_getFunctionName(const AIBinder_Class* clazz, transact
 /**
  * This tells users of this class not to use a transaction header. By default, libbinder_ndk users
  * read/write transaction headers implicitly (in the SDK, this must be manually written by
- * android.os.Parcel#writeInterfaceToken, and it is read/checked with
- * android.os.Parcel#enforceInterface). This method is provided in order to talk to legacy code
+ * `android.os.Parcel#writeInterfaceToken`, and it is read/checked with
+ * `android.os.Parcel#enforceInterface`). This method is provided in order to talk to legacy code
  * which does not write an interface token. When this is disabled, type safety is reduced, so you
  * must have a separate way of determining the binder you are talking to is the right type. Must
  * be called before any instance of the class is created.
@@ -351,7 +355,7 @@ binder_status_t AIBinder_ping(AIBinder* binder) __INTRODUCED_IN(29);
 /**
  * Built-in transaction for all binder objects. This dumps information about a given binder.
  *
- * See also AIBinder_Class_setOnDump, AIBinder_onDump.
+ * See also AIBinder_Class_setOnDump(), AIBinder_onDump().
  *
  * Available since API level 29.
  *
@@ -534,26 +538,29 @@ const AIBinder_Class* AIBinder_getClass(AIBinder* binder) __INTRODUCED_IN(29);
 void* AIBinder_getUserData(AIBinder* binder) __INTRODUCED_IN(29);
 
 /**
- * A transaction is a series of calls to these functions which looks this
- * - call AIBinder_prepareTransaction
+ * A transaction is a series of calls to these functions which looks this:
+ *
+ * @code
+ * - call AIBinder_prepareTransaction()
  * - fill out the in parcel with parameters (lifetime of the 'in' variable)
- * - call AIBinder_transact
+ * - call AIBinder_transact()
  * - read results from the out parcel (lifetime of the 'out' variable)
+ * @endcode
  */
 
 /**
  * Creates a parcel to start filling out for a transaction. This will add a header to the
- * transaction that corresponds to android.os.Parcel#writeInterfaceToken. This may add debugging
+ * transaction that corresponds to `android.os.Parcel#writeInterfaceToken`. This may add debugging
  * or other information to the transaction for platform use or to enable other features to work. The
  * contents of this header is a platform implementation detail, and it is required to use
- * libbinder_ndk. This parcel is to be sent via AIBinder_transact and it represents the input data
+ * libbinder_ndk. This parcel is to be sent via AIBinder_transact() and it represents the input data
  * to the transaction. It is recommended to check if the object is local and call directly into its
  * user data before calling this as the parceling and unparceling cost can be avoided. This AIBinder
  * must be either built with a class or associated with a class before using this API.
  *
  * This does not affect the ownership of binder. When this function succeeds, the in parcel's
  * ownership is passed to the caller. At this point, the parcel can be filled out and passed to
- * AIBinder_transact. Alternatively, if there is an error while filling out the parcel, it can be
+ * AIBinder_transact(). Alternatively, if there is an error while filling out the parcel, it can be
  * deleted with AParcel_delete.
  *
  * Available since API level 29.
@@ -562,13 +569,13 @@ void* AIBinder_getUserData(AIBinder* binder) __INTRODUCED_IN(29);
  * \param in out parameter for input data to the transaction.
  *
  * \return STATUS_OK on success. This will return STATUS_INVALID_OPERATION if the binder has not yet
- * been associated with a class (see AIBinder_new and AIBinder_associateClass).
+ * been associated with a class (see AIBinder_new() and AIBinder_associateClass()).
  */
 binder_status_t AIBinder_prepareTransaction(AIBinder* binder, AParcel** in) __INTRODUCED_IN(29);
 
 /**
- * Transact using a parcel created from AIBinder_prepareTransaction. This actually communicates with
- * the object representing this binder object. This also passes out a parcel to be used for the
+ * Transact using a parcel created from AIBinder_prepareTransaction(). This actually communicates
+ * with the object representing this binder object. This also passes out a parcel to be used for the
  * return transaction. This takes ownership of the in parcel and automatically deletes it after it
  * is sent to the remote process. The output parcel is the result of the transaction. If the
  * transaction has FLAG_ONEWAY, the out parcel will be empty. Otherwise, this will block until the
@@ -611,7 +618,7 @@ __attribute__((warn_unused_result)) AIBinder_Weak* AIBinder_Weak_new(AIBinder* b
  *
  * Available since API level 29.
  *
- * \param weakBinder object created with AIBinder_Weak_new.
+ * \param weakBinder object created with AIBinder_Weak_new().
  */
 void AIBinder_Weak_delete(AIBinder_Weak* weakBinder) __INTRODUCED_IN(29);
 
@@ -629,11 +636,11 @@ __attribute__((warn_unused_result)) AIBinder* AIBinder_Weak_promote(AIBinder_Wea
         __INTRODUCED_IN(29);
 
 /**
- * This function is executed on death receipt. See AIBinder_linkToDeath/AIBinder_unlinkToDeath.
+ * This function is executed on death receipt. See AIBinder_linkToDeath()/AIBinder_unlinkToDeath().
  *
  * Available since API level 29.
  *
- * \param cookie the cookie passed to AIBinder_linkToDeath.
+ * \param cookie the cookie passed to AIBinder_linkToDeath().
  */
 typedef void (*AIBinder_DeathRecipient_onBinderDied)(void* cookie) __INTRODUCED_IN(29);
 
@@ -645,10 +652,10 @@ typedef void (*AIBinder_DeathRecipient_onBinderDied)(void* cookie) __INTRODUCED_
  * This method is called once for each binder that is unlinked. Hence, if the same cookie is passed
  * to multiple binders, then the caller is responsible for reference counting the cookie.
  *
- * See also AIBinder_linkToDeath/AIBinder_unlinkToDeath.
+ * See also AIBinder_linkToDeath()/AIBinder_unlinkToDeath().
  *
  * WARNING: Make sure the lifetime of this cookie is long enough. If it is dynamically
- * allocated, it should be deleted inside of AIBinder_DeathRecipient_onBinderUnlinked.
+ * allocated, it should be deleted inside of AIBinder_DeathRecipient_onBinderUnlinked().
  *
  * Available since API level 33.
  *
@@ -662,7 +669,7 @@ typedef void (*AIBinder_DeathRecipient_onBinderUnlinked)(void* cookie) __INTRODU
  * Available since API level 29.
  *
  * WARNING: Make sure the lifetime of this cookie is long enough. If it is dynamically
- * allocated, it should be deleted inside of AIBinder_DeathRecipient_onBinderUnlinked.
+ * allocated, it should be deleted inside of AIBinder_DeathRecipient_onBinderUnlinked().
  *
  * \param onBinderDied the callback to call when this death recipient is invoked.
  *
@@ -676,10 +683,10 @@ __attribute__((warn_unused_result)) AIBinder_DeathRecipient* AIBinder_DeathRecip
  * called in the following situations:
  *
  *  1. If the binder died, shortly after the call to onBinderDied.
- *  2. If the binder is explicitly unlinked with AIBinder_unlinkToDeath or
- *     AIBinder_DeathRecipient_delete, after any pending onBinderDied calls
+ *  2. If the binder is explicitly unlinked with AIBinder_unlinkToDeath() or
+ *     AIBinder_DeathRecipient_delete(), after any pending onBinderDied calls
  *     finish.
- *  3. During or shortly after the AIBinder_linkToDeath call if it returns an error.
+ *  3. During or shortly after the AIBinder_linkToDeath() call if it returns an error.
  *
  * It is guaranteed that the callback is called exactly once for each call to linkToDeath unless the
  * process is aborted before the binder is unlinked.
@@ -707,23 +714,23 @@ void AIBinder_DeathRecipient_setOnUnlinked(AIBinder_DeathRecipient* recipient,
         __INTRODUCED_IN(33);
 
 /**
- * Deletes a binder death recipient. It is not necessary to call AIBinder_unlinkToDeath before
+ * Deletes a binder death recipient. It is not necessary to call AIBinder_unlinkToDeath() before
  * calling this as these will all be automatically unlinked.
  *
  * Be aware that it is not safe to immediately deallocate the cookie when this call returns. If you
  * need to clean up the cookie, you should do so in the onUnlinked callback, which can be set using
- * AIBinder_DeathRecipient_setOnUnlinked.
+ * AIBinder_DeathRecipient_setOnUnlinked().
  *
  * Available since API level 29.
  *
- * \param recipient the binder to delete (previously created with AIBinder_DeathRecipient_new).
+ * \param recipient the binder to delete (previously created with AIBinder_DeathRecipient_new()).
  */
 void AIBinder_DeathRecipient_delete(AIBinder_DeathRecipient* recipient) __INTRODUCED_IN(29);
 
 /**
- * Gets the extension registered with AIBinder_setExtension.
+ * Gets the extension registered with AIBinder_setExtension().
  *
- * See AIBinder_setExtension.
+ * See AIBinder_setExtension().
  *
  * Available since API level 30.
  *
@@ -743,49 +750,61 @@ binder_status_t AIBinder_getExtension(AIBinder* binder, AIBinder** outExt) __INT
  * No thread safety is required.
  *
  * For instance, imagine if we have this interface:
- *     interface IFoo { void doFoo(); }
+ * @code
+ * interface IFoo { void doFoo(); }
+ * @endcode
  *
  * A). Historical option that has proven to be BAD! Only the original
  *     author of an interface should change an interface. If someone
  *     downstream wants additional functionality, they should not ever
  *     change the interface or use this method.
  *
+ *    @code
  *    BAD TO DO:  interface IFoo {                       BAD TO DO
  *    BAD TO DO:      void doFoo();                      BAD TO DO
  *    BAD TO DO: +    void doBar(); // adding a method   BAD TO DO
  *    BAD TO DO:  }                                      BAD TO DO
+ *    @endcode
  *
  * B). Option that this method enables.
  *     Leave the original interface unchanged (do not change IFoo!).
  *     Instead, create a new interface in a downstream package:
  *
- *         package com.<name>; // new functionality in a new package
- *         interface IBar { void doBar(); }
+ *    @code
+ *    package com.<name>; // new functionality in a new package
+ *    interface IBar { void doBar(); }
+ *    @endcode
  *
- *     When registering the interface, add:
- *         std::shared_ptr<MyFoo> foo = new MyFoo; // class in AOSP codebase
- *         std::shared_ptr<MyBar> bar = new MyBar; // custom extension class
- *         SpAIBinder binder = foo->asBinder(); // target binder to extend
- *         ... = AIBinder_setExtension(binder.get(), bar->asBinder().get());
- *         ... = AServiceManager_addService(binder.get(), instanceName);
- *         // handle error
+ *    When registering the interface, add:
  *
- *         Do not use foo->asBinder().get() as the target binder argument to
- *         AIBinder_setExtensions because asBinder it creates a new binder
- *         object that will be destroyed after the function is called. The same
- *         binder object must be used for AIBinder_setExtension and
- *         AServiceManager_addService to register the service with an extension.
+ *    @code
+ *    std::shared_ptr<MyFoo> foo = new MyFoo; // class in AOSP codebase
+ *    std::shared_ptr<MyBar> bar = new MyBar; // custom extension class
+ *    SpAIBinder binder = foo->asBinder(); // target binder to extend
+ *    ... = AIBinder_setExtension(binder.get(), bar->asBinder().get());
+ *    ... = AServiceManager_addService(binder.get(), instanceName);
+ *    // handle error
+ *    @endcode
  *
- *     Then, clients of IFoo can get this extension:
- *         SpAIBinder binder = ...;
- *         std::shared_ptr<IFoo> foo = IFoo::fromBinder(binder); // handle if null
- *         SpAIBinder barBinder;
- *         ... = AIBinder_getExtension(barBinder.get());
- *         // handle error
- *         std::shared_ptr<IBar> bar = IBar::fromBinder(barBinder);
- *         // type is checked with AIBinder_associateClass
- *         // if bar is null, then there is no extension or a different
- *         // type of extension
+ *    Do not use `foo->asBinder().get()` as the target binder argument to
+ *    AIBinder_setExtension() because asBinder it creates a new binder
+ *    object that will be destroyed after the function is called. The same
+ *    binder object must be used for AIBinder_setExtension() and
+ *    AServiceManager_addService() to register the service with an extension.
+ *
+ *    Then, clients of `IFoo` can get this extension:
+ *
+ *    @code
+ *    SpAIBinder binder = ...;
+ *    std::shared_ptr<IFoo> foo = IFoo::fromBinder(binder); // handle if null
+ *    SpAIBinder barBinder;
+ *    ... = AIBinder_getExtension(barBinder.get());
+ *    // handle error
+ *    std::shared_ptr<IBar> bar = IBar::fromBinder(barBinder);
+ *    // type is checked with AIBinder_associateClass
+ *    // if bar is null, then there is no extension or a different
+ *    // type of extension
+ *    @endcode
  *
  * Available since API level 30.
  *
@@ -808,7 +827,7 @@ binder_status_t AIBinder_setExtension(AIBinder* binder, AIBinder* ext) __INTRODU
  * descriptor is required to define a class. The pointer is owned by the class
  * and will remain valid as long as the class does. For a local class, this will
  * be the same value (not necessarily pointer equal) as is passed into
- * AIBinder_Class_define. Format is utf-8.
+ * AIBinder_Class_define(). Format is utf-8.
  */
 const char* AIBinder_Class_getDescriptor(const AIBinder_Class* clazz) __INTRODUCED_IN(31);
 
@@ -822,7 +841,7 @@ const char* AIBinder_Class_getDescriptor(const AIBinder_Class* clazz) __INTRODUC
  * might be used to insert and lookup binders in binary search trees.
  *
  * AIBinder* pointers themselves actually also create a per-process-unique total
- * ordering. However, this ordering is inconsistent with AIBinder_Weak_lt for
+ * ordering. However, this ordering is inconsistent with AIBinder_Weak_lt() for
  * remote binders. So, in general, this function should be preferred.
  *
  * Available since API level 31.
@@ -844,7 +863,7 @@ bool AIBinder_lt(const AIBinder* lhs, const AIBinder* rhs) __INTRODUCED_IN(31);
  * \param weak Object to clone
  *
  * \return clone of the input parameter. This must be deleted with
- * AIBinder_Weak_delete. Null if weak input parameter is also null.
+ * AIBinder_Weak_delete(). Null if weak input parameter is also null.
  */
 AIBinder_Weak* AIBinder_Weak_clone(const AIBinder_Weak* weak) __INTRODUCED_IN(31);
 
@@ -852,7 +871,7 @@ AIBinder_Weak* AIBinder_Weak_clone(const AIBinder_Weak* weak) __INTRODUCED_IN(31
  * Whether AIBinder_Weak is less than another.
  *
  * This provides a per-process-unique total ordering of binders which is exactly
- * the same as AIBinder_lt. Similarly, a null AIBinder_Weak* is considered to be
+ * the same as AIBinder_lt(). Similarly, a null AIBinder_Weak* is considered to be
  * ordered before all other weak references.
  *
  * This function correctly distinguishes binders even if one is deallocated. So,
@@ -933,14 +952,14 @@ typedef void (*AIBinder_FrozenStateChangeCallback_onStateChanged)(void* cookie, 
  * This method is called once for each binder that is unlinked. Hence, if the same cookie is passed
  * to multiple binders, then the caller is responsible for reference counting the cookie.
  *
- * See also AIBinder_addFrozenStateChangeCallback/AIBinder_removeFrozenStateChangeCallback.
+ * See also AIBinder_addFrozenStateChangeCallback() and AIBinder_removeFrozenStateChangeCallback().
  *
  * WARNING: Make sure the lifetime of this cookie is long enough. If it is dynamically
  * allocated, it should be deleted inside of AIBinder_FrozenStateChangeCallback_onBinderUnlinked.
  *
  * Available since API level 37.
  *
- * \param cookie the cookie passed to AIBinder_addFrozenStateChangeCallback.
+ * \param cookie the cookie passed to AIBinder_addFrozenStateChangeCallback
  */
 typedef void (*AIBinder_FrozenStateChangeCallback_onBinderUnlinked)(void* cookie);
 

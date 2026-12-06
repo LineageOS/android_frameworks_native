@@ -22,3 +22,4 @@
 --blocklist-function="vasprintf"
 --blocklist-function="strtold_l"
 --allowlist-function=.*
+--no-doc-comments

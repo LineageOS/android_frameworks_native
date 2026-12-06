@@ -38,7 +38,7 @@ public:
     sp<LayerFE> createLayerFE(const std::string& layerName, const Layer* owner) override;
     std::unique_ptr<FrameTracer> createFrameTracer() override;
     std::unique_ptr<scheduler::FrameTimeline> createFrameTimeline(
-            std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid) override;
+            std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid) override;
 };
 
 } // namespace android::surfaceflinger

@@ -16,35 +16,10 @@
 #include <fuzzbinder/libbinder_driver.h>
 
 #include "InstalldNativeService.h"
-#include "dexopt.h"
 
 using ::android::fuzzService;
 using ::android::sp;
 using ::android::installd::InstalldNativeService;
-
-namespace android {
-namespace installd {
-
-bool calculate_oat_file_path(char path[PKG_PATH_MAX], const char* oat_dir, const char* apk_path,
-                             const char* instruction_set) {
-    return calculate_oat_file_path_default(path, oat_dir, apk_path, instruction_set);
-}
-
-bool calculate_odex_file_path(char path[PKG_PATH_MAX], const char* apk_path,
-                              const char* instruction_set) {
-    return calculate_odex_file_path_default(path, apk_path, instruction_set);
-}
-
-bool create_cache_path(char path[PKG_PATH_MAX], const char* src, const char* instruction_set) {
-    return create_cache_path_default(path, src, instruction_set);
-}
-
-bool force_compile_without_image() {
-    return false;
-}
-
-} // namespace installd
-} // namespace android
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     // TODO(b/183141167): need to rewrite 'dump' to avoid SIGPIPE.

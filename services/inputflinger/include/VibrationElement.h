@@ -19,6 +19,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,37 @@ struct VibrationElement {
     const std::string toString() const;
 
     uint16_t getMagnitude(int32_t vibratorId) const;
+
+    enum class Primitive : uint16_t {
+        NONE = 0,
+        PRESS = 1,
+        RELEASE = 2,
+    };
+
+    // These are from the HID haptics page - chapter 17 of
+    // https://www.usb.org/sites/default/files/hut1_7.pdf
+    static constexpr int32_t WAVEFORM_PRESS = 0x1006;
+    static constexpr int32_t WAVEFORM_RELEASE = 0x1007;
+
+    /**
+     * The type of haptic primitive to play (e.g., PRESS, RELEASE).
+     * If this is Primitive::NONE, the element describes a rumble effect instead.
+     */
+    Primitive primitive = Primitive::NONE;
+
+    /**
+     * The magnitude or intensity of the haptic effect.
+     */
+    uint16_t magnitude = 0;
+
+    /**
+     * The evdev effect ID associated with this vibration element.
+     * If std::nullopt, the effect has not yet been uploaded to the device or
+     * no specific effect ID is required (equivalent to an unallocated effect).
+     */
+    std::optional<int32_t> effectId = std::nullopt;
+
+    bool isHapticPrimitive() const { return primitive != Primitive::NONE; }
 
     bool isOn() const;
 };

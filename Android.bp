@@ -49,6 +49,14 @@ cc_library_headers {
         "include/",
     ],
     product_available: true,
+    min_sdk_version: "29",
+    apex_available: [
+        "//apex_available:platform",
+        "//apex_available:anyapex",
+        "com.android.media.swcodec",
+        "test_com.android.media.swcodec",
+        "com.android.virt",
+    ],
 }
 
 ndk_headers {
@@ -108,6 +116,12 @@ aidl_library {
     name: "PersistableBundle_aidl",
     hdrs: ["aidl/binder/android/os/PersistableBundle.aidl"],
     strip_import_prefix: "aidl/binder",
+}
+
+aidl_library {
+    name: "framework_native_aidl_gui_aidl",
+    hdrs: [":framework_native_aidl_gui"],
+    strip_import_prefix: "aidl/gui",
 }
 
 cc_library_headers {

@@ -132,6 +132,7 @@ cc_cmake_snapshot {
         "-DBINDER_ENABLE_LIBLOG_ASSERT",
         "-DBINDER_DISABLE_NATIVE_HANDLE",
         "-DBINDER_DISABLE_BLOB",
+        "-DBINDER_DISABLE_JAVA_BACKEND",
         "-DBINDER_NO_LIBBASE",
         "-DBINDER_NO_KERNEL_IPC_TESTING",
 
@@ -266,11 +267,6 @@ cc_defaults {
     name: "libbinder_common_defaults",
     host_supported: true,
 
-    defaults: [
-        "libbinder_bpbinder_decstrong_last_flag_default",
-        "libbinder_defer_bc_request_freeze_notification_flag_default",
-    ],
-
     srcs: [
         "Binder.cpp",
         "BpBinder.cpp",
@@ -317,11 +313,7 @@ cc_defaults {
         // the code knows to export them.
         "-fvisibility=hidden",
         "-DBUILDING_LIBBINDER",
-    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER"), {
-        true: ["-DLIBBINDER_BINDER_OBSERVER"],
-        false: ["-DNO_LIBBINDER_BINDER_OBSERVER"],
-        default: ["-DNO_LIBBINDER_BINDER_OBSERVER"],
-    }) + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
+    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
         true: ["-DLIBBINDER_BINDER_OBSERVER_V2"],
         false: [],
         default: [],
@@ -330,12 +322,6 @@ cc_defaults {
 
 cc_defaults {
     name: "libbinder_android_defaults",
-
-    // TODO(b/31559095): get headers from bionic on host
-    include_dirs: [
-        "bionic/libc/kernel/android/uapi/",
-        "bionic/libc/kernel/uapi/",
-    ],
 
     srcs: [
         "OS_android.cpp",
@@ -504,6 +490,7 @@ cc_defaults {
         "-DBINDER_ENABLE_LIBLOG_ASSERT",
         "-DBINDER_DISABLE_NATIVE_HANDLE",
         "-DBINDER_DISABLE_BLOB",
+        "-DBINDER_DISABLE_JAVA_BACKEND",
         "-DBINDER_NO_LIBBASE",
         // TODO: switch to "vendor: true" rather than copying this
         // Trusty libbinder uses vendor stability for its binders
@@ -547,35 +534,7 @@ cc_library_shared {
 }
 
 cc_defaults {
-    name: "libbinder_bpbinder_decstrong_last_flag_default",
-    cflags: select(release_flag("RELEASE_LIBBINDER_BPBINDER_DECSTRONG_LAST"), {
-        true: ["-DLIBBINDER_BPBINDER_DECSTRONG_LAST"],
-        default: [],
-    }),
-}
-
-cc_defaults {
-    name: "libbinder_defer_bc_request_freeze_notification_flag_default",
-    cflags: select(release_flag("RELEASE_LIBBINDER_DEFER_BC_REQUEST_FREEZE_NOTIFICATION"), {
-        true: ["-DLIBBINDER_DEFER_BC_REQUEST_FREEZE_NOTIFICATION"],
-        default: [],
-    }),
-}
-
-cc_defaults {
-    name: "libbinder_freeze_use_flush_eagerly_flag_default",
-    cflags: select(release_flag("RELEASE_LIBBINDER_FREEZE_USE_FLUSH_EAGERLY"), {
-        true: ["-DLIBBINDER_FREEZE_USE_FLUSH_EAGERLY"],
-        default: [],
-    }),
-}
-
-cc_defaults {
     name: "libbinder_kernel_defaults",
-    defaults: [
-        "libbinder_defer_bc_request_freeze_notification_flag_default",
-        "libbinder_freeze_use_flush_eagerly_flag_default",
-    ],
     srcs: [
         "BufferedTextOutput.cpp",
         "BackendUnifiedServiceManager.cpp",
@@ -625,11 +584,7 @@ cc_defaults {
     },
     cflags: [
         "-DBINDER_WITH_KERNEL_IPC",
-    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER"), {
-        true: ["-DLIBBINDER_BINDER_OBSERVER"],
-        false: ["-DNO_LIBBINDER_BINDER_OBSERVER"],
-        default: ["-DNO_LIBBINDER_BINDER_OBSERVER"],
-    }) + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
+    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
         true: ["-DLIBBINDER_BINDER_OBSERVER_V2"],
         false: [],
         default: [],
@@ -702,6 +657,7 @@ cc_defaults {
         "-DBINDER_ENABLE_LIBLOG_ASSERT",
         "-DBINDER_DISABLE_NATIVE_HANDLE",
         "-DBINDER_DISABLE_BLOB",
+        "-DBINDER_DISABLE_JAVA_BACKEND",
         "-DBINDER_NO_LIBBASE",
     ],
 
@@ -1149,4 +1105,15 @@ cc_aconfig_library {
     host_supported: true,
     native_bridge_supported: true,
     cmake_snapshot_supported: true,
+}
+
+java_aconfig_library {
+    name: "android.os.binder.flags-aconfig-java",
+    aconfig_declarations: "android.os.binder.flags-aconfig",
+    sdk_version: "core_platform",
+    host_supported: true,
+    system_modules: "none",
+    static_libs: [
+        "aconfig-annotations-lib",
+    ],
 }

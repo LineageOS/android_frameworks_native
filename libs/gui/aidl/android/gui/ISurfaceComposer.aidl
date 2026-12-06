@@ -19,8 +19,6 @@ package android.gui;
 import android.gui.CaptureArgs;
 import android.gui.Color;
 import android.gui.CompositionPreference;
-import android.gui.GraphicBuffersRegisterInfo;
-import android.gui.GraphicBuffersUnregisterInfo;
 import android.gui.ContentSamplingAttributes;
 import android.gui.DisplayBrightness;
 import android.gui.DisplayCaptureArgs;
@@ -31,12 +29,14 @@ import android.gui.DisplayPrimaries;
 import android.gui.DisplayState;
 import android.gui.DisplayStatInfo;
 import android.gui.DynamicDisplayInfo;
+import android.os.FocusDirection;
 import android.gui.FrameEvent;
 import android.gui.FrameStats;
 import android.gui.HdrConversionCapability;
 import android.gui.HdrConversionStrategy;
 import android.gui.IActivePictureListener;
 import android.gui.IDisplayEventConnection;
+import android.gui.IDisplayEventListener;
 import android.gui.IFpsListener;
 import android.gui.IHdrLayerInfoListener;
 import android.gui.IRegionSamplingListener;
@@ -69,6 +69,27 @@ interface ISurfaceComposer {
     enum OptimizationPolicy {
         optimizeForPower = 0,
         optimizeForPerformance = 1,
+    }
+
+    enum ModeSpecsUpdateResult {
+        successModesChanged = 0,
+        successModesUnchanged = 1,
+        failure = 2,
+    }
+
+    /**
+     * Policy for controlling which content is visible on a virtual display.
+     */
+    enum ContentAccessPolicy {
+        /**
+         * Only content from the same UID as the virtual display owner is visible.
+         * Content from other UIDs is not shown on the virtual display.
+         */
+        SameUid = 0,
+        /**
+         * All content is visible, regardless of the UID of the content source.
+         */
+        AllUids = 1,
     }
 
     /**
@@ -105,6 +126,8 @@ interface ISurfaceComposer {
      *     Whether to optimize for power or performance. Displays that are optimizing for power may
      *     be dependent on a different display that optimizes for performance when they are on,
      *     which will guarantee performance for all of the other displays.
+     * contentAccessPolicy
+     *     Specifies the policy for controlling which content is visible on this virtual display.
      * uniqueId
      *     The unique ID for the display.
      * ownerUid
@@ -118,9 +141,14 @@ interface ISurfaceComposer {
      *
      * requires ACCESS_SURFACE_FLINGER permission.
      */
-    @nullable IBinder createVirtualDisplay(@utf8InCpp String displayName, boolean isSecure,
-            OptimizationPolicy optimizationPolicy, @utf8InCpp String uniqueId, int /* uid_t */ ownerUid, float requestedRefreshRate);
-
+    @nullable IBinder createVirtualDisplay(
+                @utf8InCpp String displayName,
+                boolean isSecure,
+                OptimizationPolicy optimizationPolicy,
+                ContentAccessPolicy contentAccessPolicy,
+                @utf8InCpp String uniqueId,
+                int /* uid_t */ ownerUid,
+                float requestedRefreshRate);
     /**
      * Destroy a virtual display.
      * requires ACCESS_SURFACE_FLINGER permission.
@@ -340,6 +368,11 @@ interface ISurfaceComposer {
     boolean getProtectedContentSupport();
 
     /**
+     * Gets whether SurfaceFlinger has Graphite rendering enabled.
+     */
+    boolean isGraphiteEnabled();
+
+    /**
      * Queries whether the given display is a wide color display.
      * Requires the ACCESS_SURFACE_FLINGER permission.
      */
@@ -432,9 +465,24 @@ interface ISurfaceComposer {
      * desiredDisplayModeSpecs
      *     The new desired display mode specs.
      */
-    void setDesiredDisplayModeSpecs(IBinder applyToken, in DisplayModeSpecs[] specs);
+    ModeSpecsUpdateResult setDesiredDisplayModeSpecs(IBinder applyToken, in DisplayModeSpecs[] specs);
 
     DisplayModeSpecs getDesiredDisplayModeSpecs(IBinder displayToken);
+
+    /**
+    * Indicates whether there is support for multi-display modeset request.
+    */
+    boolean getMultiDisplayModeSetSupport();
+
+    /**
+     * Registers a listener to receive display mode update results from SurfaceFlinger.
+     */
+    void addDisplayEventListener(IDisplayEventListener listener);
+
+    /**
+     * Removes a listener that was receiving display mode update results from SurfaceFlinger.
+     */
+    void removeDisplayEventListener(IDisplayEventListener listener);
 
     /**
      * Gets whether brightness operations are supported on a display.
@@ -493,6 +541,14 @@ interface ISurfaceComposer {
      * Removes the association between the given IBinder token and the AGSL shaderString.
      */
     void unregisterShader(IBinder token);
+
+    /**
+     * Sets debug display mode constraints.
+     * Use "null" string to clear the constraints.
+     *
+     * Requires root or android.permission.HARDWARE_TEST.
+     */
+     void setDebugDisplayModeConstraints(in @nullable @utf8InCpp String constraints);
 
     /**
      * Sends a power boost to the composer. This function is asynchronous.
@@ -683,4 +739,15 @@ interface ISurfaceComposer {
      * Requires root
      */
      void resetForcedPacesetter();
+
+    /**
+     * Gets the HWC present count for the specified display.
+     * Requires root or android.permission.HARDWARE_TEST.
+     */
+    int getPhysicalDisplayPresentCount(in IBinder displayToken);
+
+    /**
+     * Requests focus transfer to another focus group in the given direction.
+     */
+    void traverseFocusGroup(FocusDirection direction);
 }

@@ -30,6 +30,7 @@
 #include <android/dlext.h>
 #include <binder/IServiceManager.h>
 #include <bionic/dlext_namespaces.h>
+#include <com_android_graphics_egl_flags.h>
 #include <graphicsenv/IGpuService.h>
 #include <log/log.h>
 #include <sys/prctl.h>
@@ -68,6 +69,8 @@ static bool isVndkEnabled() {
     return false;
 }
 } // namespace
+
+namespace egl_flags = com::android::graphics::egl::flags;
 
 namespace android {
 
@@ -686,46 +689,58 @@ android_namespace_t* GraphicsEnv::getAngleNamespace() {
         return nullptr;
     }
 
-    // Construct the search paths for system ANGLE.
-    const char* const defaultLibraryPaths =
+    if (!egl_flags::egl_clean_up_angle_name_space()) {
+        // Construct the search paths for system ANGLE.
+        const char* const defaultLibraryPaths =
 #if defined(__LP64__)
-            "/vendor/lib64/egl:/system/lib64";
+                "/vendor/lib64/egl:/system/lib64";
 #else
-            "/vendor/lib/egl:/system/lib";
+                "/vendor/lib/egl:/system/lib";
 #endif
+        // If the application process will run on top of system ANGLE, construct the namespace
+        // with sphal namespace being the parent namespace so that search paths and libraries
+        // are properly inherited.
+        mAngleNamespace =
+                android_create_namespace("ANGLE",
+                                         mShouldUseSystemAngle
+                                                 ? defaultLibraryPaths
+                                                 : mAnglePath.c_str(), // ld_library_path
+                                         mShouldUseSystemAngle
+                                                 ? defaultLibraryPaths
+                                                 : mAnglePath.c_str(), // default_library_path
+                                         ANDROID_NAMESPACE_TYPE_SHARED_ISOLATED,
+                                         nullptr, // permitted_when_isolated_path
+                                         mShouldUseSystemAngle
+                                                 ? android_get_exported_namespace("sphal")
+                                                 : nullptr); // parent
 
-    // If the application process will run on top of system ANGLE, construct the namespace
-    // with sphal namespace being the parent namespace so that search paths and libraries
-    // are properly inherited.
-    mAngleNamespace =
-            android_create_namespace("ANGLE",
-                                     mShouldUseSystemAngle ? defaultLibraryPaths
-                                                           : mAnglePath.c_str(), // ld_library_path
-                                     mShouldUseSystemAngle
-                                             ? defaultLibraryPaths
-                                             : mAnglePath.c_str(), // default_library_path
-                                     ANDROID_NAMESPACE_TYPE_SHARED_ISOLATED,
-                                     nullptr, // permitted_when_isolated_path
-                                     mShouldUseSystemAngle ? android_get_exported_namespace("sphal")
-                                                           : nullptr); // parent
+        ALOGD_IF(!mAngleNamespace, "Could not create ANGLE namespace from default");
 
-    ALOGD_IF(!mAngleNamespace, "Could not create ANGLE namespace from default");
+        if (!mShouldUseSystemAngle) {
+            return mAngleNamespace;
+        }
 
-    if (!mShouldUseSystemAngle) {
+        auto vndkNamespace = android_get_exported_namespace(isVndkEnabled() ? "vndk" : "sphal");
+        if (!vndkNamespace) {
+            mAngleNamespace = nullptr;
+            return mAngleNamespace;
+        }
+
+        if (!linkDriverNamespaceLocked(mAngleNamespace, vndkNamespace, "")) {
+            mAngleNamespace = nullptr;
+        }
+        return mAngleNamespace;
+    } else {
+        mAngleNamespace = android_create_namespace("ANGLE", mAnglePath.c_str(), // ld_library_path
+                                                   mAnglePath.c_str(), // default_library_path
+                                                   ANDROID_NAMESPACE_TYPE_SHARED_ISOLATED,
+                                                   nullptr,  // permitted_when_isolated_path
+                                                   nullptr); // parent
+
+        ALOGD_IF(!mAngleNamespace, "Could not create ANGLE namespace from default");
+
         return mAngleNamespace;
     }
-
-    auto vndkNamespace = android_get_exported_namespace(isVndkEnabled() ? "vndk" : "sphal");
-    if (!vndkNamespace) {
-        mAngleNamespace = nullptr;
-        return mAngleNamespace;
-    }
-
-    if (!linkDriverNamespaceLocked(mAngleNamespace, vndkNamespace, "")) {
-        mAngleNamespace = nullptr;
-    }
-
-    return mAngleNamespace;
 }
 
 void GraphicsEnv::nativeToggleAngleAsSystemDriver(bool enabled) {
@@ -773,12 +788,41 @@ void GraphicsEnv::setLayerPaths(NativeLoaderNamespace* appNamespace,
     }
 }
 
+void GraphicsEnv::setExplicitAndImplicitLayerPaths(NativeLoaderNamespace* appNamespace,
+                                                   const std::string& explicitLayerPaths,
+                                                   const std::string& implicitLayerPaths) {
+    if (mExplicitLayerPaths.empty()) {
+        mExplicitLayerPaths = explicitLayerPaths;
+        mAppNamespace = appNamespace;
+    } else {
+        ALOGV("Vulkan explicit layer search path already set, not clobbering with '%s' for "
+              "namespace %p'",
+              explicitLayerPaths.c_str(), appNamespace);
+    }
+    if (mImplicitLayerPaths.empty()) {
+        mImplicitLayerPaths = implicitLayerPaths;
+        mAppNamespace = appNamespace;
+    } else {
+        ALOGV("Vulkan implicit layer search path already set, not clobbering with '%s' for "
+              "namespace %p'",
+              implicitLayerPaths.c_str(), appNamespace);
+    }
+}
+
 NativeLoaderNamespace* GraphicsEnv::getAppNamespace() {
     return mAppNamespace;
 }
 
 const std::string& GraphicsEnv::getLayerPaths() {
     return mLayerPaths;
+}
+
+const std::string& GraphicsEnv::getExplicitLayerPaths() {
+    return mExplicitLayerPaths;
+}
+
+const std::string& GraphicsEnv::getImplicitLayerPaths() {
+    return mImplicitLayerPaths;
 }
 
 const std::string& GraphicsEnv::getDebugLayers() {

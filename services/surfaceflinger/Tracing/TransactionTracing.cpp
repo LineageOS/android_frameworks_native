@@ -15,6 +15,8 @@
  */
 
 #include <android-base/stringprintf.h>
+#include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
+#include <android/tracing/winscope/surfaceflinger_transactions.pbzero.h>
 #include <common/trace.h>
 #include <log/log.h>
 #include <utils/SystemClock.h>
@@ -100,7 +102,11 @@ void TransactionTracing::writeRingBufferToPerfetto(TransactionTracing::Mode mode
             packet->set_timestamp(static_cast<uint64_t>(entryProto.elapsed_realtime_nanos()));
             packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
 
-            auto* transactionsProto = packet->set_surfaceflinger_transactions();
+            auto* transactionsProto =
+                    static_cast<
+                            com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket*>(
+                            packet.get())
+                            ->set_surfaceflinger_transactions();
             transactionsProto->AppendRawProtoBytes(entryBytes.data(), entryBytes.size());
         }
         {
@@ -130,10 +136,10 @@ status_t TransactionTracing::writeToFile(const std::string& filename) {
     return NO_ERROR;
 }
 
-perfetto::protos::TransactionTraceFile TransactionTracing::writeToProto() {
+com::android::internal::TransactionTraceFile TransactionTracing::writeToProto() {
     SFTRACE_CALL();
     std::scoped_lock<std::mutex> lock(mTraceLock);
-    perfetto::protos::TransactionTraceFile fileProto = createTraceFileProto();
+    com::android::internal::TransactionTraceFile fileProto = createTraceFileProto();
     const auto startingStateProto = createStartingStateProtoLocked();
     if (startingStateProto) {
         *fileProto.add_entry() = std::move(*startingStateProto);
@@ -147,11 +153,12 @@ void TransactionTracing::setBufferSize(size_t bufferSizeInBytes) {
     mBuffer.setSize(bufferSizeInBytes);
 }
 
-perfetto::protos::TransactionTraceFile TransactionTracing::createTraceFileProto() const {
-    perfetto::protos::TransactionTraceFile proto;
+com::android::internal::TransactionTraceFile TransactionTracing::createTraceFileProto() const {
+    com::android::internal::TransactionTraceFile proto;
     proto.set_magic_number(
-            uint64_t(perfetto::protos::TransactionTraceFile_MagicNumber_MAGIC_NUMBER_H) << 32 |
-            perfetto::protos::TransactionTraceFile_MagicNumber_MAGIC_NUMBER_L);
+            uint64_t(com::android::internal::TransactionTraceFile_MagicNumber_MAGIC_NUMBER_H)
+                    << 32 |
+            com::android::internal::TransactionTraceFile_MagicNumber_MAGIC_NUMBER_L);
     auto timeOffsetNs = static_cast<uint64_t>(systemTime(SYSTEM_TIME_REALTIME) -
                                               systemTime(SYSTEM_TIME_MONOTONIC));
     proto.set_real_to_elapsed_time_offset_nanos(timeOffsetNs);
@@ -169,8 +176,8 @@ void TransactionTracing::dump(std::string& result) const {
 
 void TransactionTracing::addQueuedTransaction(const QueuedTransactionState& transaction) {
     SFTRACE_CALL();
-    perfetto::protos::TransactionState* state =
-            new perfetto::protos::TransactionState(mProtoParser.toProto(transaction));
+    com::android::internal::TransactionState* state =
+            new com::android::internal::TransactionState(mProtoParser.toProto(transaction));
     mTransactionQueue.push(state);
 }
 
@@ -234,7 +241,7 @@ void TransactionTracing::addEntry(const std::vector<CommittedUpdates>& committed
     SFTRACE_CALL();
     std::scoped_lock lock(mTraceLock);
     std::vector<std::string> removedEntries;
-    perfetto::protos::TransactionTraceEntry entryProto;
+    com::android::internal::TransactionTraceEntry entryProto;
 
     while (auto incomingTransaction = mTransactionQueue.pop()) {
         auto transaction = *incomingTransaction;
@@ -298,7 +305,10 @@ void TransactionTracing::addEntry(const std::vector<CommittedUpdates>& committed
                 auto packet = context.NewTracePacket();
                 packet->set_timestamp(static_cast<uint64_t>(entryProto.elapsed_realtime_nanos()));
                 packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-                auto* transactions = packet->set_surfaceflinger_transactions();
+                auto* transactions =
+                        static_cast<com::android::internal::pbzero::
+                                            FrameworksNativeWinscopeTracePacket*>(packet.get())
+                                ->set_surfaceflinger_transactions();
                 transactions->AppendRawProtoBytes(serializedProto.data(), serializedProto.size());
             }
             {
@@ -316,7 +326,7 @@ void TransactionTracing::addEntry(const std::vector<CommittedUpdates>& committed
         entryProto.Clear();
     }
 
-    perfetto::protos::TransactionTraceEntry removedEntryProto;
+    com::android::internal::TransactionTraceEntry removedEntryProto;
     for (const std::string& removedEntry : removedEntries) {
         removedEntryProto.ParseFromString(removedEntry);
         updateStartingStateLocked(removedEntryProto);
@@ -341,7 +351,7 @@ void TransactionTracing::flush() {
     base::ScopedLockAssertion assumeLocked(mTraceLock);
     mTransactionsAddedToBufferCv.wait_for(lock, std::chrono::milliseconds(100),
                                           [&]() REQUIRES(mTraceLock) {
-                                              perfetto::protos::TransactionTraceEntry entry;
+                                              com::android::internal::TransactionTraceEntry entry;
                                               if (mBuffer.used() > 0) {
                                                   entry.ParseFromString(mBuffer.back());
                                               }
@@ -374,20 +384,22 @@ void TransactionTracing::tryPushToTracingThread() {
 }
 
 void TransactionTracing::updateStartingStateLocked(
-        const perfetto::protos::TransactionTraceEntry& removedEntry) {
+        const com::android::internal::TransactionTraceEntry& removedEntry) {
     SFTRACE_CALL();
     mStartingTimestamp = removedEntry.elapsed_realtime_nanos();
     // Keep track of layer starting state so we can reconstruct the layer state as we purge
     // transactions from the buffer.
-    for (const perfetto::protos::LayerCreationArgs& addedLayer : removedEntry.added_layers()) {
+    for (const com::android::internal::LayerCreationArgs& addedLayer :
+         removedEntry.added_layers()) {
         TracingLayerState& startingState = mStartingStates[addedLayer.layer_id()];
         startingState.layerId = addedLayer.layer_id();
         mProtoParser.fromProto(addedLayer, startingState.args);
     }
 
     // Merge layer states to starting transaction state.
-    for (const perfetto::protos::TransactionState& transaction : removedEntry.transactions()) {
-        for (const perfetto::protos::LayerState& layerState : transaction.layer_changes()) {
+    for (const com::android::internal::TransactionState& transaction :
+         removedEntry.transactions()) {
+        for (const com::android::internal::LayerState& layerState : transaction.layer_changes()) {
             auto it = mStartingStates.find(layerState.layer_id());
             if (it == mStartingStates.end()) {
                 // TODO(b/238781169) make this log fatal when we switch over to using new fe
@@ -414,14 +426,14 @@ void TransactionTracing::updateStartingStateLocked(
     }
 }
 
-std::optional<perfetto::protos::TransactionTraceEntry>
+std::optional<com::android::internal::TransactionTraceEntry>
 TransactionTracing::createStartingStateProtoLocked() {
     SFTRACE_CALL();
     if (mStartingStates.empty()) {
         return std::nullopt;
     }
 
-    perfetto::protos::TransactionTraceEntry entryProto;
+    com::android::internal::TransactionTraceEntry entryProto;
     entryProto.set_elapsed_realtime_nanos(mStartingTimestamp);
     entryProto.set_vsync_id(0);
 
@@ -430,7 +442,8 @@ TransactionTracing::createStartingStateProtoLocked() {
         entryProto.mutable_added_layers()->Add(mProtoParser.toProto(state.args));
     }
 
-    perfetto::protos::TransactionState transactionProto = mProtoParser.toProto(mStartingStates);
+    com::android::internal::TransactionState transactionProto =
+            mProtoParser.toProto(mStartingStates);
     transactionProto.set_vsync_id(0);
     transactionProto.set_post_time(mStartingTimestamp);
     entryProto.mutable_transactions()->Add(std::move(transactionProto));

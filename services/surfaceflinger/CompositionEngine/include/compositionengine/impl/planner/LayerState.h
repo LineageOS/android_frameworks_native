@@ -253,6 +253,10 @@ public:
 
     ui::Dataspace getDataspace() const { return mOutputDataspace.get(); }
 
+    const HdrMetadata& getHdrMetadata() const {
+        return getOutputLayer()->getLayerFE().getCompositionState()->hdrMetadata;
+    }
+
     hardware::graphics::composer::hal::PixelFormat getPixelFormat() const {
         return mPixelFormat.get();
     }
@@ -265,13 +269,23 @@ public:
 
     bool isProtected() const { return mIsProtected.get(); }
 
+    int32_t getSystemContentPriority() const {
+        return getOutputLayer()->getLayerFE().getCompositionState()->systemContentPriority;
+    }
+
     gui::CachingHint getCachingHint() const { return mCachingHint.get(); }
 
     bool isDimmingEnabled() const { return mIsDimmingEnabled.get(); }
 
+    bool hasSmpte2094_50() const {
+        return getOutputLayer()->getLayerFE().getCompositionState()->agtm.has_value();
+    }
+
     float getFps() const { return getOutputLayer()->getLayerFE().getCompositionState()->fps; }
 
     bool isTextureSamplingBehind() const { return mIsTextureSamplingBehind.get(); }
+
+    uint64_t getRenderCommandBufferFrameId() const { return mRenderCommandBufferFrameId.get(); }
 
     void dump(std::string& result) const;
     std::optional<std::string> compare(const LayerState& other) const;
@@ -280,7 +294,21 @@ public:
     friend bool operator==(const LayerState& lhs, const LayerState& rhs);
     friend bool operator!=(const LayerState& lhs, const LayerState& rhs) { return !(lhs == rhs); }
 
+    void setIsMoving(bool moving) { mIsMoving = moving; }
+    bool isMoving() const { return mIsMoving; }
+
+    void setIsNewTopLayer(bool newTopLayer) { mIsNewTopLayer = newTopLayer; }
+    bool isNewTopLayer() const { return mIsNewTopLayer; }
+    void setNewLayerTime(std::chrono::steady_clock::time_point newLayerTime) {
+        mNewLayerTime = newLayerTime;
+    }
+    std::chrono::steady_clock::time_point getNewLayerTime() const { return mNewLayerTime; }
+
 private:
+    bool mIsMoving = false;
+    bool mIsNewTopLayer = false;
+    std::chrono::steady_clock::time_point mNewLayerTime = std::chrono::steady_clock::now();
+
     compositionengine::OutputLayer* mOutputLayer = nullptr;
 
     OutputLayerState<LayerId, LayerStateField::Id> mId{
@@ -459,7 +487,9 @@ private:
     int64_t mFramesSinceBufferUpdate = 0;
 
     OutputLayerState<half4, LayerStateField::SolidColor>
-            mSolidColor{[](auto layer) { return layer->getLayerFE().getCompositionState()->color; },
+            mSolidColor{[](auto layer) {
+                            return layer->getLayerFE().getCompositionState()->color.get();
+                        },
                         [](const half4& vec) {
                             std::stringstream stream;
                             stream << vec;
@@ -468,7 +498,7 @@ private:
 
     OutputLayerState<int32_t, LayerStateField::BackgroundBlurRadius> mBackgroundBlurRadius{
             [](auto layer) {
-                return layer->getLayerFE().getCompositionState()->backgroundBlurRadius;
+                return layer->getLayerFE().getCompositionState()->backgroundBlurRadius.get();
             }};
 
     using BlurRegionsState =
@@ -478,13 +508,13 @@ private:
                                   },
                                   [](const std::vector<BlurRegion>& regions) {
                                       std::vector<std::string> result;
-                                      for (const auto region : regions) {
+                                      for (const auto& region : regions) {
                                           std::string str;
                                           base::StringAppendF(&str,
                                                               "{radius=%du, cornerRadii=[%f, %f, "
                                                               "%f, %f, %f, %f, %f, %f], alpha=%f, "
                                                               "rect=[%d, "
-                                                              "%d, %d, %d]",
+                                                              "%d, %d, %d], pathDataSize=%zu}",
                                                               region.blurRadius,
                                                               region.cornerRadiusTLX,
                                                               region.cornerRadiusTLY,
@@ -495,7 +525,8 @@ private:
                                                               region.cornerRadiusBRX,
                                                               region.cornerRadiusBRY, region.alpha,
                                                               region.left, region.top, region.right,
-                                                              region.bottom);
+                                                              region.bottom,
+                                                              region.pathData.size());
                                           result.push_back(str);
                                       }
                                       return result;
@@ -510,7 +541,7 @@ private:
                                   }};
 
     OutputLayerState<bool, LayerStateField::HasProtectedContent> mIsProtected{[](auto layer) {
-        return layer->getLayerFE().getCompositionState()->hasProtectedContent;
+        return layer->getLayerFE().getCompositionState()->hasProtectedContent.get();
     }};
 
     OutputLayerState<gui::CachingHint, LayerStateField::CachingHint>

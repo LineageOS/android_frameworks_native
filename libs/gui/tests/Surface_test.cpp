@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <SurfaceFlingerProperties.h>
@@ -22,9 +23,11 @@
 #include <android/gui/ISurfaceComposer.h>
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
+#include <android/os/FocusDirection.h>
 #include <binder/ProcessState.h>
 #include <com_android_graphics_libgui_flags.h>
 #include <gui/AidlUtil.h>
+#include <gui/BLASTBufferQueue.h>
 #include <gui/BufferItemConsumer.h>
 #include <gui/BufferQueue.h>
 #include <gui/CpuConsumer.h>
@@ -37,6 +40,8 @@
 #include <gui/SurfaceComposerClient.h>
 #include <gui/SyncScreenCaptureListener.h>
 #include <gui/TransactionState.h>
+#include <gui/mock/GraphicBufferProducer.h>
+#include <gui/mock/IBLASTBufferQueue.h>
 #include <gui/view/Surface.h>
 #include <nativebase/nativebase.h>
 #include <private/gui/ComposerService.h>
@@ -96,7 +101,8 @@ public:
     virtual bool needsReleaseNotify() {
         return mEnableReleaseCb;
     }
-    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& buffers) {
+    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& buffers,
+                                    const std::vector<uint64_t>& bufferIds) {
         mDiscardedBuffers.insert(mDiscardedBuffers.end(), buffers.begin(), buffers.end());
     }
     virtual void onBufferDetached(uint64_t /*bufferId*/) {}
@@ -429,6 +435,76 @@ TEST_F(SurfaceTest, AutoGenerationUpdate) {
     ASSERT_EQ(NO_ERROR, surface->cancelBuffer(buffer, fence));
 }
 
+TEST_F(SurfaceTest, IsDroppableTest) {
+    // Use bufferCount=1 to ensure the queue is "full" after one buffer is queued.
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN, 1, false);
+    ASSERT_EQ(NO_ERROR, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+
+    sp<GraphicBuffer> buffer1;
+    sp<GraphicBuffer> buffer2;
+    sp<Fence> fence;
+
+    // Queue buffer1 as droppable
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer1, &fence));
+    SurfaceQueueBufferInput input;
+    input.isDroppable = true;
+    input.fence = fence;
+    input.timestamp = NATIVE_WINDOW_TIMESTAMP_AUTO;
+    SurfaceQueueBufferOutput output;
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer1, input, &output));
+    EXPECT_FALSE(output.bufferReplaced);
+
+    // Queue buffer2 (non-droppable).
+    // This should replace buffer1 because the queue is full and buffer1 was droppable.
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer2, &fence));
+    SurfaceQueueBufferInput input2;
+    input2.isDroppable = false;
+    input2.fence = fence;
+    input2.timestamp = NATIVE_WINDOW_TIMESTAMP_AUTO;
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer2, input2, &output));
+
+    // If replacement worked, bufferReplaced should be true
+    EXPECT_TRUE(output.bufferReplaced);
+
+    BufferItem item;
+    ASSERT_EQ(NO_ERROR, consumer->acquireBuffer(&item, 0));
+    // If replacement worked, we should get buffer2
+    EXPECT_EQ(buffer2->handle, item.mGraphicBuffer->handle);
+    consumer->releaseBuffer(item);
+}
+
+TEST_F(SurfaceTest, SetAllowBufferDroppingTest) {
+    // Use bufferCount=1 to ensure the queue is "full" after one buffer is queued.
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN, 1, false);
+    ASSERT_EQ(NO_ERROR, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+
+    surface->setAllowBufferDropping(true);
+
+    sp<GraphicBuffer> buffer1;
+    sp<GraphicBuffer> buffer2;
+    sp<Fence> fence;
+
+    // Queue buffer1
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer1, &fence));
+    SurfaceQueueBufferOutput output;
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer1, fence, &output));
+    EXPECT_FALSE(output.bufferReplaced);
+
+    // Queue buffer2.
+    // This should replace buffer1 because the queue is full and buffer1 was droppable.
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer2, &fence));
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer2, fence, &output));
+
+    // If replacement worked, bufferReplaced should be true
+    EXPECT_TRUE(output.bufferReplaced);
+
+    BufferItem item;
+    ASSERT_EQ(NO_ERROR, consumer->acquireBuffer(&item, 0));
+    // If replacement worked, we should get buffer2
+    EXPECT_EQ(buffer2->handle, item.mGraphicBuffer->handle);
+    consumer->releaseBuffer(item);
+}
+
 TEST_F(SurfaceTest, GetConsumerName) {
     sp<IGraphicBufferProducer> producer;
     sp<IGraphicBufferConsumer> consumer;
@@ -752,14 +828,6 @@ public:
         return NO_ERROR;
     }
 
-    status_t registerGraphicBuffers(const gui::GraphicBuffersRegisterInfo&) override {
-        return NO_ERROR;
-    }
-
-    status_t unregisterGraphicBuffers(const gui::GraphicBuffersUnregisterInfo&) override {
-        return NO_ERROR;
-    }
-
 protected:
     IBinder* onAsBinder() override { return nullptr; }
 
@@ -767,7 +835,7 @@ private:
     bool mSupportsPresent{true};
 };
 
-class FakeSurfaceComposerAIDL : public gui::ISurfaceComposer {
+class FakeSurfaceComposerAIDL : public gui::ISurfaceComposerDefault {
 public:
     ~FakeSurfaceComposerAIDL() override {}
 
@@ -790,6 +858,7 @@ public:
     binder::Status createVirtualDisplay(
             const std::string& /*displayName*/, bool /*isSecure*/,
             gui::ISurfaceComposer::OptimizationPolicy /*optimizationPolicy*/,
+            gui::ISurfaceComposer::ContentAccessPolicy /*contentAccessPolicy*/,
             const std::string& /*uniqueId*/, int32_t /*ownerUid*/, float /*requestedRefreshRate*/,
             sp<IBinder>* /*outDisplay*/) override {
         return binder::Status::ok();
@@ -874,6 +943,11 @@ public:
         return binder::Status::ok();
     }
 
+    binder::Status setDebugDisplayModeConstraints(
+            const std::optional<std::string>& /*constraints*/) override {
+        return binder::Status::ok();
+    }
+
     binder::Status getHdrConversionCapabilities(
             std::vector<gui::HdrConversionCapability>*) override {
         return binder::Status::ok();
@@ -950,6 +1024,10 @@ public:
         return binder::Status::ok();
     }
 
+    binder::Status isGraphiteEnabled(bool* /*outEnabled*/) override {
+        return binder::Status::ok();
+    }
+
     binder::Status getDisplayedContentSample(const sp<IBinder>& /*display*/, int64_t /*maxFrames*/,
                                              int64_t /*timestamp*/,
                                              gui::DisplayedFrameStats* /*outStats*/) override {
@@ -1003,13 +1081,27 @@ public:
     }
 
     binder::Status setDesiredDisplayModeSpecs(
-            const sp<IBinder>& /*applyToken*/,
-            const std::vector<gui::DisplayModeSpecs>&) override {
+            const sp<IBinder>& /*applyToken*/, const std::vector<gui::DisplayModeSpecs>&,
+            gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*) override {
         return binder::Status::ok();
     }
 
     binder::Status getDesiredDisplayModeSpecs(const sp<IBinder>& /*displayToken*/,
                                               gui::DisplayModeSpecs*) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status getMultiDisplayModeSetSupport(bool* /*outSupport*/) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status addDisplayEventListener(
+            const sp<gui::IDisplayEventListener>& /*listener*/) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status removeDisplayEventListener(
+            const sp<gui::IDisplayEventListener>& /*listener*/) override {
         return binder::Status::ok();
     }
 
@@ -1072,11 +1164,11 @@ public:
     }
 
     binder::Status updateSmallAreaDetection(const std::vector<int32_t>& /*appIds*/,
-                                            const std::vector<float>& /*thresholds*/) {
+                                            const std::vector<float>& /*thresholds*/) override {
         return binder::Status::ok();
     }
 
-    binder::Status setSmallAreaDetectionThreshold(int32_t /*appId*/, float /*threshold*/) {
+    binder::Status setSmallAreaDetectionThreshold(int32_t /*appId*/, float /*threshold*/) override {
         return binder::Status::ok();
     }
 
@@ -1127,22 +1219,22 @@ public:
         return binder::Status::ok();
     }
 
-    binder::Status addActivePictureListener(const sp<gui::IActivePictureListener>&) {
+    binder::Status addActivePictureListener(const sp<gui::IActivePictureListener>&) override {
         return binder::Status::ok();
     }
 
-    binder::Status removeActivePictureListener(const sp<gui::IActivePictureListener>&) {
+    binder::Status removeActivePictureListener(const sp<gui::IActivePictureListener>&) override {
         return binder::Status::ok();
     }
 
     binder::Status getMaxLayerPictureProfiles(const sp<IBinder>& /*display*/,
-                                              int32_t* /*outMaxProfiles*/) {
+                                              int32_t* /*outMaxProfiles*/) override {
         return binder::Status::ok();
     }
 
-    binder::Status forcePacesetter(int64_t) { return binder::Status::ok(); }
+    binder::Status forcePacesetter(int64_t) override { return binder::Status::ok(); }
 
-    binder::Status resetForcedPacesetter() { return binder::Status::ok(); }
+    binder::Status resetForcedPacesetter() override { return binder::Status::ok(); }
 
     binder::Status registerShader(const sp<IBinder>& shaderToken, const std::string& debugName,
                                   const std::string& shaderString) override {
@@ -1150,6 +1242,10 @@ public:
     }
 
     binder::Status unregisterShader(const sp<IBinder>& shader) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status traverseFocusGroup(android::os::FocusDirection /*direction*/) override {
         return binder::Status::ok();
     }
 
@@ -2456,7 +2552,8 @@ TEST_F(SurfaceTest, QueueAcquireReleaseDequeue_CalledInStack_DoesNotDeadlock) {
         }
 
         virtual bool needsReleaseNotify() override { return true; }
-        virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>&) override {}
+        virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>&,
+                                        const std::vector<uint64_t>&) override {}
         virtual void onBufferDetached(uint64_t) override {}
 
         sp<GraphicBuffer> mBuffer;
@@ -2544,6 +2641,10 @@ TEST_F(SurfaceTest, ViewSurface_toString) {
 }
 
 TEST_F(SurfaceTest, TestRemoteSurfaceDied_CallbackCalled) {
+    // Start the binder thread pool to ensure death notifications are processed if this
+    // test is run in isolation. Otherwise the wait_for() (or wait()) below might hang
+    // or produce false results.
+    ProcessState::self()->startThreadPool();
     sp<TestServerClient> testServer = TestServerClient::Create();
     sp<IGraphicBufferProducer> producer = testServer->CreateProducer();
     EXPECT_NE(nullptr, producer);
@@ -2560,6 +2661,10 @@ TEST_F(SurfaceTest, TestRemoteSurfaceDied_CallbackCalled) {
 }
 
 TEST_F(SurfaceTest, TestRemoteSurfaceDied_Disconnect_CallbackNotCalled) {
+    // Start the binder thread pool to ensure death notifications are processed if this
+    // test is run in isolation. Otherwise the wait_for() (or wait()) below might hang
+    // or produce false results.
+    ProcessState::self()->startThreadPool();
     sp<TestServerClient> testServer = TestServerClient::Create();
     sp<IGraphicBufferProducer> producer = testServer->CreateProducer();
     EXPECT_NE(nullptr, producer);
@@ -2896,6 +3001,18 @@ TEST_F(SurfaceTest, UnlimitedSlots_SecondSurface_UnderstandsExtraSlots) {
     ASSERT_EQ(NO_ERROR, surface2->disconnect(NATIVE_WINDOW_API_CPU));
 }
 
+TEST_F(SurfaceTest, ClearBuffersForDisconnect_ResizesSlotsToDefault) {
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        GTEST_SKIP() << "Test requires bigger_imagereader flag to be enabled";
+    }
+    auto [consumer, surface] = BufferItemConsumer::create(TEST_PRODUCER_USAGE_BITS);
+    ASSERT_NE(nullptr, surface.get());
+
+    ASSERT_EQ(NO_ERROR, surface->setMaxDequeuedBufferCount(100));
+    ASSERT_EQ(NO_ERROR, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make()));
+    ASSERT_EQ(NO_ERROR, surface->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
 TEST_F(SurfaceTest, isBufferOwned) {
     const int TEST_USAGE_FLAGS = GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_HW_RENDER;
     auto [bufferItemConsumer, surface] = BufferItemConsumer::create(TEST_USAGE_FLAGS);
@@ -3123,6 +3240,76 @@ TEST_F(SurfaceTest, DisconnectWhileDequeued_ReconnectDoesNotAffectLeakedBuffers)
 
     ASSERT_EQ(OK, anw->cancelBuffer(anw, bufferA, fenceA));
     ASSERT_EQ(nullptr, wpBufferA.promote());
+}
+
+TEST_F(SurfaceTest, DisconnectWhileDequeued_SpApiBufferIsNotRetained) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make(), false));
+
+    // Dequeue through the sp<GraphicBuffer> API. The caller owns a reference, so the Surface
+    // must not keep the buffer alive on its behalf once disconnected (b/555458155).
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    wp<GraphicBuffer> wpBuffer = buffer;
+
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+    ASSERT_NE(nullptr, wpBuffer.promote()) << "The caller's reference keeps the buffer alive.";
+
+    buffer.clear();
+    ASSERT_EQ(nullptr, wpBuffer.promote())
+            << "Dropping the caller's reference after a disconnect must free the buffer; the "
+               "Surface must not hold an extra reference to an sp<GraphicBuffer>-API buffer.";
+}
+
+TEST_F(SurfaceTest, DisconnectWhileDequeued_SpApiBufferCanBeReturnedAfterDisconnect) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make(), false));
+    ASSERT_EQ(OK, surface->setMaxDequeuedBufferCount(3));
+
+    sp<GraphicBuffer> buffers[3];
+    sp<Fence> fences[3];
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_EQ(OK, surface->dequeueBuffer(&buffers[i], &fences[i]));
+    }
+
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+
+    // A client that returns its buffers after the disconnect (e.g. an asynchronous codec
+    // release) must see the same result as for a buffer retained in the leaked set: OK.
+    EXPECT_EQ(OK, surface->cancelBuffer(buffers[0], fences[0]));
+    EXPECT_EQ(OK, surface->queueBuffer(buffers[1], fences[1]));
+    EXPECT_EQ(OK, surface->detachBuffer(buffers[2]));
+
+    // Once returned, the buffer is no longer known to the Surface.
+    EXPECT_EQ(BAD_VALUE, surface->cancelBuffer(buffers[0], fences[0]));
+
+    wp<GraphicBuffer> wpBuffer = buffers[0];
+    buffers[0].clear();
+    EXPECT_EQ(nullptr, wpBuffer.promote());
+}
+
+TEST_F(SurfaceTest, DisconnectWhileDequeued_SpApiBufferIsRejectedAfterReconnect) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+
+    // Client A connects, dequeues through the sp API, and disconnects without returning.
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make(), false));
+    sp<GraphicBuffer> bufferA;
+    sp<Fence> fenceA;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&bufferA, &fenceA));
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+
+    // Client B connects and dequeues.
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make(), false));
+    sp<GraphicBuffer> bufferB;
+    sp<Fence> fenceB;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&bufferB, &fenceB));
+    ASSERT_NE(bufferA, bufferB);
+
+    // Same as for ANW-leaked buffers: returning A's buffer on the reconnected Surface is an
+    // invalid operation, and B is unaffected.
+    EXPECT_NE(OK, surface->cancelBuffer(bufferA, fenceA));
+    EXPECT_EQ(OK, surface->cancelBuffer(bufferB, fenceB));
 }
 
 TEST_F(SurfaceTest, Detach_BufferIsNotLeaked) {
@@ -3677,6 +3864,220 @@ TEST_F(SurfaceTest, PresentWaitANWOnBufferDroppedCallbackIsCalled) {
 
     ASSERT_EQ(OK, consumer->releaseBuffer(item));
     ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
+class SurfaceRemoteBBQTest : public ::testing::Test {
+public:
+    void SetUp() override {
+        Surface::setForceRemoteBBQForTest(true);
+        mMockProducer = sp<mock::GraphicBufferProducer>::make();
+        mMockHostBBQ = sp<gui::MockIBLASTBufferQueue>::make();
+        mMockHostBBQ->mIsLocal = false; // Make it look remote
+
+        EXPECT_CALL(*mMockProducer, getBLASTBufferQueue())
+                .WillRepeatedly(testing::Return(mMockHostBBQ));
+    }
+
+    void TearDown() override {
+        Surface::setForceRemoteBBQForTest(false);
+    }
+
+    static sp<BLASTBufferQueue> getLocalBBQ(const sp<Surface>& s) {
+        return s->mLocalBLASTBufferQueue;
+    }
+
+    static sp<gui::IBLASTBufferQueue> getHostBBQ(const sp<Surface>& s) {
+        return s->mHostBLASTBufferQueue;
+    }
+
+    static void setHostSurfaceControlHandle(const sp<Surface>& s, const sp<IBinder>& handle) {
+        s->mHostSurfaceControlHandle = handle;
+    }
+
+    static void setHostIGraphicBufferProducer(const sp<Surface>& s,
+                                              const sp<IGraphicBufferProducer>& producer) {
+        s->mHostIGraphicBufferProducer = producer;
+    }
+
+    sp<mock::GraphicBufferProducer> mMockProducer;
+    sp<gui::MockIBLASTBufferQueue> mMockHostBBQ;
+};
+
+TEST_F(SurfaceRemoteBBQTest, CreateSetsUpRemoteBBQ) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    ASSERT_NE(nullptr, surface);
+    ASSERT_NE(nullptr, getLocalBBQ(surface));
+    ASSERT_EQ(mMockHostBBQ, getHostBBQ(surface));
+}
+
+TEST_F(SurfaceRemoteBBQTest, ConnectSetsAsRemoteFor) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+
+    EXPECT_CALL(*mMockHostBBQ, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+}
+
+TEST_F(SurfaceRemoteBBQTest, DisconnectUnsetsRemoteBBQ) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+
+    EXPECT_CALL(*mMockHostBBQ, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+    surface->connect(NATIVE_WINDOW_API_CPU, nullptr);
+
+    EXPECT_CALL(*mMockHostBBQ, clearRemote(testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
+TEST_F(SurfaceRemoteBBQTest, CreateEvilTwinWithLocalBBQCrashes) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    ASSERT_NE(nullptr, getLocalBBQ(surface));
+
+    // Surface backed by BBQ should crash when createEvilTwin is called
+    ASSERT_DEATH(surface->createEvilTwin(),
+                 "createEvilTwin called on a Surface with a local BLASTBufferQueue");
+}
+
+TEST_F(SurfaceRemoteBBQTest, ViewSurfaceFromSurfaceWithLocalBBQ) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    sp<IBinder> mockControlHandle = sp<BBinder>::make();
+    setHostSurfaceControlHandle(surface, mockControlHandle);
+    setHostIGraphicBufferProducer(surface, mMockProducer);
+
+    view::Surface viewSurface = view::Surface::fromSurface(surface);
+    EXPECT_EQ(IInterface::asBinder(mMockProducer),
+              IInterface::asBinder(viewSurface.graphicBufferProducer));
+    EXPECT_EQ(mockControlHandle, viewSurface.surfaceControlHandle);
+}
+
+TEST_F(SurfaceRemoteBBQTest, ViewSurfaceParcelStandard) {
+    sp<IGraphicBufferProducer> producer;
+    sp<IGraphicBufferConsumer> consumer;
+    BufferQueue::createBufferQueue(&producer, &consumer);
+    sp<Surface> surface = sp<Surface>::make(producer);
+
+    view::Surface viewSurface = view::Surface::fromSurface(surface);
+    Parcel parcel;
+    viewSurface.writeToParcel(&parcel);
+    parcel.setDataPosition(0);
+
+    view::Surface parceledSurface;
+    parceledSurface.readFromParcel(&parcel);
+
+    EXPECT_EQ(IInterface::asBinder(producer),
+              IInterface::asBinder(parceledSurface.graphicBufferProducer));
+}
+
+TEST_F(SurfaceRemoteBBQTest, ViewSurfaceParcelWithBLASTBufferQueue) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    sp<IBinder> mockControlHandle = sp<BBinder>::make();
+    setHostSurfaceControlHandle(surface, mockControlHandle);
+    setHostIGraphicBufferProducer(surface, mMockProducer);
+
+    view::Surface viewSurface = view::Surface::fromSurface(surface);
+    Parcel parcel;
+    viewSurface.writeToParcel(&parcel);
+    parcel.setDataPosition(0);
+
+    view::Surface parceledSurface;
+    parceledSurface.readFromParcel(&parcel);
+
+    EXPECT_EQ(IInterface::asBinder(mMockProducer),
+              IInterface::asBinder(parceledSurface.graphicBufferProducer));
+    EXPECT_EQ(mockControlHandle, parceledSurface.surfaceControlHandle);
+}
+
+TEST_F(SurfaceTest, DequeueBufferRejectsDuplicateSlots) {
+    sp<mock::GraphicBufferProducer> mockProducer(new mock::GraphicBufferProducer);
+    sp<Surface> surface = new Surface(mockProducer);
+
+    EXPECT_CALL(*mockProducer, connect(testing::_, testing::_, testing::_, testing::_))
+            .WillOnce(testing::Invoke([](const sp<IProducerListener>&, int, bool,
+                                         IGraphicBufferProducer::QueueBufferOutput* output) {
+                output->width = 32;
+                output->height = 32;
+                output->nextFrameNumber = 1;
+                output->maxBufferCount = 4;
+                output->isSlotExpansionAllowed = true;
+                return NO_ERROR;
+            }));
+
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+
+    int slot1 = 5;
+    sp<Fence> fence1 = Fence::NO_FENCE;
+
+    EXPECT_CALL(*mockProducer,
+                dequeueBuffer(testing::_, testing::_, testing::_, testing::_, testing::_,
+                              testing::_, testing::_, testing::_))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<0>(slot1),
+                                     testing::SetArgPointee<1>(fence1),
+                                     testing::Return(
+                                             IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION)))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<0>(slot1),
+                                     testing::SetArgPointee<1>(fence1),
+                                     testing::Return(
+                                             IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION)));
+
+    sp<GraphicBuffer> gb1(new GraphicBuffer(32, 32, 1, 1));
+    EXPECT_CALL(*mockProducer, requestBuffer(slot1, testing::_))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<1>(gb1), testing::Return(NO_ERROR)));
+
+    sp<GraphicBuffer> buffer1 = nullptr;
+    sp<Fence> fence1_out = nullptr;
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer1, &fence1_out));
+    ASSERT_NE(nullptr, buffer1);
+
+    sp<GraphicBuffer> buffer2 = nullptr;
+    sp<Fence> fence2_out = nullptr;
+    ASSERT_EQ(FAILED_TRANSACTION, surface->dequeueBuffer(&buffer2, &fence2_out));
+}
+
+TEST_F(SurfaceTest, AttachBufferRejectsDuplicateSlots) {
+    sp<mock::GraphicBufferProducer> mockProducer(new mock::GraphicBufferProducer);
+    sp<Surface> surface = new Surface(mockProducer);
+
+    EXPECT_CALL(*mockProducer, connect(testing::_, testing::_, testing::_, testing::_))
+            .WillOnce(testing::Invoke([](const sp<IProducerListener>&, int, bool,
+                                         IGraphicBufferProducer::QueueBufferOutput* output) {
+                output->width = 32;
+                output->height = 32;
+                output->nextFrameNumber = 1;
+                output->maxBufferCount = 4;
+                output->isSlotExpansionAllowed = true;
+                return NO_ERROR;
+            }));
+
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+
+    int slot1 = 5;
+    sp<Fence> fence1 = Fence::NO_FENCE;
+    EXPECT_CALL(*mockProducer,
+                dequeueBuffer(testing::_, testing::_, testing::_, testing::_, testing::_,
+                              testing::_, testing::_, testing::_))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<0>(slot1),
+                                     testing::SetArgPointee<1>(fence1),
+                                     testing::Return(
+                                             IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION)));
+
+    sp<GraphicBuffer> gb1(new GraphicBuffer(32, 32, 1, 1));
+    EXPECT_CALL(*mockProducer, requestBuffer(slot1, testing::_))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<1>(gb1), testing::Return(NO_ERROR)));
+
+    sp<GraphicBuffer> buffer1 = nullptr;
+    sp<Fence> fence1_out = nullptr;
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer1, &fence1_out));
+
+    sp<GraphicBuffer> gb2(new GraphicBuffer(32, 32, 1, 1));
+    EXPECT_CALL(*mockProducer, attachBuffer(testing::_, testing::_))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<0>(slot1), testing::Return(NO_ERROR)));
+
+    EXPECT_CALL(*mockProducer, detachBuffer(slot1)).WillOnce(testing::Return(NO_ERROR));
+
+    ASSERT_EQ(FAILED_TRANSACTION, surface->attachBuffer(gb2));
 }
 
 } // namespace android

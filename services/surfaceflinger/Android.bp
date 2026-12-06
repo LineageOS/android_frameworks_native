@@ -34,6 +34,7 @@ cc_aconfig_library {
 cc_defaults {
     name: "surfaceflinger_defaults",
     defaults: [
+        // The zuma tonemap prebuilts are missing BTI.
         "no_bti",
     ],
     tidy: true,
@@ -171,12 +172,13 @@ cc_defaults {
         "libtonemap",
     ],
     header_libs: [
-        // TODO(b/445511672): clean up command-buffer versioning.
-        "android.hardware.graphics.composer3-command-buffer-V5",
+        "android.hardware.graphics.composer3-command-buffer-latest",
         "android.hardware.graphics.composer@2.1-command-buffer",
         "android.hardware.graphics.composer@2.2-command-buffer",
         "android.hardware.graphics.composer@2.3-command-buffer",
         "android.hardware.graphics.composer@2.4-command-buffer",
+        "frameworks-native-trace-packet-pbzero-cc-protos",
+        "frameworks-native-tracing-winscope-pbzero-cc-protos",
     ] + select(soong_config_variable("qtidisplay", "headers_namespace"), {
         any @ flag_val: ["//" + flag_val + ":display_intf_headers"],
         default: [],
@@ -239,6 +241,13 @@ cc_library_headers {
 }
 
 filegroup {
+    name: "libsurfaceflinger_dirtyscope_sources",
+    srcs: [
+        "Tracking/DirtyScope.cpp",
+    ],
+}
+
+filegroup {
     name: "libsurfaceflinger_backend_sources",
     srcs: [
         "DisplayHardware/AidlComposerHal.cpp",
@@ -273,10 +282,12 @@ filegroup {
         "BackgroundExecutor.cpp",
         "Client.cpp",
         "ClientCache.cpp",
+        "Display/DebugDisplayModeConstraints.cpp",
         "Display/DisplayIdentification.cpp",
         "Display/DisplayModeController.cpp",
         "Display/DisplaySnapshot.cpp",
         "DisplayDevice.cpp",
+        "DisplayEventListenerInvoker.cpp",
         "Effects/Daltonizer.cpp",
         "FpsReporter.cpp",
         "FrameTracer/FrameTracer.cpp",
@@ -294,7 +305,6 @@ filegroup {
         "FrontEnd/Caching/TexturePool.cpp",
         "HdrLayerInfoReporter.cpp",
         "HdrSdrRatioOverlay.cpp",
-        "RenderResourceCache.cpp",
         "Jank/JankTracker.cpp",
         "Layer.cpp",
         "LayerFE.cpp",
@@ -319,6 +329,7 @@ filegroup {
         "Scheduler/VsyncSchedule.cpp",
         "ScreenCaptureOutput.cpp",
         "ShaderRegistry.cpp",
+        "focus/FocusNavigator.cpp",
         "SurfaceFlinger.cpp",
         "SurfaceFlingerDefaultFactory.cpp",
         "Tracing/LayerDataSource.cpp",
@@ -327,6 +338,7 @@ filegroup {
         "Tracing/TransactionProtoParser.cpp",
         "Tracing/TransactionTracing.cpp",
         "Tracing/tools/LayerTraceGenerator.cpp",
+        "Tracking/DirtyScope.cpp",
         "TransactionCallbackInvoker.cpp",
         "TunnelModeEnabledReporter.cpp",
         "Utils/FenceUtils.cpp",

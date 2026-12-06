@@ -19,7 +19,6 @@
 #include <android-base/logging.h>
 #include <android/util/ProtoOutputStream.h>
 #include <android_hardware_flags.h>
-#include <com_android_frameworks_sensorservice_flags.h>
 #include <cutils/atomic.h>
 #include <frameworks/base/core/proto/android/service/sensor_service.proto.h>
 #include <hardware/sensors-base.h>
@@ -43,7 +42,6 @@
 
 using namespace android::hardware::sensors;
 using android::util::ProtoOutputStream;
-namespace sensorservice_flags = com::android::frameworks::sensorservice::flags;
 
 namespace android {
 // ---------------------------------------------------------------------------
@@ -168,9 +166,7 @@ void SensorDevice::reconnect() {
 
     mActivationCount.clear();
     mSensorList.clear();
-    if (sensorservice_flags::dynamic_sensor_hal_reconnect_handling()) {
-        mConnectedDynamicSensors.clear();
-    }
+    mConnectedDynamicSensors.clear();
 
     if (mHalWrapper->connect(this)) {
         initializeSensorList();
@@ -508,11 +504,10 @@ status_t SensorDevice::activateLocked(void* ident, int handle, int enabled) {
     } else {
         ALOGD_IF(DEBUG_CONNECTIONS, "disable index=%zd", info.batchParams.indexOfKey(ident));
 
-        // TODO(b/316958439): Remove these line after
-        // sensor_device_on_dynamic_sensor_disconnected is ramped up. Bounded
-        // here since this function is coupled with
-        // dynamic_sensors_hal_disconnect_dynamic_sensor flag. If a connected
-        // dynamic sensor is deactivated, remove it from the dictionary.
+        // TODO(b/316958439): Remove these lines after
+        // sensor_device_on_dynamic_sensor_disconnected is ramped up.
+        // If a connected dynamic sensor is deactivated, remove it from the
+        // dictionary.
         auto it = mConnectedDynamicSensors.find(handle);
         if (it != mConnectedDynamicSensors.end()) {
           mConnectedDynamicSensors.erase(it);
@@ -720,9 +715,6 @@ void SensorDevice::setUidStateForConnection(void* ident, SensorService::UidState
 }
 
 void SensorDevice::setFrozenStateForConnection(void* ident, bool frozen) {
-    if (!android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
-        return;
-    }
     Mutex::Autolock _l(mLock);
     setConnectionDisabledStatusLocked(ident, DisabledReason::DISABLED_REASON_PID_FROZEN, frozen);
 }

@@ -24,7 +24,7 @@ use crate::binder_impl::{
     BorrowedParcel, Deserialize, DeserializeArray, DeserializeOption, Serialize, SerializeArray,
     SerializeOption,
 };
-use crate::error::{status_result, Result, StatusCode};
+use crate::error::{Result, StatusCode, status_result};
 use crate::sys;
 #[cfg(feature = "std")]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};

@@ -174,10 +174,14 @@ static const VkLayerDeviceCreateInfo* GetLayerDeviceCreateInfo(
     return nullptr;
 }
 
+static const VkAllocationCallbacks* g_allocator = nullptr;
+
 extern "C" VK_LAYER_EXPORT VkResult VKAPI_CALL
 vkCreateInstance(const VkInstanceCreateInfo* pCreateInfo,
                  const VkAllocationCallbacks* pAllocator,
                  VkInstance* pInstance) {
+    g_allocator = pAllocator;
+
     const VkLayerInstanceCreateInfo* chainInfo =
         GetLayerInstanceCreateInfo(pCreateInfo);
     if (!chainInfo || !chainInfo->u.pLayerInfo ||
@@ -187,6 +191,11 @@ vkCreateInstance(const VkInstanceCreateInfo* pCreateInfo,
 
     g_nextGlobalGetInstanceProcAddr =
         chainInfo->u.pLayerInfo->pfnNextGetInstanceProcAddr;
+
+    // Advance the link info for the next layer
+    auto* layerInfo = const_cast<VkLayerInstanceLink*>(chainInfo->u.pLayerInfo);
+    layerInfo = layerInfo->pNext;
+    const_cast<VkLayerInstanceCreateInfo*>(chainInfo)->u.pLayerInfo = layerInfo;
 
     PFN_vkCreateInstance createFn = reinterpret_cast<PFN_vkCreateInstance>(
         g_nextGlobalGetInstanceProcAddr(nullptr, "vkCreateInstance"));
@@ -273,6 +282,20 @@ vkQueueSubmit(VkQueue queue,
 
 extern "C" VK_LAYER_EXPORT PFN_vkVoidFunction VKAPI_CALL
 vkGetInstanceProcAddr(VkInstance instance, const char* pName) {
+    // If the test functions are called, simulate a downstream driver/layer
+    // needing to allocate memory during the Vulkan call. This will trigger the
+    // application's pfnAllocation callback.
+    if (std::strcmp(pName, "vkTriggerAllocationT1") == 0 ||
+        std::strcmp(pName, "vkTriggerAllocationT2") == 0) {
+        if (g_allocator && g_allocator->pfnAllocation) {
+            void* mem =
+                g_allocator->pfnAllocation(g_allocator->pUserData, 1, 1,
+                                           VK_SYSTEM_ALLOCATION_SCOPE_COMMAND);
+            if (mem && g_allocator->pfnFree)
+                g_allocator->pfnFree(g_allocator->pUserData, mem);
+        }
+    }
+
     if (std::strcmp(pName, "vkCreateInstance") == 0) {
         return reinterpret_cast<PFN_vkVoidFunction>(vkCreateInstance);
     }

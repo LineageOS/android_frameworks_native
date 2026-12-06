@@ -1,7 +1,7 @@
 #include <android/gui/BnWindowInfosListener.h>
+#include <android/gui/WindowInfosUpdate.h>
 #include <gtest/gtest.h>
 #include <gui/SurfaceComposerClient.h>
-#include <gui/WindowInfosUpdate.h>
 #include <condition_variable>
 
 #include "BackgroundExecutor.h"
@@ -38,6 +38,12 @@ public:
 private:
     WindowInfosUpdateConsumer mConsumer;
 };
+
+gui::WindowInfosUpdate makeUpdate(int64_t vsyncId) {
+    gui::WindowInfosUpdate update;
+    update.vsyncId = vsyncId;
+    return update;
+}
 
 // Test that WindowInfosListenerInvoker#windowInfosChanged calls a single window infos listener.
 TEST_F(WindowInfosListenerInvokerTest, callsSingleListener) {
@@ -120,10 +126,8 @@ TEST_F(WindowInfosListenerInvokerTest, delaysUnackedCall) {
                                      &listenerInfo);
 
     BackgroundExecutor::getInstance().sendCallbacks({[&]() {
-        mInvoker->windowInfosChanged(gui::WindowInfosUpdate{{}, {}, /* vsyncId= */ 0, 0}, {},
-                                     false);
-        mInvoker->windowInfosChanged(gui::WindowInfosUpdate{{}, {}, /* vsyncId= */ 1, 0}, {},
-                                     false);
+        mInvoker->windowInfosChanged(makeUpdate(/* vsyncId= */ 0), {}, false);
+        mInvoker->windowInfosChanged(makeUpdate(/* vsyncId= */ 1), {}, false);
     }});
 
     {
@@ -163,9 +167,8 @@ TEST_F(WindowInfosListenerInvokerTest, sendsForcedMessage) {
                                      &listenerInfo);
 
     BackgroundExecutor::getInstance().sendCallbacks({[&]() {
-        mInvoker->windowInfosChanged(gui::WindowInfosUpdate{{}, {}, /* vsyncId= */ 0, 0}, {},
-                                     false);
-        mInvoker->windowInfosChanged(gui::WindowInfosUpdate{{}, {}, /* vsyncId= */ 1, 0}, {}, true);
+        mInvoker->windowInfosChanged(makeUpdate(/* vsyncId= */ 0), {}, false);
+        mInvoker->windowInfosChanged(makeUpdate(/* vsyncId= */ 1), {}, true);
     }});
 
     {
@@ -193,9 +196,9 @@ TEST_F(WindowInfosListenerInvokerTest, skipsDelayedMessage) {
                                      &listenerInfo);
 
     BackgroundExecutor::getInstance().sendCallbacks({[&]() {
-        mInvoker->windowInfosChanged({{}, {}, /* vsyncId= */ 1, 0}, {}, false);
-        mInvoker->windowInfosChanged({{}, {}, /* vsyncId= */ 2, 0}, {}, false);
-        mInvoker->windowInfosChanged({{}, {}, /* vsyncId= */ 3, 0}, {}, false);
+        mInvoker->windowInfosChanged(makeUpdate(/* vsyncId= */ 1), {}, false);
+        mInvoker->windowInfosChanged(makeUpdate(/* vsyncId= */ 2), {}, false);
+        mInvoker->windowInfosChanged(makeUpdate(/* vsyncId= */ 3), {}, false);
     }});
 
     {

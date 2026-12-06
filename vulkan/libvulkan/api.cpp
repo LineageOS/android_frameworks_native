@@ -45,6 +45,10 @@
 #include "driver.h"
 #include "layers_extensions.h"
 
+#include <DiscoveredLayerLibraries.h>
+#include <EnabledLayers.h>
+#include <IdentifiedLayers.h>
+#include <LayerEnvironment.h>
 #include <com_android_graphics_libvulkan_flags.h>
 
 using namespace com::android::graphics::libvulkan;
@@ -94,13 +98,21 @@ class OverrideLayerNames {
         if (arr.result != VK_SUCCESS)
             return arr.result;
 
-        // No need to override when there are no implicit layers nor OPLs
+        // Get the count of how many layers to load, and exit if count is 0
         uint32_t oemAndPlatformLayerCount = GetOemAndPlatformLayerCount();
-        uint32_t layersToAdd = arr.count + oemAndPlatformLayerCount;
+        // There are counts of 3 different types of layers that get combined
+        // into layersToAdd:
+        //
+        // - arr.count is the number of implicit layers
+        // - count is the number of explicit layers
+        // - oemAndPlatformLayerCount is the number of OPLs
+        //
+        // A future, refactored version of the layer code will make this simpler
+        uint32_t layersToAdd = arr.count + count + oemAndPlatformLayerCount;
         if (!layersToAdd)
             return VK_SUCCESS;
 
-        // Allocate memory for implicit layer names
+        // Allocate memory for all of the layer names
         names_ = AllocateNameArray(layersToAdd + count);
         if (!names_)
             return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -123,7 +135,8 @@ class OverrideLayerNames {
 
         // Add platform and OEM layer names
         uint32_t oplStartIdx = GetEnumeratedLayerCount();
-        for (uint32_t i = oplStartIdx; i < oemAndPlatformLayerCount; i++) {
+        for (uint32_t i = oplStartIdx, j = 0; j < oemAndPlatformLayerCount;
+             i++, j++) {
             names_[name_count_++] = GetLayerProperties(GetLayer(i)).layerName;
         }
 
@@ -156,9 +169,12 @@ class OverrideLayerNames {
         if (!is_instance_)
             return;
 
+        // Get the list of per-application "debug" (a.k.a. implicit) layers that
+        // apply to this application
         GetLayersFromSettings();
 
-        // If no layers specified via Settings, check legacy properties
+        // If no per-application debug layers are specified, get the legacy
+        // lists of global "debug" (a.k.a. implicit) layers and prioritize them
         if (implicit_layers_.count <= 0) {
             ParseDebugVulkanLayers();
             ParseDebugVulkanLayer();
@@ -185,6 +201,8 @@ class OverrideLayerNames {
         }
     }
 
+    // Read and parse the documented legacy list of global "debug"
+    // (a.k.a. implicit) layers (i.e. "debug.vulkan.layers")
     void ParseDebugVulkanLayers() {
         // debug.vulkan.layers specifies colon-separated layer names
         char prop[PROPERTY_VALUE_MAX];
@@ -208,6 +226,8 @@ class OverrideLayerNames {
             AddImplicitLayer(prio, p, strlen(p));
     }
 
+    // Read and parse the UNDOCUMENTED legacy lists of prioritized global
+    // "debug" (a.k.a. implicit) layers (i.e. "debug.vulkan.layer.<priority>")
     void ParseDebugVulkanLayer() {
         // Checks for consecutive debug.vulkan.layer.<priority> system
         // properties after always checking an initial fixed range.
@@ -244,6 +264,17 @@ class OverrideLayerNames {
     }
 
     void AddImplicitLayer(int priority, const char* name, size_t len) {
+        // Ensure that the layer name was previously found by DiscoverLayers.
+        // Otherwise, vkCreateInstance will fail when it goes to use the layer.
+        std::string layerName(name, len);
+        if (nullptr == FindLayer(layerName.c_str())) {
+            ALOGE(
+                "Skipping the debug layer named \"%s\" because "
+                "it was not found in a known layer library.",
+                layerName.c_str());
+            return;
+        }
+
         if (!GrowImplicitLayerArray(1, 0))
             return;
 
@@ -428,17 +459,438 @@ class OverrideExtensionNames {
     bool install_debug_callback_;
 };
 
+// Forward declarations for helpers
+template <typename ChainType>
+VkResult CreateInstanceHelper(const VkInstanceCreateInfo* create_info,
+                              const VkAllocationCallbacks* allocator,
+                              VkInstance* instance_out);
+
+template <typename ChainType>
+VkResult CreateDeviceHelper(VkPhysicalDevice physical_dev,
+                            const VkDeviceCreateInfo* create_info,
+                            const VkAllocationCallbacks* allocator,
+                            VkDevice* dev_out);
+
+template <typename ChainType>
+void DestroyInstanceHelper(VkInstance instance,
+                           const VkAllocationCallbacks* allocator);
+
 // vkCreateInstance and vkCreateDevice helpers with support for layer
 // chaining.
-class LayerChain {
+template <typename ActiveLayerType, typename DerivedType>
+class LayerChainBase {
    public:
-    struct ActiveLayer {
-        LayerRef ref;
-        union {
-            VkLayerInstanceLink instance_link;
-            VkLayerDeviceLink device_link;
-        };
+    VkResult Create(const VkInstanceCreateInfo* create_info,
+                    const VkAllocationCallbacks* allocator,
+                    VkInstance* instance_out) {
+        VkResult result =
+            ValidateExtensions(create_info->ppEnabledExtensionNames,
+                               create_info->enabledExtensionCount);
+        if (result != VK_SUCCESS)
+            return result;
+
+        // call down the chain
+        PFN_vkCreateInstance create_instance =
+            reinterpret_cast<PFN_vkCreateInstance>(
+                get_instance_proc_addr_(VK_NULL_HANDLE, "vkCreateInstance"));
+        VkInstance instance;
+        result = create_instance(create_info, allocator, &instance);
+        if (result != VK_SUCCESS)
+            return result;
+
+        // initialize DeviceData
+        InstanceData& data = GetData(instance);
+
+        if (!InitDispatchTable(instance, get_instance_proc_addr_,
+                               enabled_extensions_)) {
+            if (data.dispatch.DestroyInstance)
+                data.dispatch.DestroyInstance(instance, allocator);
+
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+
+        // install debug report callback
+        if (override_extensions_.InstallDebugCallback()) {
+            PFN_vkCreateDebugReportCallbackEXT create_debug_report_callback =
+                reinterpret_cast<PFN_vkCreateDebugReportCallbackEXT>(
+                    get_instance_proc_addr_(instance,
+                                            "vkCreateDebugReportCallbackEXT"));
+            data.destroy_debug_callback =
+                reinterpret_cast<PFN_vkDestroyDebugReportCallbackEXT>(
+                    get_instance_proc_addr_(instance,
+                                            "vkDestroyDebugReportCallbackEXT"));
+            if (!create_debug_report_callback || !data.destroy_debug_callback) {
+                ALOGE("Broken VK_EXT_debug_report support");
+                data.dispatch.DestroyInstance(instance, allocator);
+                return VK_ERROR_INITIALIZATION_FAILED;
+            }
+
+            VkDebugReportCallbackCreateInfoEXT debug_callback_info = {};
+            debug_callback_info.sType =
+                VK_STRUCTURE_TYPE_DEBUG_REPORT_CREATE_INFO_EXT;
+            debug_callback_info.flags =
+                VK_DEBUG_REPORT_ERROR_BIT_EXT | VK_DEBUG_REPORT_WARNING_BIT_EXT;
+            debug_callback_info.pfnCallback = DebugReportCallback;
+
+            VkDebugReportCallbackEXT debug_callback;
+            result = create_debug_report_callback(
+                instance, &debug_callback_info, nullptr, &debug_callback);
+            if (result != VK_SUCCESS) {
+                ALOGE("Failed to install debug report callback");
+                data.dispatch.DestroyInstance(instance, allocator);
+                return VK_ERROR_INITIALIZATION_FAILED;
+            }
+
+            data.debug_callback = debug_callback;
+
+            ALOGI("Installed debug report callback");
+        }
+
+        StealLayers(data);
+
+        *instance_out = instance;
+
+        return VK_SUCCESS;
+    }
+
+    VkResult Create(VkPhysicalDevice physical_dev,
+                    const VkDeviceCreateInfo* create_info,
+                    const VkAllocationCallbacks* allocator,
+                    VkDevice* dev_out) {
+        VkResult result = ValidateExtensions(
+            physical_dev, create_info->ppEnabledExtensionNames,
+            create_info->enabledExtensionCount);
+        if (result != VK_SUCCESS)
+            return result;
+
+        // call down the chain
+        PFN_vkCreateDevice create_device =
+            GetData(physical_dev).dispatch.CreateDevice;
+        VkDevice dev;
+        result = create_device(physical_dev, create_info, allocator, &dev);
+        if (result != VK_SUCCESS)
+            return result;
+
+        // initialize DeviceData
+        DeviceData& data = GetData(dev);
+
+        if (!InitDispatchTable(dev, get_device_proc_addr_,
+                               enabled_extensions_)) {
+            if (data.dispatch.DestroyDevice)
+                data.dispatch.DestroyDevice(dev, allocator);
+
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+
+        // no StealLayers so that active layers are destroyed with this
+        // LayerChain
+        *dev_out = dev;
+
+        return VK_SUCCESS;
+    }
+
+    VkResult ValidateExtensions(const char* const* extension_names,
+                                uint32_t extension_count) {
+        if (!extension_count)
+            return VK_SUCCESS;
+
+        // query driver instance extensions
+        uint32_t count;
+        VkResult result =
+            EnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+        if (result == VK_SUCCESS && count) {
+            driver_extensions_ = AllocateDriverExtensionArray(count);
+            result = (driver_extensions_)
+                         ? EnumerateInstanceExtensionProperties(
+                               nullptr, &count, driver_extensions_)
+                         : VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        if (result != VK_SUCCESS)
+            return result;
+
+        driver_extension_count_ = count;
+
+        for (uint32_t i = 0; i < extension_count; i++) {
+            const char* name = extension_names[i];
+            if (!static_cast<const DerivedType*>(this)->IsLayerExtension(
+                    name) &&
+                !IsDriverExtension(name)) {
+                logger_.Err(VK_NULL_HANDLE,
+                            "Failed to enable missing instance extension %s",
+                            name);
+                return VK_ERROR_EXTENSION_NOT_PRESENT;
+            }
+
+            auto ext_bit = driver::GetProcHookExtension(name);
+            if (ext_bit != driver::ProcHook::EXTENSION_UNKNOWN)
+                enabled_extensions_.set(ext_bit);
+        }
+
+        return VK_SUCCESS;
+    }
+
+    VkResult ValidateExtensions(VkPhysicalDevice physical_dev,
+                                const char* const* extension_names,
+                                uint32_t extension_count) {
+        if (!extension_count)
+            return VK_SUCCESS;
+
+        // query driver device extensions
+        uint32_t count;
+        VkResult result = EnumerateDeviceExtensionProperties(
+            physical_dev, nullptr, &count, nullptr);
+        if (result == VK_SUCCESS && count) {
+            // Work-around a race condition during Android start-up, that can
+            // result in the second call to EnumerateDeviceExtensionProperties
+            // having another extension.  That causes the second call to return
+            // VK_INCOMPLETE.  A work-around is to add 1 to "count" and ask for
+            // one more extension property.  See: http://anglebug.com/6715 and
+            // internal-to-Google b/206733351.
+            count++;
+            driver_extensions_ = AllocateDriverExtensionArray(count);
+            result = (driver_extensions_) ? EnumerateDeviceExtensionProperties(
+                                                physical_dev, nullptr, &count,
+                                                driver_extensions_)
+                                          : VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        if (result != VK_SUCCESS)
+            return result;
+
+        driver_extension_count_ = count;
+
+        for (uint32_t i = 0; i < extension_count; i++) {
+            const char* name = extension_names[i];
+            if (!static_cast<const DerivedType*>(this)->IsLayerExtension(
+                    name) &&
+                !IsDriverExtension(name)) {
+                logger_.Err(physical_dev,
+                            "Failed to enable missing device extension %s",
+                            name);
+                return VK_ERROR_EXTENSION_NOT_PRESENT;
+            }
+
+            auto ext_bit = driver::GetProcHookExtension(name);
+            if (ext_bit != driver::ProcHook::EXTENSION_UNKNOWN)
+                enabled_extensions_.set(ext_bit);
+        }
+
+        return VK_SUCCESS;
+    }
+
+    VkExtensionProperties* AllocateDriverExtensionArray(uint32_t count) const {
+        return reinterpret_cast<VkExtensionProperties*>(
+            allocator_.pfnAllocation(allocator_.pUserData,
+                                     sizeof(VkExtensionProperties) * count,
+                                     alignof(VkExtensionProperties),
+                                     VK_SYSTEM_ALLOCATION_SCOPE_COMMAND));
+    }
+
+    bool IsDriverExtension(const char* name) const {
+        for (uint32_t i = 0; i < driver_extension_count_; i++) {
+            if (strcmp(driver_extensions_[i].extensionName, name) == 0)
+                return true;
+        }
+        return false;
+    }
+
+    template <typename DataType>
+    void StealLayers(DataType& data) {
+        data.layers = layers_;
+        data.layer_count = layer_count_;
+        layers_ = nullptr;
+        layer_count_ = 0;
+    }
+
+    bool Empty() const {
+        return (!layer_count_ && !override_extensions_.Count());
+    }
+
+    static VKAPI_ATTR VkResult SetInstanceLoaderData(VkInstance instance,
+                                                     void* object) {
+        return driver::SetData(reinterpret_cast<VkInstance>(object),
+                               driver::GetData(instance))
+                   ? VK_SUCCESS
+                   : VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+    static VKAPI_ATTR VkResult SetDeviceLoaderData(VkDevice device,
+                                                   void* object) {
+        return driver::SetData(reinterpret_cast<VkDevice>(object),
+                               driver::GetData(device))
+                   ? VK_SUCCESS
+                   : VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+    static VKAPI_ATTR VkBool32
+    DebugReportCallback(VkDebugReportFlagsEXT flags,
+                        VkDebugReportObjectTypeEXT obj_type,
+                        uint64_t obj,
+                        size_t location,
+                        int32_t msg_code,
+                        const char* layer_prefix,
+                        const char* msg,
+                        void* user_data) {
+        int prio;
+
+        if (flags & VK_DEBUG_REPORT_ERROR_BIT_EXT)
+            prio = ANDROID_LOG_ERROR;
+        else if (flags & (VK_DEBUG_REPORT_WARNING_BIT_EXT |
+                          VK_DEBUG_REPORT_PERFORMANCE_WARNING_BIT_EXT))
+            prio = ANDROID_LOG_WARN;
+        else if (flags & VK_DEBUG_REPORT_INFORMATION_BIT_EXT)
+            prio = ANDROID_LOG_INFO;
+        else if (flags & VK_DEBUG_REPORT_DEBUG_BIT_EXT)
+            prio = ANDROID_LOG_DEBUG;
+        else
+            prio = ANDROID_LOG_UNKNOWN;
+
+        LOG_PRI(prio, LOG_TAG, "[%s] Code %d : %s", layer_prefix, msg_code,
+                msg);
+
+        (void)obj_type;
+        (void)obj;
+        (void)location;
+        (void)user_data;
+
+        return false;
+    }
+
+   protected:
+    LayerChainBase(bool is_instance,
+                   const driver::DebugReportLogger& logger,
+                   const VkAllocationCallbacks& allocator)
+        : is_instance_(is_instance),
+          logger_(logger),
+          allocator_(allocator),
+          override_extensions_(is_instance, allocator),
+          layers_(nullptr),
+          layer_count_(0),
+          get_instance_proc_addr_(nullptr),
+          get_device_proc_addr_(nullptr),
+          driver_extensions_(nullptr),
+          driver_extension_count_(0) {}
+
+    ActiveLayerType* AllocateLayerArray(uint32_t count) const {
+        VkSystemAllocationScope scope =
+            (is_instance_) ? VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE
+                           : VK_SYSTEM_ALLOCATION_SCOPE_COMMAND;
+
+        return reinterpret_cast<ActiveLayerType*>(allocator_.pfnAllocation(
+            allocator_.pUserData, sizeof(ActiveLayerType) * count,
+            alignof(ActiveLayerType), scope));
+    }
+
+    const bool is_instance_;
+    const driver::DebugReportLogger& logger_;
+    const VkAllocationCallbacks& allocator_;
+
+    OverrideExtensionNames override_extensions_;
+
+    ActiveLayerType* layers_;
+    uint32_t layer_count_;
+
+    PFN_vkGetInstanceProcAddr get_instance_proc_addr_;
+    PFN_vkGetDeviceProcAddr get_device_proc_addr_;
+
+    union {
+        VkLayerInstanceCreateInfo instance_chain_info_[2];
+        VkLayerDeviceCreateInfo device_chain_info_[2];
     };
+
+    VkExtensionProperties* driver_extensions_;
+    uint32_t driver_extension_count_;
+    std::bitset<driver::ProcHook::EXTENSION_COUNT> enabled_extensions_;
+};
+
+template <typename ChainType>
+VkResult CreateInstanceHelper(const VkInstanceCreateInfo* create_info,
+                              const VkAllocationCallbacks* allocator,
+                              VkInstance* instance_out) {
+    const driver::DebugReportLogger logger(*create_info);
+    ChainType chain(true, logger,
+                    (allocator) ? *allocator : driver::GetDefaultAllocator());
+
+    VkResult result = chain.ActivateLayers(create_info->ppEnabledLayerNames,
+                                           create_info->enabledLayerCount,
+                                           create_info->ppEnabledExtensionNames,
+                                           create_info->enabledExtensionCount);
+    if (result != VK_SUCCESS)
+        return result;
+
+    VkInstanceCreateInfo local_create_info;
+    if (!chain.Empty()) {
+        local_create_info = *create_info;
+        chain.ModifyCreateInfo(local_create_info);
+        create_info = &local_create_info;
+    }
+
+    return chain.Create(create_info, allocator, instance_out);
+}
+
+template <typename ChainType>
+VkResult CreateDeviceHelper(VkPhysicalDevice physical_dev,
+                            const VkDeviceCreateInfo* create_info,
+                            const VkAllocationCallbacks* allocator,
+                            VkDevice* dev_out) {
+    const driver::DebugReportLogger logger = driver::Logger(physical_dev);
+    ChainType chain(
+        false, logger,
+        (allocator) ? *allocator : driver::GetData(physical_dev).allocator);
+
+    VkResult result = chain.ActivateLayers(
+        physical_dev, create_info->ppEnabledLayerNames,
+        create_info->enabledLayerCount, create_info->ppEnabledExtensionNames,
+        create_info->enabledExtensionCount);
+    if (result != VK_SUCCESS)
+        return result;
+
+    VkDeviceCreateInfo local_create_info;
+    if (!chain.Empty()) {
+        local_create_info = *create_info;
+        chain.ModifyCreateInfo(local_create_info);
+        create_info = &local_create_info;
+    }
+
+    return chain.Create(physical_dev, create_info, allocator, dev_out);
+}
+
+template <typename ChainType>
+void DestroyInstanceHelper(VkInstance instance,
+                           const VkAllocationCallbacks* allocator) {
+    InstanceData& data = GetData(instance);
+
+    if (data.debug_callback != VK_NULL_HANDLE)
+        data.destroy_debug_callback(instance, data.debug_callback, allocator);
+
+    typename ChainType::ActiveLayer* layers =
+        reinterpret_cast<typename ChainType::ActiveLayer*>(data.layers);
+    uint32_t layer_count = data.layer_count;
+
+    VkAllocationCallbacks local_allocator;
+    if (!allocator)
+        local_allocator = driver::GetData(instance).allocator;
+
+    data.dispatch.DestroyInstance(instance, allocator);
+
+    ChainType::DestroyLayers(layers, layer_count,
+                             (allocator) ? *allocator : local_allocator);
+}
+
+// vkCreateInstance and vkCreateDevice helpers with support for layer
+// chaining.
+struct LayerChainActiveLayer {
+    LayerRef ref;
+    union {
+        VkLayerInstanceLink instance_link;
+        VkLayerDeviceLink device_link;
+    };
+};
+
+class LayerChain : public LayerChainBase<LayerChainActiveLayer, LayerChain> {
+    using Base = LayerChainBase<LayerChainActiveLayer, LayerChain>;
+
+   public:
+    using ActiveLayer = LayerChainActiveLayer;
 
     static VkResult CreateInstance(const VkInstanceCreateInfo* create_info,
                                    const VkAllocationCallbacks* allocator,
@@ -458,11 +910,94 @@ class LayerChain {
     static const ActiveLayer* GetActiveLayers(VkPhysicalDevice physical_dev,
                                               uint32_t& count);
 
+    VkResult ActivateLayers(const char* const* layer_names,
+                            uint32_t layer_count,
+                            const char* const* extension_names,
+                            uint32_t extension_count);
+    VkResult ActivateLayers(VkPhysicalDevice physical_dev,
+                            const char* const* layer_names,
+                            uint32_t layer_count,
+                            const char* const* extension_names,
+                            uint32_t extension_count);
+    bool IsLayerExtension(const char* name) const;
+    void ModifyCreateInfo(VkInstanceCreateInfo& info);
+    void ModifyCreateInfo(VkDeviceCreateInfo& info);
+    static void DestroyLayers(ActiveLayer* layers,
+                              uint32_t count,
+                              const VkAllocationCallbacks& allocator);
+
    private:
+    friend class LayerChainBase<ActiveLayer, LayerChain>;
+    friend VkResult CreateInstanceHelper<LayerChain>(
+        const VkInstanceCreateInfo*,
+        const VkAllocationCallbacks*,
+        VkInstance*);
+    friend VkResult CreateDeviceHelper<LayerChain>(VkPhysicalDevice,
+                                                   const VkDeviceCreateInfo*,
+                                                   const VkAllocationCallbacks*,
+                                                   VkDevice*);
+    friend void DestroyInstanceHelper<LayerChain>(VkInstance,
+                                                  const VkAllocationCallbacks*);
+
+    // Bring in base members to resolve dependent name lookup
+    using Base::AllocateLayerArray;
+    using Base::allocator_;
+    using Base::driver_extension_count_;
+    using Base::driver_extensions_;
+    using Base::enabled_extensions_;
+    using Base::get_device_proc_addr_;
+    using Base::get_instance_proc_addr_;
+    using Base::is_instance_;
+    using Base::layer_count_;
+    using Base::layers_;
+    using Base::logger_;
+    using Base::override_extensions_;
+
     LayerChain(bool is_instance,
                const driver::DebugReportLogger& logger,
                const VkAllocationCallbacks& allocator);
     ~LayerChain();
+
+    VkResult LoadLayer(ActiveLayer& layer, const char* name);
+    void SetupLayerLinks();
+
+    OverrideLayerNames override_layers_;
+};
+
+struct NextGenLayerChainActiveLayer {
+    std::shared_ptr<vulkan::layers::DynamicLibrary> library;
+    const vulkan::layers::IdentifiedLayer* layer;
+    union {
+        VkLayerInstanceLink instance_link;
+        VkLayerDeviceLink device_link;
+    };
+};
+
+class NextGenLayerChain
+    : public LayerChainBase<NextGenLayerChainActiveLayer, NextGenLayerChain> {
+    using Base =
+        LayerChainBase<NextGenLayerChainActiveLayer, NextGenLayerChain>;
+
+   public:
+    using ActiveLayer = NextGenLayerChainActiveLayer;
+
+    static VkResult CreateInstance(const VkInstanceCreateInfo* create_info,
+                                   const VkAllocationCallbacks* allocator,
+                                   VkInstance* instance_out);
+
+    static VkResult CreateDevice(VkPhysicalDevice physical_dev,
+                                 const VkDeviceCreateInfo* create_info,
+                                 const VkAllocationCallbacks* allocator,
+                                 VkDevice* dev_out);
+
+    static void DestroyInstance(VkInstance instance,
+                                const VkAllocationCallbacks* allocator);
+
+    static void DestroyDevice(VkDevice dev,
+                              const VkAllocationCallbacks* allocator);
+
+    static const ActiveLayer* GetActiveLayers(VkPhysicalDevice physical_dev,
+                                              uint32_t& count);
 
     VkResult ActivateLayers(const char* const* layer_names,
                             uint32_t layer_count,
@@ -473,91 +1008,58 @@ class LayerChain {
                             uint32_t layer_count,
                             const char* const* extension_names,
                             uint32_t extension_count);
-    ActiveLayer* AllocateLayerArray(uint32_t count) const;
-    VkResult LoadLayer(ActiveLayer& layer, const char* name);
-    void SetupLayerLinks();
-
-    bool Empty() const;
+    bool IsLayerExtension(const char* name) const;
     void ModifyCreateInfo(VkInstanceCreateInfo& info);
     void ModifyCreateInfo(VkDeviceCreateInfo& info);
-
-    VkResult Create(const VkInstanceCreateInfo* create_info,
-                    const VkAllocationCallbacks* allocator,
-                    VkInstance* instance_out);
-
-    VkResult Create(VkPhysicalDevice physical_dev,
-                    const VkDeviceCreateInfo* create_info,
-                    const VkAllocationCallbacks* allocator,
-                    VkDevice* dev_out);
-
-    VkResult ValidateExtensions(const char* const* extension_names,
-                                uint32_t extension_count);
-    VkResult ValidateExtensions(VkPhysicalDevice physical_dev,
-                                const char* const* extension_names,
-                                uint32_t extension_count);
-    VkExtensionProperties* AllocateDriverExtensionArray(uint32_t count) const;
-    bool IsLayerExtension(const char* name) const;
-    bool IsDriverExtension(const char* name) const;
-
-    template <typename DataType>
-    void StealLayers(DataType& data);
-
     static void DestroyLayers(ActiveLayer* layers,
                               uint32_t count,
                               const VkAllocationCallbacks& allocator);
 
-    static VKAPI_ATTR VkResult SetInstanceLoaderData(VkInstance instance,
-                                                     void* object);
-    static VKAPI_ATTR VkResult SetDeviceLoaderData(VkDevice device,
-                                                   void* object);
+   private:
+    friend class LayerChainBase<ActiveLayer, NextGenLayerChain>;
+    friend VkResult CreateInstanceHelper<NextGenLayerChain>(
+        const VkInstanceCreateInfo*,
+        const VkAllocationCallbacks*,
+        VkInstance*);
+    friend VkResult CreateDeviceHelper<NextGenLayerChain>(
+        VkPhysicalDevice,
+        const VkDeviceCreateInfo*,
+        const VkAllocationCallbacks*,
+        VkDevice*);
+    friend void DestroyInstanceHelper<NextGenLayerChain>(
+        VkInstance,
+        const VkAllocationCallbacks*);
 
-    static VKAPI_ATTR VkBool32
-    DebugReportCallback(VkDebugReportFlagsEXT flags,
-                        VkDebugReportObjectTypeEXT obj_type,
-                        uint64_t obj,
-                        size_t location,
-                        int32_t msg_code,
-                        const char* layer_prefix,
-                        const char* msg,
-                        void* user_data);
+    // Bring in base members to resolve dependent name lookup
+    using Base::AllocateLayerArray;
+    using Base::allocator_;
+    using Base::driver_extension_count_;
+    using Base::driver_extensions_;
+    using Base::enabled_extensions_;
+    using Base::get_device_proc_addr_;
+    using Base::get_instance_proc_addr_;
+    using Base::is_instance_;
+    using Base::layer_count_;
+    using Base::layers_;
+    using Base::logger_;
+    using Base::override_extensions_;
 
-    const bool is_instance_;
-    const driver::DebugReportLogger& logger_;
-    const VkAllocationCallbacks& allocator_;
+    NextGenLayerChain(bool is_instance,
+                      const driver::DebugReportLogger& logger,
+                      const VkAllocationCallbacks& allocator);
+    ~NextGenLayerChain();
 
-    OverrideLayerNames override_layers_;
-    OverrideExtensionNames override_extensions_;
+    void SetupLayerLinks();
 
-    ActiveLayer* layers_;
-    uint32_t layer_count_;
-
-    PFN_vkGetInstanceProcAddr get_instance_proc_addr_;
-    PFN_vkGetDeviceProcAddr get_device_proc_addr_;
-
-    union {
-        VkLayerInstanceCreateInfo instance_chain_info_[2];
-        VkLayerDeviceCreateInfo device_chain_info_[2];
-    };
-
-    VkExtensionProperties* driver_extensions_;
-    uint32_t driver_extension_count_;
-    std::bitset<driver::ProcHook::EXTENSION_COUNT> enabled_extensions_;
+    const char** enabled_layer_names_;
+    uint32_t enabled_layer_count_;
 };
 
 LayerChain::LayerChain(bool is_instance,
                        const driver::DebugReportLogger& logger,
                        const VkAllocationCallbacks& allocator)
-    : is_instance_(is_instance),
-      logger_(logger),
-      allocator_(allocator),
-      override_layers_(is_instance, allocator),
-      override_extensions_(is_instance, allocator),
-      layers_(nullptr),
-      layer_count_(0),
-      get_instance_proc_addr_(nullptr),
-      get_device_proc_addr_(nullptr),
-      driver_extensions_(nullptr),
-      driver_extension_count_(0) {
+    : Base(is_instance, logger, allocator),
+      override_layers_(is_instance, allocator) {
     // advertise the loader supported core Vulkan API version at vulkan::api
     for (uint32_t i = driver::ProcHook::EXTENSION_CORE_1_0;
          i != driver::ProcHook::EXTENSION_COUNT; ++i) {
@@ -570,7 +1072,7 @@ LayerChain::~LayerChain() {
     DestroyLayers(layers_, layer_count_, allocator_);
 }
 
-/* Activate desired layers  early in
+/* Activate desired layers early in
  * vkCreateInstance, activate the desired layers.  Early in vkCreateInstance,
  * activate the desired layers.  Early in vkCreateInstance, activate the desired
  * layers.  Early in vkCreateInstance, activate the desired layers.
@@ -618,6 +1120,7 @@ VkResult LayerChain::ActivateLayers(const char* const* layer_names,
     return VK_SUCCESS;
 }
 
+// Activating the layer chain for vkCreateDevice
 VkResult LayerChain::ActivateLayers(VkPhysicalDevice physical_dev,
                                     const char* const* layer_names,
                                     uint32_t layer_count,
@@ -627,6 +1130,11 @@ VkResult LayerChain::ActivateLayers(VkPhysicalDevice physical_dev,
     const ActiveLayer* instance_layers =
         GetActiveLayers(physical_dev, instance_layer_count);
 
+    // TODO (b/511198144): Remove the following code, as the Vulkan
+    // specification says that we should ignore the layer array/count.  The
+    // validation layers should issue a warning/error, but the loader is
+    // supposed to ignore the values.
+    //
     // log a message if the application device layer array is not empty nor an
     // exact match of the instance layer array.
     if (layer_count) {
@@ -661,6 +1169,8 @@ VkResult LayerChain::ActivateLayers(VkPhysicalDevice physical_dev,
         return VK_SUCCESS;
     }
 
+    // TODO (b/511198144): Determine whether to modify/remove the following
+    // code.
     layers_ = AllocateLayerArray(instance_layer_count);
     if (!layers_)
         return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -669,6 +1179,8 @@ VkResult LayerChain::ActivateLayers(VkPhysicalDevice physical_dev,
         const Layer& l = *instance_layers[i].ref;
 
         // no need to and cannot chain non-global layers
+        //
+        // NOTE: "global" layers are both instance and device layers.
         if (!IsLayerGlobal(l))
             continue;
 
@@ -688,16 +1200,7 @@ VkResult LayerChain::ActivateLayers(VkPhysicalDevice physical_dev,
     return VK_SUCCESS;
 }
 
-LayerChain::ActiveLayer* LayerChain::AllocateLayerArray(uint32_t count) const {
-    VkSystemAllocationScope scope = (is_instance_)
-                                        ? VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE
-                                        : VK_SYSTEM_ALLOCATION_SCOPE_COMMAND;
-
-    return reinterpret_cast<ActiveLayer*>(allocator_.pfnAllocation(
-        allocator_.pUserData, sizeof(ActiveLayer) * count, alignof(ActiveLayer),
-        scope));
-}
-
+// UNIQUE *LayerChain method
 VkResult LayerChain::LoadLayer(ActiveLayer& layer, const char* name) {
     const Layer* l = FindLayer(name);
     if (!l) {
@@ -781,11 +1284,6 @@ void LayerChain::SetupLayerLinks() {
     }
 }
 
-bool LayerChain::Empty() const {
-    return (!layer_count_ && !override_layers_.Count() &&
-            !override_extensions_.Count());
-}
-
 void LayerChain::ModifyCreateInfo(VkInstanceCreateInfo& info) {
     if (layer_count_) {
         auto& link_info = instance_chain_info_[1];
@@ -842,201 +1340,6 @@ void LayerChain::ModifyCreateInfo(VkDeviceCreateInfo& info) {
     }
 }
 
-VkResult LayerChain::Create(const VkInstanceCreateInfo* create_info,
-                            const VkAllocationCallbacks* allocator,
-                            VkInstance* instance_out) {
-    VkResult result = ValidateExtensions(create_info->ppEnabledExtensionNames,
-                                         create_info->enabledExtensionCount);
-    if (result != VK_SUCCESS)
-        return result;
-
-    // call down the chain
-    PFN_vkCreateInstance create_instance =
-        reinterpret_cast<PFN_vkCreateInstance>(
-            get_instance_proc_addr_(VK_NULL_HANDLE, "vkCreateInstance"));
-    VkInstance instance;
-    result = create_instance(create_info, allocator, &instance);
-    if (result != VK_SUCCESS)
-        return result;
-
-    // initialize InstanceData
-    InstanceData& data = GetData(instance);
-
-    if (!InitDispatchTable(instance, get_instance_proc_addr_,
-                           enabled_extensions_)) {
-        if (data.dispatch.DestroyInstance)
-            data.dispatch.DestroyInstance(instance, allocator);
-
-        return VK_ERROR_INITIALIZATION_FAILED;
-    }
-
-    // install debug report callback
-    if (override_extensions_.InstallDebugCallback()) {
-        PFN_vkCreateDebugReportCallbackEXT create_debug_report_callback =
-            reinterpret_cast<PFN_vkCreateDebugReportCallbackEXT>(
-                get_instance_proc_addr_(instance,
-                                        "vkCreateDebugReportCallbackEXT"));
-        data.destroy_debug_callback =
-            reinterpret_cast<PFN_vkDestroyDebugReportCallbackEXT>(
-                get_instance_proc_addr_(instance,
-                                        "vkDestroyDebugReportCallbackEXT"));
-        if (!create_debug_report_callback || !data.destroy_debug_callback) {
-            ALOGE("Broken VK_EXT_debug_report support");
-            data.dispatch.DestroyInstance(instance, allocator);
-            return VK_ERROR_INITIALIZATION_FAILED;
-        }
-
-        VkDebugReportCallbackCreateInfoEXT debug_callback_info = {};
-        debug_callback_info.sType =
-            VK_STRUCTURE_TYPE_DEBUG_REPORT_CREATE_INFO_EXT;
-        debug_callback_info.flags =
-            VK_DEBUG_REPORT_ERROR_BIT_EXT | VK_DEBUG_REPORT_WARNING_BIT_EXT;
-        debug_callback_info.pfnCallback = DebugReportCallback;
-
-        VkDebugReportCallbackEXT debug_callback;
-        result = create_debug_report_callback(instance, &debug_callback_info,
-                                              nullptr, &debug_callback);
-        if (result != VK_SUCCESS) {
-            ALOGE("Failed to install debug report callback");
-            data.dispatch.DestroyInstance(instance, allocator);
-            return VK_ERROR_INITIALIZATION_FAILED;
-        }
-
-        data.debug_callback = debug_callback;
-
-        ALOGI("Installed debug report callback");
-    }
-
-    StealLayers(data);
-
-    *instance_out = instance;
-
-    return VK_SUCCESS;
-}
-
-VkResult LayerChain::Create(VkPhysicalDevice physical_dev,
-                            const VkDeviceCreateInfo* create_info,
-                            const VkAllocationCallbacks* allocator,
-                            VkDevice* dev_out) {
-    VkResult result =
-        ValidateExtensions(physical_dev, create_info->ppEnabledExtensionNames,
-                           create_info->enabledExtensionCount);
-    if (result != VK_SUCCESS)
-        return result;
-
-    // call down the chain
-    PFN_vkCreateDevice create_device =
-        GetData(physical_dev).dispatch.CreateDevice;
-    VkDevice dev;
-    result = create_device(physical_dev, create_info, allocator, &dev);
-    if (result != VK_SUCCESS)
-        return result;
-
-    // initialize DeviceData
-    DeviceData& data = GetData(dev);
-
-    if (!InitDispatchTable(dev, get_device_proc_addr_, enabled_extensions_)) {
-        if (data.dispatch.DestroyDevice)
-            data.dispatch.DestroyDevice(dev, allocator);
-
-        return VK_ERROR_INITIALIZATION_FAILED;
-    }
-
-    // no StealLayers so that active layers are destroyed with this
-    // LayerChain
-    *dev_out = dev;
-
-    return VK_SUCCESS;
-}
-
-VkResult LayerChain::ValidateExtensions(const char* const* extension_names,
-                                        uint32_t extension_count) {
-    if (!extension_count)
-        return VK_SUCCESS;
-
-    // query driver instance extensions
-    uint32_t count;
-    VkResult result =
-        EnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
-    if (result == VK_SUCCESS && count) {
-        driver_extensions_ = AllocateDriverExtensionArray(count);
-        result = (driver_extensions_) ? EnumerateInstanceExtensionProperties(
-                                            nullptr, &count, driver_extensions_)
-                                      : VK_ERROR_OUT_OF_HOST_MEMORY;
-    }
-    if (result != VK_SUCCESS)
-        return result;
-
-    driver_extension_count_ = count;
-
-    for (uint32_t i = 0; i < extension_count; i++) {
-        const char* name = extension_names[i];
-        if (!IsLayerExtension(name) && !IsDriverExtension(name)) {
-            logger_.Err(VK_NULL_HANDLE,
-                        "Failed to enable missing instance extension %s", name);
-            return VK_ERROR_EXTENSION_NOT_PRESENT;
-        }
-
-        auto ext_bit = driver::GetProcHookExtension(name);
-        if (ext_bit != driver::ProcHook::EXTENSION_UNKNOWN)
-            enabled_extensions_.set(ext_bit);
-    }
-
-    return VK_SUCCESS;
-}
-
-VkResult LayerChain::ValidateExtensions(VkPhysicalDevice physical_dev,
-                                        const char* const* extension_names,
-                                        uint32_t extension_count) {
-    if (!extension_count)
-        return VK_SUCCESS;
-
-    // query driver device extensions
-    uint32_t count;
-    VkResult result = EnumerateDeviceExtensionProperties(physical_dev, nullptr,
-                                                         &count, nullptr);
-    if (result == VK_SUCCESS && count) {
-        // Work-around a race condition during Android start-up, that can result
-        // in the second call to EnumerateDeviceExtensionProperties having
-        // another extension.  That causes the second call to return
-        // VK_INCOMPLETE.  A work-around is to add 1 to "count" and ask for one
-        // more extension property.  See: http://anglebug.com/6715 and
-        // internal-to-Google b/206733351.
-        count++;
-        driver_extensions_ = AllocateDriverExtensionArray(count);
-        result = (driver_extensions_)
-                     ? EnumerateDeviceExtensionProperties(
-                           physical_dev, nullptr, &count, driver_extensions_)
-                     : VK_ERROR_OUT_OF_HOST_MEMORY;
-    }
-    if (result != VK_SUCCESS)
-        return result;
-
-    driver_extension_count_ = count;
-
-    for (uint32_t i = 0; i < extension_count; i++) {
-        const char* name = extension_names[i];
-        if (!IsLayerExtension(name) && !IsDriverExtension(name)) {
-            logger_.Err(physical_dev,
-                        "Failed to enable missing device extension %s", name);
-            return VK_ERROR_EXTENSION_NOT_PRESENT;
-        }
-
-        auto ext_bit = driver::GetProcHookExtension(name);
-        if (ext_bit != driver::ProcHook::EXTENSION_UNKNOWN)
-            enabled_extensions_.set(ext_bit);
-    }
-
-    return VK_SUCCESS;
-}
-
-VkExtensionProperties* LayerChain::AllocateDriverExtensionArray(
-    uint32_t count) const {
-    return reinterpret_cast<VkExtensionProperties*>(allocator_.pfnAllocation(
-        allocator_.pUserData, sizeof(VkExtensionProperties) * count,
-        alignof(VkExtensionProperties), VK_SYSTEM_ALLOCATION_SCOPE_COMMAND));
-}
-
 bool LayerChain::IsLayerExtension(const char* name) const {
     if (is_instance_) {
         for (uint32_t i = 0; i < layer_count_; i++) {
@@ -1055,24 +1358,6 @@ bool LayerChain::IsLayerExtension(const char* name) const {
     return false;
 }
 
-bool LayerChain::IsDriverExtension(const char* name) const {
-    for (uint32_t i = 0; i < driver_extension_count_; i++) {
-        if (strcmp(driver_extensions_[i].extensionName, name) == 0)
-            return true;
-    }
-
-    return false;
-}
-
-template <typename DataType>
-void LayerChain::StealLayers(DataType& data) {
-    data.layers = layers_;
-    data.layer_count = layer_count_;
-
-    layers_ = nullptr;
-    layer_count_ = 0;
-}
-
 void LayerChain::DestroyLayers(ActiveLayer* layers,
                                uint32_t count,
                                const VkAllocationCallbacks& allocator) {
@@ -1080,56 +1365,6 @@ void LayerChain::DestroyLayers(ActiveLayer* layers,
         layers[i].ref.~LayerRef();
 
     allocator.pfnFree(allocator.pUserData, layers);
-}
-
-VkResult LayerChain::SetInstanceLoaderData(VkInstance instance, void* object) {
-    driver::InstanceDispatchable dispatchable =
-        reinterpret_cast<driver::InstanceDispatchable>(object);
-
-    return (driver::SetDataInternal(dispatchable, &driver::GetData(instance)))
-               ? VK_SUCCESS
-               : VK_ERROR_INITIALIZATION_FAILED;
-}
-
-VkResult LayerChain::SetDeviceLoaderData(VkDevice device, void* object) {
-    driver::DeviceDispatchable dispatchable =
-        reinterpret_cast<driver::DeviceDispatchable>(object);
-
-    return (driver::SetDataInternal(dispatchable, &driver::GetData(device)))
-               ? VK_SUCCESS
-               : VK_ERROR_INITIALIZATION_FAILED;
-}
-
-VkBool32 LayerChain::DebugReportCallback(VkDebugReportFlagsEXT flags,
-                                         VkDebugReportObjectTypeEXT obj_type,
-                                         uint64_t obj,
-                                         size_t location,
-                                         int32_t msg_code,
-                                         const char* layer_prefix,
-                                         const char* msg,
-                                         void* user_data) {
-    int prio;
-
-    if (flags & VK_DEBUG_REPORT_ERROR_BIT_EXT)
-        prio = ANDROID_LOG_ERROR;
-    else if (flags & (VK_DEBUG_REPORT_WARNING_BIT_EXT |
-                      VK_DEBUG_REPORT_PERFORMANCE_WARNING_BIT_EXT))
-        prio = ANDROID_LOG_WARN;
-    else if (flags & VK_DEBUG_REPORT_INFORMATION_BIT_EXT)
-        prio = ANDROID_LOG_INFO;
-    else if (flags & VK_DEBUG_REPORT_DEBUG_BIT_EXT)
-        prio = ANDROID_LOG_DEBUG;
-    else
-        prio = ANDROID_LOG_UNKNOWN;
-
-    LOG_PRI(prio, LOG_TAG, "[%s] Code %d : %s", layer_prefix, msg_code, msg);
-
-    (void)obj_type;
-    (void)obj;
-    (void)location;
-    (void)user_data;
-
-    return false;
 }
 
 /* The loader's actual implementation of vkCreateInstance.  Since the loader is
@@ -1141,80 +1376,26 @@ VkBool32 LayerChain::DebugReportCallback(VkDebugReportFlagsEXT flags,
 VkResult LayerChain::CreateInstance(const VkInstanceCreateInfo* create_info,
                                     const VkAllocationCallbacks* allocator,
                                     VkInstance* instance_out) {
-    const driver::DebugReportLogger logger(*create_info);
-    LayerChain chain(true, logger,
-                     (allocator) ? *allocator : driver::GetDefaultAllocator());
-
-    VkResult result = chain.ActivateLayers(create_info->ppEnabledLayerNames,
-                                           create_info->enabledLayerCount,
-                                           create_info->ppEnabledExtensionNames,
-                                           create_info->enabledExtensionCount);
-    if (result != VK_SUCCESS)
-        return result;
-
-    // use a local create info when the chain is not empty
-    VkInstanceCreateInfo local_create_info;
-    if (!chain.Empty()) {
-        local_create_info = *create_info;
-        chain.ModifyCreateInfo(local_create_info);
-        create_info = &local_create_info;
-    }
-
-    return chain.Create(create_info, allocator, instance_out);
+    return CreateInstanceHelper<LayerChain>(create_info, allocator,
+                                            instance_out);
 }
 
 VkResult LayerChain::CreateDevice(VkPhysicalDevice physical_dev,
                                   const VkDeviceCreateInfo* create_info,
                                   const VkAllocationCallbacks* allocator,
                                   VkDevice* dev_out) {
-    const driver::DebugReportLogger logger = driver::Logger(physical_dev);
-    LayerChain chain(
-        false, logger,
-        (allocator) ? *allocator : driver::GetData(physical_dev).allocator);
-
-    VkResult result = chain.ActivateLayers(
-        physical_dev, create_info->ppEnabledLayerNames,
-        create_info->enabledLayerCount, create_info->ppEnabledExtensionNames,
-        create_info->enabledExtensionCount);
-    if (result != VK_SUCCESS)
-        return result;
-
-    // use a local create info when the chain is not empty
-    VkDeviceCreateInfo local_create_info;
-    if (!chain.Empty()) {
-        local_create_info = *create_info;
-        chain.ModifyCreateInfo(local_create_info);
-        create_info = &local_create_info;
-    }
-
-    return chain.Create(physical_dev, create_info, allocator, dev_out);
+    return CreateDeviceHelper<LayerChain>(physical_dev, create_info, allocator,
+                                          dev_out);
 }
 
 void LayerChain::DestroyInstance(VkInstance instance,
                                  const VkAllocationCallbacks* allocator) {
-    InstanceData& data = GetData(instance);
-
-    if (data.debug_callback != VK_NULL_HANDLE)
-        data.destroy_debug_callback(instance, data.debug_callback, allocator);
-
-    ActiveLayer* layers = reinterpret_cast<ActiveLayer*>(data.layers);
-    uint32_t layer_count = data.layer_count;
-
-    VkAllocationCallbacks local_allocator;
-    if (!allocator)
-        local_allocator = driver::GetData(instance).allocator;
-
-    // this also destroys InstanceData
-    data.dispatch.DestroyInstance(instance, allocator);
-
-    DestroyLayers(layers, layer_count,
-                  (allocator) ? *allocator : local_allocator);
+    DestroyInstanceHelper<LayerChain>(instance, allocator);
 }
 
 void LayerChain::DestroyDevice(VkDevice device,
                                const VkAllocationCallbacks* allocator) {
     DeviceData& data = GetData(device);
-    // this also destroys DeviceData
     data.dispatch.DestroyDevice(device, allocator);
 }
 
@@ -1223,6 +1404,361 @@ const LayerChain::ActiveLayer* LayerChain::GetActiveLayers(
     uint32_t& count) {
     count = GetData(physical_dev).layer_count;
     return reinterpret_cast<const ActiveLayer*>(GetData(physical_dev).layers);
+}
+
+NextGenLayerChain::NextGenLayerChain(bool is_instance,
+                                     const driver::DebugReportLogger& logger,
+                                     const VkAllocationCallbacks& allocator)
+    : Base(is_instance, logger, allocator),
+      enabled_layer_names_(nullptr),
+      enabled_layer_count_(0) {
+    for (uint32_t i = driver::ProcHook::EXTENSION_CORE_1_0;
+         i != driver::ProcHook::EXTENSION_COUNT; ++i) {
+        enabled_extensions_.set(i);
+    }
+}
+
+NextGenLayerChain::~NextGenLayerChain() {
+    allocator_.pfnFree(allocator_.pUserData, driver_extensions_);
+    allocator_.pfnFree(allocator_.pUserData, enabled_layer_names_);
+    DestroyLayers(layers_, layer_count_, allocator_);
+}
+
+// UNIQUE *LayerChain method (XXX/TODO: Determine why some additions in new
+// method
+VkResult NextGenLayerChain::ActivateLayers(const char* const* layer_names,
+                                           uint32_t layer_count,
+                                           const char* const* extension_names,
+                                           uint32_t extension_count) {
+    VkResult result =
+        override_extensions_.Parse(extension_names, extension_count);
+    if (result != VK_SUCCESS)
+        return result;
+
+    vulkan::layers::EnabledLayers enabled_layers;
+    vulkan::layers::LayerEnvironment env;
+    result =
+        enabled_layers.Build(vulkan::layers::IdentifiedLayers::GetInstance(),
+                             layer_names, layer_count, env);
+    if (result != VK_SUCCESS)
+        return result;
+
+    const auto& active_layers = enabled_layers.GetActiveLayers();
+    if (active_layers.empty()) {
+        get_instance_proc_addr_ = driver::GetInstanceProcAddr;
+        return VK_SUCCESS;
+    }
+
+    layers_ = AllocateLayerArray(active_layers.size());
+    if (!layers_)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+
+    for (size_t i = 0; i < active_layers.size(); i++) {
+        // The following copies the shared_ptr (i.e. increments the ref count)
+        // of the active_layer[i]'s shared library, so that it stays open after
+        // this method ends (which ends the lifetime of both enabled_layers and
+        // active_layers returned by enabled_layers.GetActiveLayers().
+        new (&layers_[i]) ActiveLayer{active_layers[i]->GetLibraryShared(),
+                                      &active_layers[i]->GetLayer(),
+                                      {}};
+        layer_count_++;
+    }
+
+    // Populate enabled_layer_names_ for ModifyCreateInfo
+    enabled_layer_count_ = layer_count_;
+    enabled_layer_names_ =
+        reinterpret_cast<const char**>(allocator_.pfnAllocation(
+            allocator_.pUserData, sizeof(const char*) * enabled_layer_count_,
+            alignof(const char*), VK_SYSTEM_ALLOCATION_SCOPE_COMMAND));
+    if (!enabled_layer_names_)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+
+    for (uint32_t i = 0; i < enabled_layer_count_; i++) {
+        enabled_layer_names_[i] = layers_[i].layer->GetName().c_str();
+    }
+
+    SetupLayerLinks();
+
+    return VK_SUCCESS;
+}
+
+// UNIQUE *LayerChain method (XXX/TODO: Determine why some additions in new
+// method
+VkResult NextGenLayerChain::ActivateLayers(VkPhysicalDevice physical_dev,
+                                           const char* const* layer_names,
+                                           uint32_t layer_count,
+                                           const char* const* extension_names,
+                                           uint32_t extension_count) {
+    uint32_t instance_layer_count;
+    const ActiveLayer* instance_layers =
+        GetActiveLayers(physical_dev, instance_layer_count);
+
+    if (layer_count) {
+        bool exact_match = (instance_layer_count == layer_count);
+        if (exact_match) {
+            for (uint32_t i = 0; i < instance_layer_count; i++) {
+                if (strcmp(instance_layers[i].layer->GetName().c_str(),
+                           layer_names[i]) != 0) {
+                    exact_match = false;
+                    break;
+                }
+            }
+        }
+        if (!exact_match) {
+            logger_.Warn(physical_dev,
+                         "Device layers disagree with instance layers and are "
+                         "overridden by instance layers");
+        }
+    }
+
+    VkResult result =
+        override_extensions_.Parse(extension_names, extension_count);
+    if (result != VK_SUCCESS)
+        return result;
+
+    if (!instance_layer_count) {
+        get_instance_proc_addr_ = driver::GetInstanceProcAddr;
+        get_device_proc_addr_ = driver::GetDeviceProcAddr;
+        return VK_SUCCESS;
+    }
+
+    layers_ = AllocateLayerArray(instance_layer_count);
+    if (!layers_)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+
+    for (uint32_t i = 0; i < instance_layer_count; i++) {
+        const ActiveLayer& inst_layer = instance_layers[i];
+
+        if (!inst_layer.layer->IsGlobal())
+            continue;
+
+        new (&layers_[layer_count_++])
+            ActiveLayer{inst_layer.library, inst_layer.layer, {}};
+    }
+
+    if (!layer_count_) {
+        get_instance_proc_addr_ = driver::GetInstanceProcAddr;
+        get_device_proc_addr_ = driver::GetDeviceProcAddr;
+        return VK_SUCCESS;
+    }
+
+    // Populate enabled_layer_names_
+    enabled_layer_count_ = layer_count_;
+    enabled_layer_names_ =
+        reinterpret_cast<const char**>(allocator_.pfnAllocation(
+            allocator_.pUserData, sizeof(const char*) * enabled_layer_count_,
+            alignof(const char*), VK_SYSTEM_ALLOCATION_SCOPE_COMMAND));
+    if (!enabled_layer_names_)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+
+    for (uint32_t i = 0; i < enabled_layer_count_; i++) {
+        enabled_layer_names_[i] = layers_[i].layer->GetName().c_str();
+    }
+
+    SetupLayerLinks();
+
+    return VK_SUCCESS;
+}
+
+// UNIQUE *LayerChain method
+void NextGenLayerChain::SetupLayerLinks() {
+    auto get_gipa = [](const ActiveLayer& layer) -> PFN_vkGetInstanceProcAddr {
+        if (!layer.layer)
+            return nullptr;
+        std::string name = layer.layer->GetName() + "GetInstanceProcAddr";
+        void* sym = layer.library->GetSymbol(name);
+        if (!sym) {
+            sym = layer.library->GetSymbol("vkGetInstanceProcAddr");
+        }
+        return reinterpret_cast<PFN_vkGetInstanceProcAddr>(sym);
+    };
+
+    auto get_gdpa = [](const ActiveLayer& layer) -> PFN_vkGetDeviceProcAddr {
+        if (!layer.layer)
+            return nullptr;
+        std::string name = layer.layer->GetName() + "GetDeviceProcAddr";
+        void* sym = layer.library->GetSymbol(name);
+        if (!sym) {
+            sym = layer.library->GetSymbol("vkGetDeviceProcAddr");
+        }
+        return reinterpret_cast<PFN_vkGetDeviceProcAddr>(sym);
+    };
+
+    if (is_instance_) {
+        for (uint32_t i = 0; i < layer_count_; i++) {
+            ActiveLayer& layer = layers_[i];
+
+            if (i == 0) {
+                get_instance_proc_addr_ = get_gipa(layer);
+            }
+
+            if (i == layer_count_ - 1) {
+                layer.instance_link.pNext = nullptr;
+                layer.instance_link.pfnNextGetInstanceProcAddr =
+                    driver::GetInstanceProcAddr;
+                break;
+            }
+
+            const ActiveLayer& next = layers_[i + 1];
+            layer.instance_link.pNext =
+                const_cast<VkLayerInstanceLink*>(&next.instance_link);
+            layer.instance_link.pfnNextGetInstanceProcAddr = get_gipa(next);
+        }
+    } else {
+        for (uint32_t i = 0; i < layer_count_; i++) {
+            ActiveLayer& layer = layers_[i];
+
+            if (i == 0) {
+                get_instance_proc_addr_ = get_gipa(layer);
+                get_device_proc_addr_ = get_gdpa(layer);
+            }
+
+            if (i == layer_count_ - 1) {
+                layer.device_link.pNext = nullptr;
+                layer.device_link.pfnNextGetInstanceProcAddr =
+                    driver::GetInstanceProcAddr;
+                layer.device_link.pfnNextGetDeviceProcAddr =
+                    driver::GetDeviceProcAddr;
+                break;
+            }
+
+            const ActiveLayer& next = layers_[i + 1];
+            layer.device_link.pNext =
+                const_cast<VkLayerDeviceLink*>(&next.device_link);
+            layer.device_link.pfnNextGetInstanceProcAddr = get_gipa(next);
+            layer.device_link.pfnNextGetDeviceProcAddr = get_gdpa(next);
+        }
+    }
+}
+
+// Possibly common *LayerChain method??  See about override_layers_.Count() vs
+// enabled_layer_count
+void NextGenLayerChain::ModifyCreateInfo(VkInstanceCreateInfo& info) {
+    if (layer_count_) {
+        auto& link_info = instance_chain_info_[1];
+        link_info.sType = VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO;
+        link_info.pNext = info.pNext;
+        link_info.function = VK_LAYER_FUNCTION_LINK;
+        link_info.u.pLayerInfo = &layers_[0].instance_link;
+
+        auto& cb_info = instance_chain_info_[0];
+        cb_info.sType = VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO;
+        cb_info.pNext = &link_info;
+        cb_info.function = VK_LAYER_FUNCTION_DATA_CALLBACK;
+        cb_info.u.pfnSetInstanceLoaderData = SetInstanceLoaderData;
+
+        info.pNext = &cb_info;
+    }
+
+    if (enabled_layer_count_) {
+        info.enabledLayerCount = enabled_layer_count_;
+        info.ppEnabledLayerNames = enabled_layer_names_;
+    }
+
+    if (override_extensions_.Count()) {
+        info.enabledExtensionCount = override_extensions_.Count();
+        info.ppEnabledExtensionNames = override_extensions_.Names();
+    }
+}
+
+// Possibly common *LayerChain method??  See about override_layers_.Count() vs
+// enabled_layer_count
+void NextGenLayerChain::ModifyCreateInfo(VkDeviceCreateInfo& info) {
+    if (layer_count_) {
+        auto& link_info = device_chain_info_[1];
+        link_info.sType = VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO;
+        link_info.pNext = info.pNext;
+        link_info.function = VK_LAYER_FUNCTION_LINK;
+        link_info.u.pLayerInfo = &layers_[0].device_link;
+
+        auto& cb_info = device_chain_info_[0];
+        cb_info.sType = VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO;
+        cb_info.pNext = &link_info;
+        cb_info.function = VK_LAYER_FUNCTION_DATA_CALLBACK;
+        cb_info.u.pfnSetDeviceLoaderData = SetDeviceLoaderData;
+
+        info.pNext = &cb_info;
+    }
+
+    if (enabled_layer_count_) {
+        info.enabledLayerCount = enabled_layer_count_;
+        info.ppEnabledLayerNames = enabled_layer_names_;
+    }
+
+    if (override_extensions_.Count()) {
+        info.enabledExtensionCount = override_extensions_.Count();
+        info.ppEnabledExtensionNames = override_extensions_.Names();
+    }
+}
+
+// UNIQUE *LayerChain method
+bool NextGenLayerChain::IsLayerExtension(const char* name) const {
+    if (is_instance_) {
+        for (uint32_t i = 0; i < layer_count_; i++) {
+            const ActiveLayer& layer = layers_[i];
+            for (const auto& ext : layer.layer->GetInstanceExtensions()) {
+                if (strcmp(ext.extensionName, name) == 0)
+                    return true;
+            }
+        }
+    } else {
+        for (uint32_t i = 0; i < layer_count_; i++) {
+            const ActiveLayer& layer = layers_[i];
+            for (const auto& ext : layer.layer->GetDeviceExtensions()) {
+                if (strcmp(ext.extensionName, name) == 0)
+                    return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// Possibly common *LayerChain method??  See about LayerRef vs ActiveLayer DTORs
+void NextGenLayerChain::DestroyLayers(ActiveLayer* layers,
+                                      uint32_t count,
+                                      const VkAllocationCallbacks& allocator) {
+    for (uint32_t i = 0; i < count; i++) {
+        layers[i].~ActiveLayer();
+    }
+
+    allocator.pfnFree(allocator.pUserData, layers);
+}
+
+VkResult NextGenLayerChain::CreateInstance(
+    const VkInstanceCreateInfo* create_info,
+    const VkAllocationCallbacks* allocator,
+    VkInstance* instance_out) {
+    return CreateInstanceHelper<NextGenLayerChain>(create_info, allocator,
+                                                   instance_out);
+}
+
+VkResult NextGenLayerChain::CreateDevice(VkPhysicalDevice physical_dev,
+                                         const VkDeviceCreateInfo* create_info,
+                                         const VkAllocationCallbacks* allocator,
+                                         VkDevice* dev_out) {
+    return CreateDeviceHelper<NextGenLayerChain>(physical_dev, create_info,
+                                                 allocator, dev_out);
+}
+
+void NextGenLayerChain::DestroyInstance(
+    VkInstance instance,
+    const VkAllocationCallbacks* allocator) {
+    DestroyInstanceHelper<NextGenLayerChain>(instance, allocator);
+}
+
+void NextGenLayerChain::DestroyDevice(VkDevice dev,
+                                      const VkAllocationCallbacks* allocator) {
+    DeviceData& data = GetData(dev);
+    data.dispatch.DestroyDevice(dev, allocator);
+}
+
+const NextGenLayerChain::ActiveLayer* NextGenLayerChain::GetActiveLayers(
+    VkPhysicalDevice physical_dev,
+    uint32_t& count) {
+    InstanceData& data = GetData(physical_dev);
+    count = data.layer_count;
+    return reinterpret_cast<const ActiveLayer*>(data.layers);
 }
 
 // ----------------------------------------------------------------------------
@@ -1246,7 +1782,16 @@ bool EnsureInitialized() {
 
     init_attempted_for_pid = getpid();
     if (driver::OpenHAL()) {
-        DiscoverLayers();
+        if (com::android::graphics::libvulkan::flags::
+                next_gen_vulkan_layers()) {
+            // Do all of the one-time Vulkan layer setup (e.g. discover the
+            // layer libraries, identify individual layers, determine which are
+            // implicitly loaded, which are system layers, and which to give to
+            // vkCreateEnumerateInstanceLayerProperties().
+            vulkan::layers::IdentifiedLayers::GetInstance().DoOneTimeSetup();
+        } else {
+            DiscoverLayers();
+        }
         initialized = true;
     }
 
@@ -1284,32 +1829,55 @@ VkResult CreateInstance(const VkInstanceCreateInfo* pCreateInfo,
     if (!EnsureInitialized())
         return VK_ERROR_INITIALIZATION_FAILED;
 
-    return LayerChain::CreateInstance(pCreateInfo, pAllocator, pInstance);
+    if (com::android::graphics::libvulkan::flags::next_gen_vulkan_layers()) {
+        return NextGenLayerChain::CreateInstance(pCreateInfo, pAllocator,
+                                                 pInstance);
+    } else {
+        return LayerChain::CreateInstance(pCreateInfo, pAllocator, pInstance);
+    }
 }
 
 void DestroyInstance(VkInstance instance,
                      const VkAllocationCallbacks* pAllocator) {
     ATRACE_CALL();
 
-    if (instance != VK_NULL_HANDLE)
-        LayerChain::DestroyInstance(instance, pAllocator);
+    if (instance != VK_NULL_HANDLE) {
+        if (com::android::graphics::libvulkan::flags::
+                next_gen_vulkan_layers()) {
+            NextGenLayerChain::DestroyInstance(instance, pAllocator);
+        } else {
+            LayerChain::DestroyInstance(instance, pAllocator);
+        }
+    }
 }
 
+// Implementation of vkCreateDevice, which simply calls LayerChain::CreateDevice
 VkResult CreateDevice(VkPhysicalDevice physicalDevice,
                       const VkDeviceCreateInfo* pCreateInfo,
                       const VkAllocationCallbacks* pAllocator,
                       VkDevice* pDevice) {
     ATRACE_CALL();
 
-    return LayerChain::CreateDevice(physicalDevice, pCreateInfo, pAllocator,
-                                    pDevice);
+    if (com::android::graphics::libvulkan::flags::next_gen_vulkan_layers()) {
+        return NextGenLayerChain::CreateDevice(physicalDevice, pCreateInfo,
+                                               pAllocator, pDevice);
+    } else {
+        return LayerChain::CreateDevice(physicalDevice, pCreateInfo, pAllocator,
+                                        pDevice);
+    }
 }
 
 void DestroyDevice(VkDevice device, const VkAllocationCallbacks* pAllocator) {
     ATRACE_CALL();
 
-    if (device != VK_NULL_HANDLE)
-        LayerChain::DestroyDevice(device, pAllocator);
+    if (device != VK_NULL_HANDLE) {
+        if (com::android::graphics::libvulkan::flags::
+                next_gen_vulkan_layers()) {
+            NextGenLayerChain::DestroyDevice(device, pAllocator);
+        } else {
+            LayerChain::DestroyDevice(device, pAllocator);
+        }
+    }
 }
 
 /* The implementation of vkEnumerateInstanceLayerProperties.  As expected, all
@@ -1326,22 +1894,36 @@ VkResult EnumerateInstanceLayerProperties(uint32_t* pPropertyCount,
     if (!EnsureInitialized())
         return VK_ERROR_OUT_OF_HOST_MEMORY;
 
-    // NOTE: GetEnumeratedLayerCount relies on all IMPLICIT and EXPLICIT Layer's
-    // being added to g_instance_layers before any PLATFORM or OEM Layer's.
-    uint32_t count = GetEnumeratedLayerCount();
+    if (com::android::graphics::libvulkan::flags::next_gen_vulkan_layers()) {
+        auto layers = vulkan::layers::IdentifiedLayers::GetInstance()
+                          .GetLayersForEnumeration();
+        uint32_t count = layers.size();
+        if (!pProperties) {
+            *pPropertyCount = count;
+            return VK_SUCCESS;
+        }
+        uint32_t copied = std::min(*pPropertyCount, count);
+        for (uint32_t i = 0; i < copied; i++) {
+            pProperties[i] = layers[i]->GetProperties();
+        }
+        *pPropertyCount = copied;
+        return (copied == count) ? VK_SUCCESS : VK_INCOMPLETE;
+    } else {
+        uint32_t count = GetEnumeratedLayerCount();
 
-    if (!pProperties) {
-        *pPropertyCount = count;
-        return VK_SUCCESS;
+        if (!pProperties) {
+            *pPropertyCount = count;
+            return VK_SUCCESS;
+        }
+
+        uint32_t copied = std::min(*pPropertyCount, count);
+        for (uint32_t i = 0; i < copied; i++) {
+            pProperties[i] = GetLayerProperties(GetLayer(i));
+        }
+        *pPropertyCount = copied;
+
+        return (copied == count) ? VK_SUCCESS : VK_INCOMPLETE;
     }
-
-    uint32_t copied = std::min(*pPropertyCount, count);
-    for (uint32_t i = 0; i < copied; i++) {
-        pProperties[i] = GetLayerProperties(GetLayer(i));
-    }
-    *pPropertyCount = copied;
-
-    return (copied == count) ? VK_SUCCESS : VK_INCOMPLETE;
 }
 
 /* The loader's "instance" implementation of
@@ -1363,21 +1945,45 @@ VkResult EnumerateInstanceExtensionProperties(
         return VK_ERROR_OUT_OF_HOST_MEMORY;
 
     if (pLayerName) {
-        const Layer* layer = FindLayer(pLayerName);
-        if (!layer)
-            return VK_ERROR_LAYER_NOT_PRESENT;
+        if (com::android::graphics::libvulkan::flags::
+                next_gen_vulkan_layers()) {
+            const auto* layer =
+                vulkan::layers::IdentifiedLayers::GetInstance().FindLayer(
+                    pLayerName);
+            if (!layer)
+                return VK_ERROR_LAYER_NOT_PRESENT;
 
-        uint32_t count;
-        const VkExtensionProperties* props =
-            GetLayerInstanceExtensions(*layer, count);
+            const auto& extensions = layer->GetInstanceExtensions();
+            uint32_t count = extensions.size();
+            if (!pProperties || *pPropertyCount > count)
+                *pPropertyCount = count;
+            if (pProperties) {
+                for (uint32_t i = 0; i < *pPropertyCount; i++) {
+                    pProperties[i] = extensions[i];
+                }
+            }
 
-        if (!pProperties || *pPropertyCount > count)
-            *pPropertyCount = count;
-        if (pProperties)
-            std::copy(props, props + *pPropertyCount, pProperties);
+            return *pPropertyCount < count ? VK_INCOMPLETE : VK_SUCCESS;
+        } else {
+            const Layer* layer = FindLayer(pLayerName);
+            if (!layer)
+                return VK_ERROR_LAYER_NOT_PRESENT;
 
-        return *pPropertyCount < count ? VK_INCOMPLETE : VK_SUCCESS;
+            uint32_t count;
+            const VkExtensionProperties* props =
+                GetLayerInstanceExtensions(*layer, count);
+
+            if (!pProperties || *pPropertyCount > count)
+                *pPropertyCount = count;
+            if (pProperties)
+                std::copy(props, props + *pPropertyCount, pProperties);
+
+            return *pPropertyCount < count ? VK_INCOMPLETE : VK_SUCCESS;
+        }
     }
+
+    // TODO for Android 18: expose all instance extensions provided by system
+    // layers (SLs), regardless of pLayerName.
 
     // If the pLayerName is nullptr, we must advertise all instance extensions
     // from all implicitly enabled layers and the driver implementation. If
@@ -1388,18 +1994,29 @@ VkResult EnumerateInstanceExtensionProperties(
     std::unordered_set<std::string> extensionNames;
 
     // Expose extensions from implicitly enabled layers.
-    ForEachLayerFromSettings([&](const Layer* layer) {
-        uint32_t count = 0;
-        const VkExtensionProperties* props =
-            GetLayerInstanceExtensions(*layer, count);
-        if (count > 0) {
-            for (uint32_t i = 0; i < count; ++i) {
-                if (extensionNames.emplace(props[i].extensionName).second) {
-                    properties.push_back(props[i]);
+    if (com::android::graphics::libvulkan::flags::next_gen_vulkan_layers()) {
+        for (const auto* layer : vulkan::layers::IdentifiedLayers::GetInstance()
+                                     .GetImplicitlyEnabledLayers()) {
+            for (const auto& ext : layer->GetInstanceExtensions()) {
+                if (extensionNames.emplace(ext.extensionName).second) {
+                    properties.push_back(ext);
                 }
             }
         }
-    });
+    } else {
+        ForEachLayerFromSettings([&](const Layer* layer) {
+            uint32_t count = 0;
+            const VkExtensionProperties* props =
+                GetLayerInstanceExtensions(*layer, count);
+            if (count > 0) {
+                for (uint32_t i = 0; i < count; ++i) {
+                    if (extensionNames.emplace(props[i].extensionName).second) {
+                        properties.push_back(props[i]);
+                    }
+                }
+            }
+        });
+    }
 
     // Expose extensions from driver implementation.
     {
@@ -1434,21 +2051,39 @@ VkResult EnumerateDeviceLayerProperties(VkPhysicalDevice physicalDevice,
                                         VkLayerProperties* pProperties) {
     ATRACE_CALL();
 
-    uint32_t count;
-    const LayerChain::ActiveLayer* layers =
-        LayerChain::GetActiveLayers(physicalDevice, count);
+    if (com::android::graphics::libvulkan::flags::next_gen_vulkan_layers()) {
+        uint32_t count;
+        const NextGenLayerChain::ActiveLayer* layers =
+            NextGenLayerChain::GetActiveLayers(physicalDevice, count);
 
-    if (!pProperties) {
-        *pPropertyCount = count;
-        return VK_SUCCESS;
+        if (!pProperties) {
+            *pPropertyCount = count;
+            return VK_SUCCESS;
+        }
+
+        uint32_t copied = std::min(*pPropertyCount, count);
+        for (uint32_t i = 0; i < copied; i++)
+            pProperties[i] = layers[i].layer->GetProperties();
+        *pPropertyCount = copied;
+
+        return (copied == count) ? VK_SUCCESS : VK_INCOMPLETE;
+    } else {
+        uint32_t count;
+        const LayerChain::ActiveLayer* layers =
+            LayerChain::GetActiveLayers(physicalDevice, count);
+
+        if (!pProperties) {
+            *pPropertyCount = count;
+            return VK_SUCCESS;
+        }
+
+        uint32_t copied = std::min(*pPropertyCount, count);
+        for (uint32_t i = 0; i < copied; i++)
+            pProperties[i] = GetLayerProperties(*layers[i].ref);
+        *pPropertyCount = copied;
+
+        return (copied == count) ? VK_SUCCESS : VK_INCOMPLETE;
     }
-
-    uint32_t copied = std::min(*pPropertyCount, count);
-    for (uint32_t i = 0; i < copied; i++)
-        pProperties[i] = GetLayerProperties(*layers[i].ref);
-    *pPropertyCount = copied;
-
-    return (copied == count) ? VK_SUCCESS : VK_INCOMPLETE;
 }
 
 VkResult EnumerateDeviceExtensionProperties(
@@ -1459,24 +2094,45 @@ VkResult EnumerateDeviceExtensionProperties(
     ATRACE_CALL();
 
     if (pLayerName) {
-        // EnumerateDeviceLayerProperties enumerates active layers for
-        // backward compatibility.  The extension query here should work for
-        // all layers.
-        const Layer* layer = FindLayer(pLayerName);
-        if (!layer)
-            return VK_ERROR_LAYER_NOT_PRESENT;
+        if (com::android::graphics::libvulkan::flags::
+                next_gen_vulkan_layers()) {
+            const auto* layer =
+                vulkan::layers::IdentifiedLayers::GetInstance().FindLayer(
+                    pLayerName);
+            if (!layer)
+                return VK_ERROR_LAYER_NOT_PRESENT;
 
-        uint32_t count;
-        const VkExtensionProperties* props =
-            GetLayerDeviceExtensions(*layer, count);
+            const auto& extensions = layer->GetDeviceExtensions();
+            uint32_t count = extensions.size();
+            if (!pProperties || *pPropertyCount > count)
+                *pPropertyCount = count;
+            if (pProperties) {
+                for (uint32_t i = 0; i < *pPropertyCount; i++) {
+                    pProperties[i] = extensions[i];
+                }
+            }
 
-        if (!pProperties || *pPropertyCount > count)
-            *pPropertyCount = count;
-        if (pProperties)
-            std::copy(props, props + *pPropertyCount, pProperties);
+            return *pPropertyCount < count ? VK_INCOMPLETE : VK_SUCCESS;
+        } else {
+            const Layer* layer = FindLayer(pLayerName);
+            if (!layer)
+                return VK_ERROR_LAYER_NOT_PRESENT;
 
-        return *pPropertyCount < count ? VK_INCOMPLETE : VK_SUCCESS;
+            uint32_t count;
+            const VkExtensionProperties* props =
+                GetLayerDeviceExtensions(*layer, count);
+
+            if (!pProperties || *pPropertyCount > count)
+                *pPropertyCount = count;
+            if (pProperties)
+                std::copy(props, props + *pPropertyCount, pProperties);
+
+            return *pPropertyCount < count ? VK_INCOMPLETE : VK_SUCCESS;
+        }
     }
+
+    // TODO for Android 18: expose all device extensions provided by system
+    // layers (SLs), regardless of pLayerName.
 
     // If the pLayerName is nullptr, we must advertise all device extensions
     // from all implicitly enabled layers and the driver implementation. If
@@ -1487,18 +2143,29 @@ VkResult EnumerateDeviceExtensionProperties(
     std::unordered_set<std::string> extensionNames;
 
     // Expose extensions from implicitly enabled layers.
-    ForEachLayerFromSettings([&](const Layer* layer) {
-        uint32_t count = 0;
-        const VkExtensionProperties* props =
-            GetLayerDeviceExtensions(*layer, count);
-        if (count > 0) {
-            for (uint32_t i = 0; i < count; ++i) {
-                if (extensionNames.emplace(props[i].extensionName).second) {
-                    properties.push_back(props[i]);
+    if (com::android::graphics::libvulkan::flags::next_gen_vulkan_layers()) {
+        for (const auto* layer : vulkan::layers::IdentifiedLayers::GetInstance()
+                                     .GetImplicitlyEnabledLayers()) {
+            for (const auto& ext : layer->GetDeviceExtensions()) {
+                if (extensionNames.emplace(ext.extensionName).second) {
+                    properties.push_back(ext);
                 }
             }
         }
-    });
+    } else {
+        ForEachLayerFromSettings([&](const Layer* layer) {
+            uint32_t count = 0;
+            const VkExtensionProperties* props =
+                GetLayerDeviceExtensions(*layer, count);
+            if (count > 0) {
+                for (uint32_t i = 0; i < count; ++i) {
+                    if (extensionNames.emplace(props[i].extensionName).second) {
+                        properties.push_back(props[i]);
+                    }
+                }
+            }
+        });
+    }
 
     // Expose extensions from driver implementation.
     {

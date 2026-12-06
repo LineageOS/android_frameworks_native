@@ -1,0 +1,12 @@
+service cpustatsd /system/bin/cpustatsd
+    class core
+    disabled
+    user system
+    group system
+    capabilities BPF SYS_NICE PERFMON
+    task_profiles ServiceCapacityLow
+
+# We do not check ro.build.flags.com.android.os.cpustats.cpu_stats_migration_infra_enabled here
+# because fixed_read_only flags are evaluated at compile time and are not exported to system properties.
+on property:bpf.progs_loaded=1
+    start cpustatsd

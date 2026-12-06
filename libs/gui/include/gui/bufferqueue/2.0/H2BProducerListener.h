@@ -46,7 +46,8 @@ public:
     H2BProducerListener(sp<HProducerListener> const& base);
     virtual void onBufferReleased() override;
     virtual bool needsReleaseNotify() override;
-    virtual void onBuffersDiscarded(const std::vector<int32_t>& slots) override;
+    virtual void onBuffersDiscarded(const std::vector<int32_t>& slots,
+                                    const std::vector<uint64_t>& bufferIds) override;
 };
 
 }  // namespace utils

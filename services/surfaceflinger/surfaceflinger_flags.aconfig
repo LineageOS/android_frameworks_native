@@ -21,15 +21,6 @@ flag {
   is_fixed_read_only: true
 }
 
-# This file is locked and should not be changed. Use surfaceflinger_flags_new.aconfig
-
-flag {
-  name: "refresh_rate_overlay_on_external_display"
-  namespace: "core_graphics"
-  description: "enable refresh rate indicator on the external display"
-  bug: "301647974"
-}
-
 # This flag is broken.
 # See alternative one: cache_when_source_crop_layer_only_moved
 # flag {
@@ -63,16 +54,8 @@ flag {
 flag {
   name: "graphite_renderengine"
   namespace: "core_graphics"
-  description: "Compile AND enable Skia's Graphite Vulkan backend in RenderEngine. See also: force_compile_graphite_renderengine."
+  description: "Compile AND enable Skia's Graphite Vulkan backend in RenderEngine."
   bug: "293371537"
-  is_fixed_read_only: true
-}
-
-flag {
-  name: "screenshot_fence_preservation"
-  namespace: "core_graphics"
-  description: "Bug fix around screenshot fences"
-  bug: "302703346"
   is_fixed_read_only: true
 }
 
@@ -83,17 +66,6 @@ flag {
   namespace: "core_graphics"
   description: "Decide whether an ExternalTexture isRenderable based on its buffer's usage."
   bug: "305445199"
-  is_fixed_read_only: true
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-}
-
-flag {
-  name: "restore_blur_step"
-  namespace: "core_graphics"
-  description: "Restore drawing the blur input prior to drawing blurred content."
-  bug: "255921628"
   is_fixed_read_only: true
   metadata {
     purpose: PURPOSE_BUGFIX

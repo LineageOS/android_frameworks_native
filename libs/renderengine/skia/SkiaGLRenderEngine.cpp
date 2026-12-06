@@ -337,26 +337,28 @@ bool SkiaGLRenderEngine::useProtectedContextImpl(GrProtected isProtected) {
     const EGLSurface surface =
         (isProtected == GrProtected::kYes) ?
         mProtectedPlaceholderSurface : mPlaceholderSurface;
-    const EGLContext context = (isProtected == GrProtected::kYes) ?
-        mProtectedEGLContext : mEGLContext;
+    const EGLContext context =
+            (isProtected == GrProtected::kYes) ? mProtectedEGLContext : mEGLContext;
 
     return eglMakeCurrent(mEGLDisplay, surface, surface, context) == EGL_TRUE;
 }
 
-void SkiaGLRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fenceFd) {
+void SkiaGLRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fenceFd,
+                                       const ftl::Flags<DrawingOptions> /*options*/) {
     if (fenceFd.get() >= 0 && !waitGpuFence(fenceFd)) {
         SFTRACE_NAME("SkiaGLRenderEngine::waitFenceImpl");
         sync_wait(fenceFd.get(), -1);
     }
 }
 
-base::unique_fd SkiaGLRenderEngine::flushAndSubmit(SkiaGpuContext* context,
-                                                   sk_sp<SkSurface> dstSurface) {
+base::expected<base::unique_fd, status_t> SkiaGLRenderEngine::flushAndSubmit(
+        SkiaGpuContext* context, const std::string& /* outputName */,
+        const ftl::Flags<DrawingOptions> /*options*/) {
     sk_sp<GrDirectContext> grContext = context->grDirectContext();
     {
-        SFTRACE_NAME("flush surface");
+        SFTRACE_NAME("flush context");
         auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_flush);
-        grContext->flush(dstSurface.get());
+        grContext->flush();
     }
     base::unique_fd drawFence = flushGL();
 
@@ -556,7 +558,8 @@ int SkiaGLRenderEngine::getContextPriority() {
     return value;
 }
 
-void SkiaGLRenderEngine::appendBackendSpecificInfoToDump(std::string& result) {
+void SkiaGLRenderEngine::appendBackendSpecificInfoToDump(
+        std::string& result, const ftl::Flags<DumpOptions> /*options*/) {
     const GLExtensions& extensions = GLExtensions::getInstance();
     StringAppendF(&result, "\n ------------RE GLES (Ganesh)------------\n");
     StringAppendF(&result, "EGL implementation : %s\n", extensions.getEGLVersion());

@@ -302,6 +302,11 @@ enum NetworkBlockedReason: int32_t {
      * The packet was blocked by Local Network Protection (LNP).
      */
     ANDROID_NETWORK_BLOCKED_REASON_LNP,
+
+    /**
+     * The packet was blocked by loopback interface restrictions.
+     */
+    ANDROID_NETWORK_BLOCKED_REASON_LOOPBACK_PERMISSIONS,
 };
 
 /**

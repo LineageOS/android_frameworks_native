@@ -17,9 +17,9 @@
 #include <android/gui/BnWindowInfosPublisher.h>
 #include <android/gui/IWindowInfosPublisher.h>
 #include <android/gui/WindowInfosListenerInfo.h>
+#include <android/gui/WindowInfosUpdate.h>
 #include <common/trace.h>
 #include <gui/ISurfaceComposer.h>
-#include <gui/WindowInfosUpdate.h>
 #include <scheduler/Time.h>
 
 #include "BackgroundExecutor.h"
@@ -74,8 +74,7 @@ void WindowInfosListenerInvoker::eraseListenerAndAckMessages(const wp<IBinder>& 
 
     std::vector<int64_t> vsyncIds;
     for (auto& [vsyncId, state] : mUnackedState) {
-        if (std::find(state.unackedListenerIds.begin(), state.unackedListenerIds.end(),
-                      listenerId) != state.unackedListenerIds.end()) {
+        if (state.unackedListenerIds.contains(listenerId)) {
             vsyncIds.push_back(vsyncId);
         }
     }
@@ -127,7 +126,7 @@ void WindowInfosListenerInvoker::windowInfosChanged(
     auto& unackedState = it->second;
     for (auto& pair : mWindowInfosListeners) {
         int64_t listenerId = pair.second.first;
-        unackedState.unackedListenerIds.push_back(listenerId);
+        unackedState.unackedListenerIds.insert(listenerId);
     }
 
     mDelayInfo.reset();
@@ -176,9 +175,7 @@ binder::Status WindowInfosListenerInvoker::ackWindowInfosReceived(int64_t vsyncI
         }
 
         auto& state = it->second;
-        state.unackedListenerIds.unstable_erase(std::find(state.unackedListenerIds.begin(),
-                                                          state.unackedListenerIds.end(),
-                                                          listenerId));
+        state.unackedListenerIds.erase(listenerId);
         if (!state.unackedListenerIds.empty()) {
             return;
         }

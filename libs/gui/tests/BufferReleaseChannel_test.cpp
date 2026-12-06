@@ -111,6 +111,23 @@ TEST_F(BufferReleaseChannelTest, ConsumerEndpointIsNonBlocking) {
               mConsumer->readReleaseFence(releaseCallbackId, releaseFence, maxAcquiredBufferCount));
 }
 
+// Verify that the BufferReleaseChannel producer returns WOULD_BLOCK when messages aren't being
+// consumed.
+TEST_F(BufferReleaseChannelTest, ProducerEndpointIsNonBlocking) {
+    ReleaseCallbackId releaseCallbackId{1, 2};
+    sp<Fence> fence = sp<Fence>::make(memfd_create("fake-fence-fd", 0));
+    uint32_t maxAcquiredBufferCount = 5;
+
+    // Write messages until we hit an error. If the socket isn't non-blocking, the write call will
+    // hang.
+    status_t status = OK;
+    while (status == OK) {
+        status = mProducer->writeReleaseFence(releaseCallbackId, fence, maxAcquiredBufferCount);
+    }
+
+    ASSERT_EQ(WOULD_BLOCK, status);
+}
+
 // Verify that we can write a message to the BufferReleaseChannel producer and read that message
 // using the BufferReleaseChannel consumer.
 TEST_F(BufferReleaseChannelTest, ProduceAndConsume) {
@@ -147,7 +164,8 @@ TEST_F(BufferReleaseChannelTest, ConsumerSocketReadOnly) {
 
 // Verify that BufferReleaseChannel::ProducerEndpoint's socket can't be read from.
 TEST_F(BufferReleaseChannelTest, ProducerSocketWriteOnly) {
-    ASSERT_EQ(0, read(mProducer->getFd().get(), nullptr, sizeof(uint64_t)));
+    uint64_t data = 0;
+    ASSERT_EQ(0, read(mProducer->getFd().get(), &data, sizeof(uint64_t)));
 }
 
 } // namespace android

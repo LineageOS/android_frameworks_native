@@ -15,11 +15,11 @@
  */
 
 use crate::binder::AsNative;
-use crate::error::{status_result, Result};
+use crate::error::{Result, status_result};
 use crate::proxy::SpIBinder;
 use crate::sys;
 
-use std::ffi::{c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_void};
 use std::os::raw::c_char;
 
 use libc::{sockaddr, sockaddr_un, sockaddr_vm, socklen_t};

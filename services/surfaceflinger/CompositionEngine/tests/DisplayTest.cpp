@@ -19,6 +19,7 @@
 #include <compositionengine/DisplayColorProfileCreationArgs.h>
 #include <compositionengine/DisplayCreationArgs.h>
 #include <compositionengine/DisplaySurface.h>
+#include <compositionengine/LayerFECompositionState.h>
 #include <compositionengine/RenderSurfaceCreationArgs.h>
 #include <compositionengine/impl/Display.h>
 #include <compositionengine/impl/RenderSurface.h>
@@ -598,7 +599,7 @@ TEST_F(DisplayChooseCompositionStrategyTest, takesEarlyOutIfGpuDisplay) {
 TEST_F(DisplayChooseCompositionStrategyTest, takesEarlyOutOnHwcError) {
     EXPECT_CALL(*mDisplay, anyLayersRequireClientComposition()).WillOnce(Return(false));
     EXPECT_CALL(mHwComposer,
-                getDeviceCompositionChanges(HalDisplayId(DEFAULT_DISPLAY_ID), false, _, _, _, _))
+                getDeviceCompositionChanges(HalDisplayId(DEFAULT_DISPLAY_ID), false, _, _, _, _, _))
             .WillOnce(Return(INVALID_OPERATION));
 
     chooseCompositionStrategy(mDisplay.get());
@@ -622,8 +623,8 @@ TEST_F(DisplayChooseCompositionStrategyTest, normalOperation) {
             .WillOnce(Return(false));
 
     EXPECT_CALL(mHwComposer,
-                getDeviceCompositionChanges(HalDisplayId(DEFAULT_DISPLAY_ID), true, _, _, _, _))
-            .WillOnce(testing::DoAll(testing::SetArgPointee<5>(mDeviceRequestedChanges),
+                getDeviceCompositionChanges(HalDisplayId(DEFAULT_DISPLAY_ID), true, _, _, _, _, _))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<6>(mDeviceRequestedChanges),
                                      Return(NO_ERROR)));
     EXPECT_CALL(*mDisplay, applyChangedTypesToLayers(mDeviceRequestedChanges.changedTypes))
             .Times(1);
@@ -676,8 +677,8 @@ TEST_F(DisplayChooseCompositionStrategyTest, normalOperationWithChanges) {
             .WillOnce(Return(false));
 
     EXPECT_CALL(mHwComposer,
-                getDeviceCompositionChanges(HalDisplayId(DEFAULT_DISPLAY_ID), true, _, _, _, _))
-            .WillOnce(DoAll(SetArgPointee<5>(mDeviceRequestedChanges), Return(NO_ERROR)));
+                getDeviceCompositionChanges(HalDisplayId(DEFAULT_DISPLAY_ID), true, _, _, _, _, _))
+            .WillOnce(DoAll(SetArgPointee<6>(mDeviceRequestedChanges), Return(NO_ERROR)));
     EXPECT_CALL(*mDisplay, applyChangedTypesToLayers(mDeviceRequestedChanges.changedTypes))
             .Times(1);
     EXPECT_CALL(*mDisplay, applyDisplayRequests(mDeviceRequestedChanges.displayRequests)).Times(1);
@@ -712,6 +713,96 @@ TEST_F(DisplayGetSkipColorTransformTest, checksDisplayCapability) {
                                      DisplayCapability::SKIP_CLIENT_COLOR_TRANSFORM))
             .WillOnce(Return(true));
     EXPECT_TRUE(mDisplay->getSkipColorTransform());
+}
+
+/*
+ * Display::hasSecureLayers()
+ */
+
+using DisplayHasSecureLayersTest = DisplayWithLayersTestCommon;
+
+TEST_F(DisplayHasSecureLayersTest, returnsFalseIfNoLayers) {
+    // Verifies that an empty display correctly reports having no secure layers.
+    auto args = getDisplayCreationArgsForPhysicalDisplay();
+    auto display = impl::createDisplay(mCompositionEngine, args);
+    EXPECT_FALSE(display->hasSecureLayers());
+}
+
+TEST_F(DisplayHasSecureLayersTest, returnsFalseIfNoSecureOrProtectedLayers) {
+    // Verifies that if all layers are neither secure nor protected, it returns false.
+    LayerFECompositionState state1;
+    state1.isSecure = false;
+    state1.hasProtectedContent = false;
+    EXPECT_CALL(*mLayer1.layerFE, getCompositionState()).WillRepeatedly(Return(&state1));
+
+    LayerFECompositionState state2;
+    state2.isSecure = false;
+    state2.hasProtectedContent = false;
+    EXPECT_CALL(*mLayer2.layerFE, getCompositionState()).WillRepeatedly(Return(&state2));
+
+    LayerFECompositionState state3;
+    state3.isSecure = false;
+    state3.hasProtectedContent = false;
+    EXPECT_CALL(*mLayer3.layerFE, getCompositionState()).WillRepeatedly(Return(&state3));
+
+    EXPECT_FALSE(mDisplay->hasSecureLayers());
+}
+
+TEST_F(DisplayHasSecureLayersTest, returnsTrueIfSecureLayerPresent) {
+    // Verifies that the presence of at least one secure layer yields true.
+    LayerFECompositionState state1;
+    state1.isSecure = false;
+    state1.hasProtectedContent = false;
+    EXPECT_CALL(*mLayer1.layerFE, getCompositionState()).WillRepeatedly(Return(&state1));
+
+    LayerFECompositionState state2;
+    state2.isSecure = true;
+    state2.hasProtectedContent = false;
+    EXPECT_CALL(*mLayer2.layerFE, getCompositionState()).WillRepeatedly(Return(&state2));
+
+    LayerFECompositionState state3;
+    state3.isSecure = false;
+    state3.hasProtectedContent = false;
+    EXPECT_CALL(*mLayer3.layerFE, getCompositionState()).WillRepeatedly(Return(&state3));
+
+    EXPECT_TRUE(mDisplay->hasSecureLayers());
+}
+
+TEST_F(DisplayHasSecureLayersTest, returnsTrueIfProtectedLayerPresent) {
+    // Verifies that the presence of at least one protected layer yields true.
+    LayerFECompositionState state1;
+    state1.isSecure = false;
+    state1.hasProtectedContent = false;
+    EXPECT_CALL(*mLayer1.layerFE, getCompositionState()).WillRepeatedly(Return(&state1));
+
+    LayerFECompositionState state2;
+    state2.isSecure = false;
+    state2.hasProtectedContent = true;
+    EXPECT_CALL(*mLayer2.layerFE, getCompositionState()).WillRepeatedly(Return(&state2));
+
+    LayerFECompositionState state3;
+    state3.isSecure = false;
+    state3.hasProtectedContent = false;
+    EXPECT_CALL(*mLayer3.layerFE, getCompositionState()).WillRepeatedly(Return(&state3));
+
+    EXPECT_TRUE(mDisplay->hasSecureLayers());
+}
+
+TEST_F(DisplayHasSecureLayersTest, handlesNullCompositionState) {
+    // Verifies that a null composition state is handled gracefully without crashing.
+    EXPECT_CALL(*mLayer1.layerFE, getCompositionState()).WillRepeatedly(Return(nullptr));
+
+    LayerFECompositionState state2;
+    state2.isSecure = false;
+    state2.hasProtectedContent = false;
+    EXPECT_CALL(*mLayer2.layerFE, getCompositionState()).WillRepeatedly(Return(&state2));
+
+    LayerFECompositionState state3;
+    state3.isSecure = false;
+    state3.hasProtectedContent = false;
+    EXPECT_CALL(*mLayer3.layerFE, getCompositionState()).WillRepeatedly(Return(&state3));
+
+    EXPECT_FALSE(mDisplay->hasSecureLayers());
 }
 
 /*
@@ -905,6 +996,8 @@ TEST_F(DisplayPresentAndGetFrameFencesTest, returnsPresentAndLayerFences) {
     sp<Fence> layer1Fence = sp<Fence>::make();
     sp<Fence> layer2Fence = sp<Fence>::make();
 
+    EXPECT_CALL(*mLayer1.layerFE, hasPreviousBuffer()).WillRepeatedly(Return(true));
+    EXPECT_CALL(*mLayer2.layerFE, hasPreviousBuffer()).WillRepeatedly(Return(true));
     EXPECT_CALL(mHwComposer, presentAndGetReleaseFences(HalDisplayId(DEFAULT_DISPLAY_ID), _))
             .Times(1);
     EXPECT_CALL(mHwComposer, getPresentFence(HalDisplayId(DEFAULT_DISPLAY_ID)))

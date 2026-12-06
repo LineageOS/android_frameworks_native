@@ -17,8 +17,8 @@
 #include <sysexits.h>
 #include <unistd.h>
 
+#include <cstdio>
 #include <filesystem>
-#include <iostream>
 
 #include <android-base/logging.h>
 #include <android-base/properties.h>
@@ -106,7 +106,8 @@ int Dispatch(const char* name, const ServiceRetriever& serviceRetriever,
     }
     LOG(INFO) << "Finish setting up RPC on service " << name << " on port " << port;
 
-    std::cout << port << std::endl;
+    printf("%u\n", port);
+    fflush(stdout);
 
     TEMP_FAILURE_RETRY(pause());
 
@@ -233,7 +234,8 @@ int wrapServiceManager(const ServiceRetriever& serviceRetriever,
         return EX_SOFTWARE;
     }
     LOG(INFO) << "Finish wrapping servicemanager with RPC on port " << port;
-    std::cout << port << std::endl;
+    printf("%u\n", port);
+    fflush(stdout);
     rpcServer->join();
 
     LOG(FATAL) << "Wrapped servicemanager exits; this should not happen!";
@@ -256,7 +258,8 @@ void exitOnAdbDebuggingDisabled() {
     auto adb = android::waitForService<IAdbManager>(String16("adb"));
     CHECK(adb != nullptr) << "Unable to retrieve service adb";
     auto status = adb->registerCallback(sp<AdbCallback>::make());
-    CHECK(status.isOk()) << "Unable to call IAdbManager::registerCallback: " << status;
+    CHECK(status.isOk()) << "Unable to call IAdbManager::registerCallback: "
+                         << status.toString8().c_str();
 }
 
 // Log to logd. For warning and more severe messages, also log to stderr.
@@ -266,9 +269,9 @@ public:
                     unsigned int line, const char* message) {
         mLogdLogger(id, severity, tag, file, line, message);
         if (severity >= LogSeverity::WARNING) {
-            std::cout << std::flush;
+            fflush(stdout);
             auto progname = std::filesystem::path(getprogname()).filename();
-            std::cerr << progname << ": " << message << std::endl;
+            fprintf(stderr, "%s: %s\n", progname.c_str(), message);
         }
     }
 

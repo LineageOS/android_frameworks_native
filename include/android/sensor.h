@@ -813,10 +813,8 @@ ASensor const* ASensorManager_getDefaultSensor(ASensorManager* manager, int type
 /**
  * Returns the default sensor with the given type and wakeUp properties or NULL if no sensor
  * of this type and wakeUp properties exists.
- *
- * Available since API level 21.
  */
-ASensor const* ASensorManager_getDefaultSensorEx(ASensorManager* manager, int type, bool wakeUp) __INTRODUCED_IN(21);
+ASensor const* ASensorManager_getDefaultSensorEx(ASensorManager* manager, int type, bool wakeUp);
 
 /**
  * Creates a new sensor event queue and associate it with a looper.
@@ -1074,38 +1072,28 @@ int ASensor_getMinDelay(ASensor const* sensor);
 /**
  * Returns the maximum size of batches for this sensor. Batches will often be
  * smaller, as the hardware fifo might be used for other sensors.
- *
- * Available since API level 21.
  */
-int ASensor_getFifoMaxEventCount(ASensor const* sensor) __INTRODUCED_IN(21);
+int ASensor_getFifoMaxEventCount(ASensor const* sensor);
 
 /**
  * Returns the hardware batch fifo size reserved to this sensor.
- *
- * Available since API level 21.
  */
-int ASensor_getFifoReservedEventCount(ASensor const* sensor) __INTRODUCED_IN(21);
+int ASensor_getFifoReservedEventCount(ASensor const* sensor);
 
 /**
  * Returns this sensor's string type.
- *
- * Available since API level 21.
  */
-const char* ASensor_getStringType(ASensor const* sensor) __INTRODUCED_IN(21);
+const char* ASensor_getStringType(ASensor const* sensor);
 
 /**
  * Returns the reporting mode for this sensor. One of AREPORTING_MODE_* constants.
- *
- * Available since API level 21.
  */
-int ASensor_getReportingMode(ASensor const* sensor) __INTRODUCED_IN(21);
+int ASensor_getReportingMode(ASensor const* sensor);
 
 /**
  * Returns true if this is a wake up sensor, false otherwise.
- *
- * Available since API level 21.
  */
-bool ASensor_isWakeUpSensor(ASensor const* sensor) __INTRODUCED_IN(21);
+bool ASensor_isWakeUpSensor(ASensor const* sensor);
 
 /**
  * Test if sensor supports a certain type of direct channel.

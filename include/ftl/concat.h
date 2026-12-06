@@ -18,6 +18,8 @@
 
 #include <ftl/details/concat.h>
 
+#include <algorithm>
+
 namespace android::ftl {
 
 // Lightweight (not allocating nor sprintf-based) concatenation. The variadic arguments can be
@@ -44,10 +46,7 @@ struct Concat<N, T, Ts...> : Concat<N + details::StaticString<T>::N, Ts...> {
     using Str = details::StaticString<T>;
     const Str str(v);
 
-    // TODO: Replace with constexpr std::copy in C++20.
-    for (auto it = str.view.begin(); it != str.view.end();) {
-      *this->end_++ = *it++;
-    }
+    this->end_ = std::copy(str.view.begin(), str.view.end(), this->end_);
 
     using Base = Concat<N + Str::N, Ts...>;
     this->Base::append(args...);
@@ -62,8 +61,7 @@ struct Concat<N> {
   constexpr const char* c_str() const { return buffer_; }
 
   constexpr std::string_view str() const {
-    // TODO: Replace with {buffer_, end_} in C++20.
-    return {buffer_, size()};
+    return {buffer_, end_};
   }
 
  protected:

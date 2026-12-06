@@ -22,6 +22,8 @@
 #include "Tracing/tools/LayerTraceGenerator.h"
 #include "TransactionTracing.h"
 
+#include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
+#include <android/tracing/winscope/surfaceflinger_layers.pbzero.h>
 #include <common/trace.h>
 #include <log/log.h>
 #include <perfetto/tracing.h>
@@ -31,6 +33,7 @@ namespace android {
 
 LayerTracing::LayerTracing() {
     mTakeLayersSnapshotProto = [](uint32_t, const OnLayersSnapshotCallback&) {};
+    mTakeInitialLayersPatchProto = [](uint32_t, const OnLayersPatchCallback&) {};
     LayerDataSource::Initialize(*this);
 }
 
@@ -47,6 +50,11 @@ void LayerTracing::setTakeLayersSnapshotProtoFunction(
     mTakeLayersSnapshotProto = callback;
 }
 
+void LayerTracing::setTakeInitialLayersPatchProtoFunction(
+        const std::function<void(uint32_t, const OnLayersPatchCallback&)>& callback) {
+    mTakeInitialLayersPatchProto = callback;
+}
+
 void LayerTracing::setTransactionTracing(TransactionTracing& transactionTracing) {
     mTransactionTracing = &transactionTracing;
 }
@@ -60,7 +68,7 @@ void LayerTracing::onStart(Mode mode, uint32_t flags) {
             // It might take a while before a layers change occurs and a "spontaneous" snapshot is
             // taken. Let's manually take a snapshot, so that the trace's first entry will contain
             // the current layers state.
-            auto onLayersSnapshot = [this](perfetto::protos::LayersSnapshotProto&& snapshot) {
+            auto onLayersSnapshot = [this](com::android::internal::LayersSnapshotProto&& snapshot) {
                 addProtoSnapshotToOstream(std::move(snapshot), Mode::MODE_ACTIVE);
             };
             mTakeLayersSnapshotProto(flags, onLayersSnapshot);
@@ -93,6 +101,23 @@ void LayerTracing::onStart(Mode mode, uint32_t flags) {
             ALOGD("Started dump tracing");
             break;
         }
+        case Mode::MODE_PROTOVM: {
+            if (!FlagManager::getInstance().enable_always_on_layer_tracing()) {
+                ALOGE("Cannot start ProtoVM tracing: flag enable_always_on_layer_tracing is "
+                      "disabled");
+                return;
+            }
+
+            ALOGD("Started ProtoVM tracing (waiting for initial snapshot)");
+            auto onLayersPatch = [this, flags](com::android::internal::LayersPatchProto&& patch) {
+                writePatchToPerfetto(std::move(patch));
+                mIsProtoVmTracingActive.store(true);
+                mProtoVmTracingFlags.store(flags);
+            };
+            mTakeInitialLayersPatchProto(flags, onLayersPatch);
+            ALOGD("Started ProtoVM tracing (traced initial snapshot)");
+            break;
+        }
         default: {
             ALOGE("Started unknown tracing mode (0x%02x)", mode);
         }
@@ -120,7 +145,13 @@ void LayerTracing::onFlush(Mode mode, uint32_t flags, bool isBugreport) {
     }
 
     auto transactionTrace = mTransactionTracing->writeToProto();
-    LayerTraceGenerator{}.generate(transactionTrace, flags, *this);
+    LayerTraceGenerator{}
+            .generateLayersFromTransactionProto(transactionTrace, flags,
+                                                [&](com::android::internal::LayersSnapshotProto&&
+                                                            snapshot) {
+                                                    addProtoSnapshotToOstream(std::move(snapshot),
+                                                                              Mode::MODE_GENERATED);
+                                                });
     ALOGD("Flushed generated tracing");
 }
 
@@ -133,13 +164,20 @@ void LayerTracing::onStop(Mode mode, uint32_t flags, std::function<void()>&& def
             break;
         }
         case Mode::MODE_DUMP: {
-            auto onLayersSnapshot = [this, deferredStopDone = std::move(deferredStopDone)](
-                                            perfetto::protos::LayersSnapshotProto&& snapshot) {
-                addProtoSnapshotToOstream(std::move(snapshot), Mode::MODE_DUMP);
-                deferredStopDone();
-                ALOGD("Stopped dump tracing (written single snapshot)");
-            };
+            auto onLayersSnapshot =
+                    [this, deferredStopDone = std::move(deferredStopDone)](
+                            com::android::internal::LayersSnapshotProto&& snapshot) {
+                        addProtoSnapshotToOstream(std::move(snapshot), Mode::MODE_DUMP);
+                        deferredStopDone();
+                        ALOGD("Stopped dump tracing (written single snapshot)");
+                    };
             mTakeLayersSnapshotProto(flags, onLayersSnapshot);
+            break;
+        }
+        case Mode::MODE_PROTOVM: {
+            mIsProtoVmTracingActive.store(false);
+            deferredStopDone();
+            ALOGD("Stopped ProtoVM tracing");
             break;
         }
         default: {
@@ -148,7 +186,7 @@ void LayerTracing::onStop(Mode mode, uint32_t flags, std::function<void()>&& def
     }
 }
 
-void LayerTracing::addProtoSnapshotToOstream(perfetto::protos::LayersSnapshotProto&& snapshot,
+void LayerTracing::addProtoSnapshotToOstream(com::android::internal::LayersSnapshotProto&& snapshot,
                                              Mode mode) {
     SFTRACE_CALL();
     if (mOutStream) {
@@ -162,34 +200,44 @@ bool LayerTracing::isActiveTracingStarted() const {
     return mIsActiveTracingStarted.load();
 }
 
+bool LayerTracing::isProtoVmTracingActive() const {
+    return mIsProtoVmTracingActive.load();
+}
+
 uint32_t LayerTracing::getActiveTracingFlags() const {
     return mActiveTracingFlags.load();
+}
+
+uint32_t LayerTracing::getProtoVmTracingFlags() const {
+    return mProtoVmTracingFlags.load();
 }
 
 bool LayerTracing::isActiveTracingFlagSet(Flag flag) const {
     return (mActiveTracingFlags.load() & flag) != 0;
 }
 
-perfetto::protos::LayersTraceFileProto LayerTracing::createTraceFileProto() {
-    perfetto::protos::LayersTraceFileProto fileProto;
+com::android::internal::LayersTraceFileProto LayerTracing::createTraceFileProto() {
+    com::android::internal::LayersTraceFileProto fileProto;
     fileProto.set_magic_number(
-            static_cast<uint64_t>(perfetto::protos::LayersTraceFileProto_MagicNumber_MAGIC_NUMBER_H)
+            static_cast<uint64_t>(
+                    com::android::internal::LayersTraceFileProto_MagicNumber_MAGIC_NUMBER_H)
                     << 32 |
-            perfetto::protos::LayersTraceFileProto_MagicNumber_MAGIC_NUMBER_L);
+            com::android::internal::LayersTraceFileProto_MagicNumber_MAGIC_NUMBER_L);
     auto timeOffsetNs = static_cast<uint64_t>(systemTime(SYSTEM_TIME_REALTIME) -
                                               systemTime(SYSTEM_TIME_MONOTONIC));
     fileProto.set_real_to_elapsed_time_offset_nanos(timeOffsetNs);
     return fileProto;
 }
 
-void LayerTracing::writeSnapshotToStream(perfetto::protos::LayersSnapshotProto&& snapshot) const {
+void LayerTracing::writeSnapshotToStream(
+        com::android::internal::LayersSnapshotProto&& snapshot) const {
     auto fileProto = createTraceFileProto();
     *fileProto.add_entry() = std::move(snapshot);
     mOutStream->get() << fileProto.SerializeAsString();
 }
 
-void LayerTracing::writeSnapshotToPerfetto(const perfetto::protos::LayersSnapshotProto& snapshot,
-                                           Mode srcMode) {
+void LayerTracing::writeSnapshotToPerfetto(
+        const com::android::internal::LayersSnapshotProto& snapshot, Mode srcMode) {
     SFTRACE_CALL();
     const auto snapshotBytes = snapshot.SerializeAsString();
 
@@ -214,7 +262,11 @@ void LayerTracing::writeSnapshotToPerfetto(const perfetto::protos::LayersSnapsho
             auto packet = context.NewTracePacket();
             packet->set_timestamp(static_cast<uint64_t>(snapshot.elapsed_realtime_nanos()));
             packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-            auto* snapshotProto = packet->set_surfaceflinger_layers_snapshot();
+            auto* snapshotProto =
+                    static_cast<
+                            com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket*>(
+                            packet.get())
+                            ->set_surfaceflinger_layers_snapshot();
             snapshotProto->AppendRawProtoBytes(snapshotBytes.data(), snapshotBytes.size());
         }
         {
@@ -223,6 +275,37 @@ void LayerTracing::writeSnapshotToPerfetto(const perfetto::protos::LayersSnapsho
             context.NewTracePacket();
         }
     });
+}
+
+void LayerTracing::writePatchBytesToPerfetto(const uint8_t* data, size_t size,
+                                             int64_t elapsedRealtimeNanos) {
+    SFTRACE_CALL();
+    LayerDataSource::Trace([&](LayerDataSource::TraceContext context) {
+        if (context.GetCustomTlsState()->mMode != Mode::MODE_PROTOVM) {
+            return;
+        }
+
+        auto packet = context.NewTracePacket();
+        packet->set_timestamp(static_cast<uint64_t>(elapsedRealtimeNanos));
+        packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
+        auto* winscopeExtensions =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket*>(
+                        packet.get())
+                        ->set_winscope_extensions();
+        auto* patchProto =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeExtensions*>(
+                        winscopeExtensions)
+                        ->set_surfaceflinger_layers_patch();
+        patchProto->AppendRawProtoBytes(data, size);
+    });
+}
+
+void LayerTracing::writePatchToPerfetto(const com::android::internal::LayersPatchProto& patch) {
+    const auto patchBytes = patch.SerializeAsString();
+    if (!patchBytes.empty()) {
+        writePatchBytesToPerfetto(reinterpret_cast<const uint8_t*>(patchBytes.data()),
+                                  patchBytes.size(), patch.elapsed_realtime_nanos());
+    }
 }
 
 bool LayerTracing::checkAndUpdateLastVsyncIdWrittenToPerfetto(Mode mode, std::int64_t vsyncId) {

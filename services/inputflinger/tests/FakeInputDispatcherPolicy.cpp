@@ -23,6 +23,12 @@
 
 namespace android {
 
+using ::testing::AllOf;
+using ::testing::Eq;
+using ::testing::Field;
+using ::testing::FloatEq;
+using ::testing::Optional;
+
 // How long to wait when we are expecting an event to occur.
 // This should be long, so that tests are not flaky when the device is slow.
 static constexpr std::chrono::nanoseconds EVENT_SHOULD_OCCUR_TIMEOUT = 5s;
@@ -35,11 +41,7 @@ static constexpr std::chrono::nanoseconds EVENT_SHOULD_NOT_OCCUR_TIMEOUT = 10ms;
 void FakeInputDispatcherPolicy::assertFilterInputEventWasCalled(const NotifyKeyArgs& args) {
     assertFilterInputEventWasCalledInternal([&args](const InputEvent& event) {
         ASSERT_EQ(event.getType(), InputEventType::KEY);
-        if (args.displayId != ui::LogicalDisplayId::INVALID) {
-            EXPECT_EQ(event.getDisplayId(), args.displayId);
-        } else {
-            EXPECT_EQ(event.getDisplayId(), ui::LogicalDisplayId::DEFAULT);
-        }
+        EXPECT_EQ(event.getDisplayId(), args.displayId);
 
         const auto& keyEvent = static_cast<const KeyEvent&>(event);
         EXPECT_EQ(keyEvent.getEventTime(), args.eventTime);
@@ -98,6 +100,32 @@ void FakeInputDispatcherPolicy::assertOnPointerDownWasNotCalled() {
             << "Expected onPointerDownOutsideFocus to not have been called";
 }
 
+MATCHER_P2(WithPreNoFocusedWindowAnr, applicationHandle, expectedTimeout,
+           "PreNoFocusedWindowAnrResult with specified applicationHandle and timeoutDuration") {
+    bool match = arg.appHandle == applicationHandle && arg.elapsedDuration >= 0ms &&
+            arg.elapsedDuration <= expectedTimeout && arg.timeoutDuration == expectedTimeout;
+    if (!match) {
+        *result_listener << "expected applicationHandle " << applicationHandle.get()
+                         << " and timeoutDuration " << expectedTimeout.count()
+                         << "ms, but got applicationHandle " << arg.appHandle.get()
+                         << ", elapsedDuration " << arg.elapsedDuration.count()
+                         << "ms, and timeoutDuration " << arg.timeoutDuration.count() << "ms";
+    }
+    return match;
+}
+
+MATCHER_P2(WithPreWindowUnresponsive, expectedToken, expectedPid,
+           "PreWindowUnresponsiveResult with specified token and pid") {
+    bool match = arg.token == expectedToken && arg.pid == expectedPid;
+    if (!match) {
+        *result_listener << "expected token " << expectedToken.get() << " and pid "
+                         << (expectedPid ? expectedPid->toString() : "std::nullopt")
+                         << ", but got token " << arg.token.get() << " and pid "
+                         << (arg.pid ? arg.pid->toString() : "std::nullopt");
+    }
+    return match;
+}
+
 /**
  * Asserts that notifyPreNoFocusedWindowAnr() was called within the given timeout
  * and validates the reported application and timing information.
@@ -123,15 +151,9 @@ void FakeInputDispatcherPolicy::assertNotifyPreNoFocusedWindowAnrWasCalled(
     std::optional<PreNoFocusedWindowAnrResult> anrWarningResult =
             getItemFromStorageLockedInterruptible(waitDuration, mPreNoFocusedWindowAnrs, lock,
                                                   mNotifyPreNoFocusedWindowAnr);
-    ASSERT_TRUE(anrWarningResult.has_value()) << "Did not receive ANR warning";
-
-    ASSERT_EQ(expectedApplication, anrWarningResult.value().appHandle);
-    // The elapsed duration should be between 0 and the timeout duration.
-    // Note that it can be 0ms (< 1000us) if the timeout is smaller than
-    // the window's anr timeout.
-    ASSERT_GE(anrWarningResult.value().elapsedDuration, 0ms);
-    ASSERT_LE(anrWarningResult.value().elapsedDuration, expectedTimeout);
-    ASSERT_EQ(expectedTimeout, anrWarningResult.value().timeoutDuration);
+    ASSERT_THAT(anrWarningResult,
+                Optional(WithPreNoFocusedWindowAnr(expectedApplication, expectedTimeout)))
+            << "Did not receive ANR warning";
 }
 
 void FakeInputDispatcherPolicy::assertNotifyPreNoFocusedWindowAnrWasNotCalled(
@@ -154,6 +176,45 @@ void FakeInputDispatcherPolicy::assertNotifyNoFocusedWindowAnrWasCalled(
     ASSERT_NO_FATAL_FAILURE(
             application = getAnrTokenLockedInterruptible(timeout, mAnrApplications, lock));
     ASSERT_EQ(expectedApplication, application);
+}
+
+void FakeInputDispatcherPolicy::notifyPreWindowUnresponsive(
+        const sp<IBinder>& token, std::optional<gui::Pid> pid, int32_t eventId,
+        std::chrono::milliseconds elapsedMs, std::chrono::milliseconds timeoutDuration) {
+    std::scoped_lock lock(mLock);
+    mPreWindowUnresponsives.push({token, pid, eventId, elapsedMs, timeoutDuration});
+    mNotifyPreWindowUnresponsive.notify_all();
+}
+
+void FakeInputDispatcherPolicy::assertNotifyPreWindowUnresponsiveWasCalled(
+        std::chrono::nanoseconds waitDuration, const sp<gui::WindowInfoHandle>& window) {
+    LOG_ALWAYS_FATAL_IF(window == nullptr, "window should not be null");
+    assertNotifyPreWindowUnresponsiveWasCalled(waitDuration, window->getToken(),
+                                               window->getInfo()->ownerPid);
+}
+
+void FakeInputDispatcherPolicy::assertNotifyPreWindowUnresponsiveWasCalled(
+        std::chrono::nanoseconds waitDuration, const sp<IBinder>& expectedToken,
+        std::optional<gui::Pid> expectedPid) {
+    std::unique_lock lock(mLock);
+    android::base::ScopedLockAssertion assumeLocked(mLock);
+
+    std::optional<PreWindowUnresponsiveResult> result =
+            getItemFromStorageLockedInterruptible(waitDuration, mPreWindowUnresponsives, lock,
+                                                  mNotifyPreWindowUnresponsive);
+    ASSERT_THAT(result, Optional(WithPreWindowUnresponsive(expectedToken, expectedPid)))
+            << "Did not receive pre-window-unresponsive notification";
+}
+
+void FakeInputDispatcherPolicy::assertNotifyPreWindowUnresponsiveWasNotCalled(
+        std::chrono::nanoseconds timeout) {
+    std::unique_lock lock(mLock);
+    android::base::ScopedLockAssertion assumeLocked(mLock);
+    const bool gotOne =
+            mNotifyPreWindowUnresponsive.wait_for(lock, timeout, [this]() REQUIRES(mLock) {
+                return !mPreWindowUnresponsives.empty();
+            });
+    ASSERT_FALSE(gotOne) << "Unexpected pre-window-unresponsive notification was received";
 }
 
 void FakeInputDispatcherPolicy::assertNotifyWindowUnresponsiveWasCalled(
@@ -252,7 +313,7 @@ void FakeInputDispatcherPolicy::assertSetPointerCaptureNotCalled() {
 
 void FakeInputDispatcherPolicy::assertNotifyDropWindowWasCalled(
         const InputDispatcherInterface& dispatcher, const sp<IBinder>& targetToken, vec2 location,
-        vec2 rawLocation) {
+        vec2 rawLocation, int32_t metaState) {
     std::unique_lock lock(mLock);
     base::ScopedLockAssertion assumeLocked(mLock);
 
@@ -263,6 +324,7 @@ void FakeInputDispatcherPolicy::assertNotifyDropWindowWasCalled(
     ASSERT_EQ(targetToken, event->token);
     EXPECT_EQ(location, event->location);
     EXPECT_EQ(rawLocation, event->rawLocation);
+    EXPECT_EQ(metaState, event->metaState);
 }
 
 void FakeInputDispatcherPolicy::assertNotifyInputChannelBrokenWasCalled(const sp<IBinder>& token) {
@@ -286,6 +348,39 @@ void FakeInputDispatcherPolicy::setStaleEventTimeout(std::chrono::nanoseconds ti
 void FakeInputDispatcherPolicy::setInterceptKeyBeforeDispatchingResult(
         std::variant<nsecs_t, inputdispatcher::KeyEntry::InterceptKeyResult> result) {
     mInterceptKeyBeforeDispatchingResult = result;
+}
+
+void FakeInputDispatcherPolicy::assertInterceptKeyPolicyFlags(
+        ftl::Flags<PolicyFlag> expectedFlags) {
+    std::unique_lock lock(mLock);
+    base::ScopedLockAssertion assumeLocked(mLock);
+    std::optional<uint32_t> flags =
+            getItemFromStorageLockedInterruptible(EVENT_SHOULD_OCCUR_TIMEOUT,
+                                                  mInterceptKeyPolicyFlags, lock,
+                                                  mNotifyInterceptKey);
+    ASSERT_TRUE(flags.has_value());
+    ASSERT_EQ(expectedFlags.string(), ftl::Flags<PolicyFlag>(*flags).string())
+            << "Raw values: expected=0x" << std::hex << expectedFlags.get() << ", actual=0x"
+            << *flags;
+}
+
+void FakeInputDispatcherPolicy::assertInterceptMotionPolicyFlags(
+        ftl::Flags<PolicyFlag> expectedFlags) {
+    std::unique_lock lock(mLock);
+    base::ScopedLockAssertion assumeLocked(mLock);
+    std::optional<uint32_t> flags =
+            getItemFromStorageLockedInterruptible(EVENT_SHOULD_OCCUR_TIMEOUT,
+                                                  mInterceptMotionPolicyFlags, lock,
+                                                  mNotifyInterceptMotion);
+    ASSERT_TRUE(flags.has_value());
+    ASSERT_EQ(expectedFlags.string(), ftl::Flags<PolicyFlag>(*flags).string())
+            << "Raw values: expected=0x" << std::hex << expectedFlags.get() << ", actual=0x"
+            << *flags;
+}
+
+void FakeInputDispatcherPolicy::assertInterceptMotionBeforeQueueingNotCalled() {
+    std::scoped_lock lock(mLock);
+    ASSERT_TRUE(mInterceptMotionPolicyFlags.empty());
 }
 
 void FakeInputDispatcherPolicy::assertFocusedDisplayNotified(ui::LogicalDisplayId expectedDisplay) {
@@ -496,12 +591,11 @@ bool FakeInputDispatcherPolicy::filterInputEvent(const InputEvent& inputEvent,
     return true;
 }
 
-void FakeInputDispatcherPolicy::interceptKeyBeforeQueueing(const KeyEvent& inputEvent, uint32_t&) {
-    {
-        std::scoped_lock lock(mLock);
-        mInterceptKeyBeforeQueueingEvent.push(inputEvent);
-        mNotifyInterceptKeyBeforeQueueing.notify_all();
-    }
+void FakeInputDispatcherPolicy::interceptKeyBeforeQueueing(const KeyEvent& inputEvent,
+                                                           uint32_t& policyFlags) {
+    std::scoped_lock lock(mLock);
+    mInterceptKeyPolicyFlags.push(policyFlags);
+    mNotifyInterceptKey.notify_all();
     if (inputEvent.getAction() == AKEY_EVENT_ACTION_UP) {
         // Clear intercept state when we handled the event.
         if (std::holds_alternative<nsecs_t>(mInterceptKeyBeforeDispatchingResult)) {
@@ -510,20 +604,13 @@ void FakeInputDispatcherPolicy::interceptKeyBeforeQueueing(const KeyEvent& input
     }
 }
 
-void FakeInputDispatcherPolicy::assertInterceptKeyBeforeQueueingWasCalled(
-        const ::testing::Matcher<KeyEvent>& matcher) {
-    std::unique_lock lock(mLock);
-    base::ScopedLockAssertion assumeLocked(mLock);
-    std::optional<KeyEvent> event =
-            getItemFromStorageLockedInterruptible(EVENT_SHOULD_OCCUR_TIMEOUT,
-                                                  mInterceptKeyBeforeQueueingEvent, lock,
-                                                  mNotifyInterceptKeyBeforeQueueing);
-    ASSERT_TRUE(event.has_value()) << "Expected interceptKeyBeforeQueueing to have been called.";
-    ASSERT_THAT(*event, matcher);
+void FakeInputDispatcherPolicy::interceptMotionBeforeQueueing(ui::LogicalDisplayId displayId,
+                                                              uint32_t source, int32_t action,
+                                                              nsecs_t when, uint32_t& policyFlags) {
+    std::scoped_lock lock(mLock);
+    mInterceptMotionPolicyFlags.push(policyFlags);
+    mNotifyInterceptMotion.notify_all();
 }
-
-void FakeInputDispatcherPolicy::interceptMotionBeforeQueueing(ui::LogicalDisplayId, uint32_t,
-                                                              int32_t, nsecs_t, uint32_t&) {}
 
 std::variant<nsecs_t, inputdispatcher::KeyEntry::InterceptKeyResult>
 FakeInputDispatcherPolicy::interceptKeyBeforeDispatching(const sp<IBinder>&, const KeyEvent& event,
@@ -573,7 +660,8 @@ void FakeInputDispatcherPolicy::notifySwitch(nsecs_t when, uint32_t switchValues
     // We simply reconstruct NotifySwitchArgs in policy because InputDispatcher is
     // essentially a passthrough for notifySwitch.
     mLastNotifySwitch =
-            NotifySwitchArgs(InputEvent::nextId(), when, policyFlags, switchValues, switchMask);
+            NotifySwitchArgs(InputEvent::nextId(), when, ftl::Flags<PolicyFlag>(policyFlags),
+                             switchValues, switchMask);
 }
 
 void FakeInputDispatcherPolicy::pokeUserActivity(nsecs_t eventTime, int32_t eventType,
@@ -599,9 +687,9 @@ void FakeInputDispatcherPolicy::setPointerCapture(const PointerCaptureRequest& r
 }
 
 void FakeInputDispatcherPolicy::notifyDropWindow(const sp<IBinder>& token, vec2 location,
-                                                 vec2 rawLocation) {
+                                                 vec2 rawLocation, int32_t metaState) {
     std::scoped_lock lock(mLock);
-    mDropEvents.push({token, location, rawLocation});
+    mDropEvents.push({token, location, rawLocation, metaState});
     mNotifyDropWindow.notify_all();
 }
 

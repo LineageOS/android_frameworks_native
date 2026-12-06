@@ -25,7 +25,8 @@
 #define LLOGV(LAYER_ID, x, ...) \
     ALOGV_IF(((LAYER_ID) == LOG_LAYER), "[%d] %s " x, LOG_LAYER, __func__, ##__VA_ARGS__);
 #else
-#define LLOGV(LAYER_ID, x, ...) ALOGV("[%d] %s " x, (LAYER_ID), __func__, ##__VA_ARGS__);
+#define LLOGV(LAYER_ID, x, ...) \
+    ALOGV("[%d] %s " x, static_cast<int32_t>(LAYER_ID), __func__, ##__VA_ARGS__);
 #endif
 
 #define LLOGD(LAYER_ID, x, ...) ALOGD("[%d] %s " x, (LAYER_ID), __func__, ##__VA_ARGS__);

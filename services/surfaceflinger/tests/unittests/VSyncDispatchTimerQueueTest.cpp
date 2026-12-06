@@ -196,6 +196,11 @@ public:
 
 class VSyncDispatchTimerQueueTest : public testing::Test {
 protected:
+    VSyncDispatchTimerQueueTest() : VSyncDispatchTimerQueueTest(false /* recomputeVsync */) {}
+    VSyncDispatchTimerQueueTest(bool recomputeVsync) : mRecomputeVsync(recomputeVsync) {}
+
+    void SetUp() override { mDispatch = createQueue(mRecomputeVsync); }
+
     std::unique_ptr<TimeKeeper> createTimeKeeper() {
         class TimeKeeperWrapper : public TimeKeeper {
         public:
@@ -223,29 +228,39 @@ protected:
 
     void advanceToNextCallback() { mMockClock.advanceToNextCallback(); }
 
+    std::shared_ptr<VSyncDispatch> createQueue(bool recomputeVsyncBeforeDispatch) {
+        return std::make_shared<VSyncDispatchTimerQueue>(createTimeKeeper(), mStubTracker,
+                                                         mDispatchGroupThreshold,
+                                                         mVsyncMoveThreshold,
+                                                         recomputeVsyncBeforeDispatch);
+    }
+
     NiceMock<ControllableClock> mMockClock;
     static nsecs_t constexpr mDispatchGroupThreshold = 5;
     nsecs_t const mPeriod = 1000;
     nsecs_t const mVsyncMoveThreshold = 300;
     std::shared_ptr<NiceMock<MockVSyncTracker>> mStubTracker =
             std::make_shared<NiceMock<MockVSyncTracker>>(mPeriod);
-    std::shared_ptr<VSyncDispatch> mDispatch =
-            std::make_shared<VSyncDispatchTimerQueue>(createTimeKeeper(), mStubTracker,
-                                                      mDispatchGroupThreshold, mVsyncMoveThreshold);
+    const bool mRecomputeVsync;
+    std::shared_ptr<VSyncDispatch> mDispatch;
+};
+
+class VSyncDispatchTimerQueueTest_wRecompute : public VSyncDispatchTimerQueueTest {
+protected:
+    VSyncDispatchTimerQueueTest_wRecompute()
+          : VSyncDispatchTimerQueueTest(true /* recomputeVsync */) {}
 };
 
 TEST_F(VSyncDispatchTimerQueueTest, unregistersSetAlarmOnDestruction) {
     EXPECT_CALL(mMockClock, alarmAt(_, 900));
     EXPECT_CALL(mMockClock, alarmCancel());
     {
-        std::shared_ptr<VSyncDispatch> mDispatch =
-                std::make_shared<VSyncDispatchTimerQueue>(createTimeKeeper(), mStubTracker,
-                                                          mDispatchGroupThreshold,
-                                                          mVsyncMoveThreshold);
-        CountingCallback cb(mDispatch);
-        const auto result =
-                mDispatch->schedule(cb,
-                                    {.workDuration = 100, .readyDuration = 0, .lastVsync = 1000});
+        auto localDispatch = createQueue(false);
+        CountingCallback cb(localDispatch);
+        const auto result = localDispatch->schedule(cb,
+                                                    {.workDuration = 100,
+                                                     .readyDuration = 0,
+                                                     .lastVsync = 1000});
         EXPECT_TRUE(result.has_value());
         EXPECT_EQ(900, result->callbackTime.ns());
         EXPECT_EQ(1000, result->vsyncTime.ns());
@@ -321,20 +336,37 @@ TEST_F(VSyncDispatchTimerQueueTest, basicAlarmSettingFutureWithAdjustmentToTrueV
     EXPECT_THAT(cb.mCalls[0], Eq(1150));
 }
 
+TEST_F(VSyncDispatchTimerQueueTest_wRecompute, basicAlarmSettingFutureWithAdjustmentToTrueVsync) {
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1000, std::optional<nsecs_t>(mPeriod)))
+            .WillOnce(Return(1150));
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(650, std::optional<nsecs_t>(0)))
+            .WillOnce(Return(1150));
+    EXPECT_CALL(mMockClock, alarmAt(_, 1050));
+
+    CountingCallback cb(mDispatch);
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = mPeriod});
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(1));
+    EXPECT_THAT(cb.mCalls[0], Eq(1150));
+}
+
 TEST_F(VSyncDispatchTimerQueueTest, basicAlarmSettingAdjustmentPast) {
     auto const now = 234;
     mMockClock.advanceBy(234);
     auto const workDuration = 10 * mPeriod;
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(0, std::optional<nsecs_t>(0)))
+            .Times(AtMost(1));
     EXPECT_CALL(*mStubTracker.get(),
-                nextAnticipatedVSyncTimeFrom(now + workDuration, std::optional<nsecs_t>(mPeriod)))
+                nextAnticipatedVSyncTimeFrom(now + workDuration, std::optional<nsecs_t>(0)))
             .WillOnce(Return(mPeriod * 11));
     EXPECT_CALL(mMockClock, alarmAt(_, mPeriod));
 
     CountingCallback cb(mDispatch);
-    const auto result = mDispatch->schedule(cb,
-                                            {.workDuration = workDuration,
-                                             .readyDuration = 0,
-                                             .lastVsync = mPeriod});
+    const auto result =
+            mDispatch->schedule(cb,
+                                {.workDuration = workDuration, .readyDuration = 0, .lastVsync = 0});
     EXPECT_TRUE(result.has_value());
     EXPECT_EQ(mPeriod, result->callbackTime.ns());
     EXPECT_EQ(workDuration + mPeriod, result->vsyncTime.ns());
@@ -444,6 +476,35 @@ TEST_F(VSyncDispatchTimerQueueTest, basicTwoAlarmSetting) {
     EXPECT_THAT(cb1.mCalls[0], Eq(1063));
 }
 
+TEST_F(VSyncDispatchTimerQueueTest_wRecompute, basicTwoAlarmSetting) {
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(_, _))
+            .WillOnce(Return(1055))  // cb0 schedule
+            .WillOnce(Return(1063))  // cb1 schedule (update cb0)
+            .WillOnce(Return(1063))  // cb1 schedule (target cb1)
+            .WillOnce(Return(1063))  // cb1 recompute (during dispatch)
+            .WillOnce(Return(1075))  // rearm cb0 (after cb1 dispatch)
+            .WillOnce(Return(1075)); // cb0 recompute (during dispatch)
+
+    Sequence seq;
+    EXPECT_CALL(mMockClock, alarmAt(_, 955)).InSequence(seq);
+    EXPECT_CALL(mMockClock, alarmAt(_, 813)).InSequence(seq);
+    EXPECT_CALL(mMockClock, alarmAt(_, 975)).InSequence(seq);
+
+    CountingCallback cb0(mDispatch);
+    CountingCallback cb1(mDispatch);
+
+    mDispatch->schedule(cb0, {.workDuration = 100, .readyDuration = 0, .lastVsync = mPeriod});
+    mDispatch->schedule(cb1, {.workDuration = 250, .readyDuration = 0, .lastVsync = mPeriod});
+
+    advanceToNextCallback();
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb0.mCalls.size(), Eq(1));
+    EXPECT_THAT(cb0.mCalls[0], Eq(1075));
+    ASSERT_THAT(cb1.mCalls.size(), Eq(1));
+    EXPECT_THAT(cb1.mCalls[0], Eq(1063));
+}
+
 TEST_F(VSyncDispatchTimerQueueTest, noCloseCallbacksAfterPeriodChange) {
     EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(_, _))
             .Times(4)
@@ -451,6 +512,45 @@ TEST_F(VSyncDispatchTimerQueueTest, noCloseCallbacksAfterPeriodChange) {
             .WillOnce(Return(2000))
             .WillOnce(Return(2500))
             .WillOnce(Return(4000));
+
+    Sequence seq;
+    EXPECT_CALL(mMockClock, alarmAt(_, 900)).InSequence(seq);
+    EXPECT_CALL(mMockClock, alarmAt(_, 1900)).InSequence(seq);
+    EXPECT_CALL(mMockClock, alarmAt(_, 3900)).InSequence(seq);
+
+    CountingCallback cb(mDispatch);
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 0});
+
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(1));
+    EXPECT_THAT(cb.mCalls[0], Eq(1000));
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 1000});
+
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(2));
+    EXPECT_THAT(cb.mCalls[1], Eq(2000));
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 2000});
+
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(3));
+    EXPECT_THAT(cb.mCalls[2], Eq(4000));
+}
+
+TEST_F(VSyncDispatchTimerQueueTest_wRecompute, noCloseCallbacksAfterPeriodChange) {
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(_, _))
+            .WillOnce(Return(1000))  // schedule
+            .WillOnce(Return(1000))  // recompute
+            .WillOnce(Return(2000))  // schedule
+            .WillOnce(Return(2000))  // recompute
+            .WillOnce(Return(2500))  // schedule
+            .WillOnce(Return(4000))  // recompute
+            .WillOnce(Return(4000)); // recompute
 
     Sequence seq;
     EXPECT_CALL(mMockClock, alarmAt(_, 900)).InSequence(seq);
@@ -588,6 +688,33 @@ TEST_F(VSyncDispatchTimerQueueTest, setAlarmCallsAtCorrectTimeWithChangingVsync)
             .Times(3)
             .WillOnce(Return(950))
             .WillOnce(Return(1975))
+            .WillOnce(Return(2950));
+
+    CountingCallback cb(mDispatch);
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 920});
+
+    mMockClock.advanceBy(850);
+    EXPECT_THAT(cb.mCalls.size(), Eq(1));
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 1900});
+    mMockClock.advanceBy(900);
+    EXPECT_THAT(cb.mCalls.size(), Eq(1));
+    mMockClock.advanceBy(125);
+    EXPECT_THAT(cb.mCalls.size(), Eq(2));
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 2900});
+    mMockClock.advanceBy(975);
+    EXPECT_THAT(cb.mCalls.size(), Eq(3));
+}
+
+TEST_F(VSyncDispatchTimerQueueTest_wRecompute, setAlarmCallsAtCorrectTimeWithChangingVsync) {
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(_, _))
+            .Times(6)
+            .WillOnce(Return(950))
+            .WillOnce(Return(950))
+            .WillOnce(Return(1975))
+            .WillOnce(Return(1975))
+            .WillOnce(Return(2950))
             .WillOnce(Return(2950));
 
     CountingCallback cb(mDispatch);
@@ -808,13 +935,12 @@ TEST_F(VSyncDispatchTimerQueueTest, canScheduleLargeNegativeOffset) {
     EXPECT_CALL(mMockClock, alarmAt(_, 1100)).InSequence(seq);
     CountingCallback cb0(mDispatch);
     auto result =
-            mDispatch->schedule(cb0, {.workDuration = 500, .readyDuration = 0, .lastVsync = 1000});
+            mDispatch->schedule(cb0, {.workDuration = 500, .readyDuration = 0, .lastVsync = 0});
     EXPECT_TRUE(result.has_value());
     EXPECT_EQ(500, result->callbackTime.ns());
     EXPECT_EQ(1000, result->vsyncTime.ns());
     advanceToNextCallback();
-    result =
-            mDispatch->schedule(cb0, {.workDuration = 1900, .readyDuration = 0, .lastVsync = 2000});
+    result = mDispatch->schedule(cb0, {.workDuration = 1900, .readyDuration = 0, .lastVsync = 0});
     EXPECT_TRUE(result.has_value());
     EXPECT_EQ(1100, result->callbackTime.ns());
     EXPECT_EQ(3000, result->vsyncTime.ns());
@@ -1026,6 +1152,50 @@ TEST_F(VSyncDispatchTimerQueueTest, laggedTimerGroupsCallbacksWithinLag) {
     EXPECT_THAT(cb2.mReadyTime[0], Eq(1000));
 }
 
+TEST_F(VSyncDispatchTimerQueueTest_wRecompute, laggedTimerGroupsCallbacksWithinLag) {
+    CountingCallback cb1(mDispatch);
+    CountingCallback cb2(mDispatch);
+
+    Sequence seq;
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1000, std::optional<nsecs_t>(1000)))
+            .InSequence(seq)
+            .WillOnce(Return(1000));
+    EXPECT_CALL(mMockClock, alarmAt(_, 600)).InSequence(seq);
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1000, std::optional<nsecs_t>(1000)))
+            .InSequence(seq)
+            .WillOnce(Return(1000));
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(500, std::optional<nsecs_t>(0)))
+            .InSequence(seq)
+            .WillOnce(Return(1000));
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(500, std::optional<nsecs_t>(0)))
+            .InSequence(seq)
+            .WillOnce(Return(1000));
+
+    auto result =
+            mDispatch->schedule(cb1, {.workDuration = 400, .readyDuration = 0, .lastVsync = 1000});
+    EXPECT_TRUE(result.has_value());
+    EXPECT_EQ(600, result->callbackTime.ns());
+    EXPECT_EQ(1000, result->vsyncTime.ns());
+    result = mDispatch->schedule(cb2, {.workDuration = 390, .readyDuration = 0, .lastVsync = 1000});
+    EXPECT_TRUE(result.has_value());
+    EXPECT_EQ(610, result->callbackTime.ns());
+    EXPECT_EQ(1000, result->vsyncTime.ns());
+
+    mMockClock.setLag(100);
+    mMockClock.advanceBy(700);
+
+    ASSERT_THAT(cb1.mWakeupTime.size(), Eq(1));
+    EXPECT_THAT(cb1.mWakeupTime[0], Eq(600));
+    ASSERT_THAT(cb1.mReadyTime.size(), Eq(1));
+    EXPECT_THAT(cb1.mReadyTime[0], Eq(1000));
+    ASSERT_THAT(cb2.mWakeupTime.size(), Eq(1));
+    EXPECT_THAT(cb2.mWakeupTime[0], Eq(610));
+    ASSERT_THAT(cb2.mReadyTime.size(), Eq(1));
+    EXPECT_THAT(cb2.mReadyTime[0], Eq(1000));
+}
+
 TEST_F(VSyncDispatchTimerQueueTest, basicAlarmSettingFutureWithReadyDuration) {
     auto intended = mPeriod - 230;
     EXPECT_CALL(mMockClock, alarmAt(_, 900));
@@ -1134,17 +1304,18 @@ TEST_F(VSyncDispatchTimerQueueEntryTest, stateSchedulingReallyLongWakeupLatency)
     auto const duration = 500;
     auto const now = 8750;
 
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(0, std::optional<nsecs_t>(0)))
+            .Times(AtMost(1));
     EXPECT_CALL(*mStubTracker.get(),
-                nextAnticipatedVSyncTimeFrom(now + duration, std::optional<nsecs_t>(994)))
-            .Times(1)
+                nextAnticipatedVSyncTimeFrom(now + duration, std::optional<nsecs_t>(0)))
             .WillOnce(Return(10000));
     VSyncDispatchTimerQueueEntry entry(
             "test", [](auto, auto, auto) {}, mVsyncMoveThreshold);
 
     EXPECT_FALSE(entry.wakeupTime());
     const auto scheduleResult =
-            entry.schedule({.workDuration = 500, .readyDuration = 0, .lastVsync = 994},
-                           *mStubTracker, now);
+            entry.schedule({.workDuration = 500, .readyDuration = 0, .lastVsync = 0}, *mStubTracker,
+                           now);
     EXPECT_EQ(9500, scheduleResult.callbackTime.ns());
     EXPECT_EQ(10000, scheduleResult.vsyncTime.ns());
     auto const wakeup = entry.wakeupTime();
@@ -1180,7 +1351,7 @@ TEST_F(VSyncDispatchTimerQueueEntryTest, runCallback) {
     ASSERT_TRUE(ready);
     EXPECT_THAT(*ready, Eq(1000));
 
-    entry.callback(entry.executing(), *wakeup, *ready);
+    entry.callback(entry.executing(*entry.targetVsync()), *wakeup, *ready);
 
     EXPECT_THAT(callCount, Eq(1));
     EXPECT_THAT(vsyncCalledTime, Eq(mPeriod));
@@ -1242,7 +1413,7 @@ TEST_F(VSyncDispatchTimerQueueEntryTest, willSnapToNextTargettableVSync) {
 
     EXPECT_EQ(900, scheduleResult.callbackTime.ns());
     EXPECT_EQ(1000, scheduleResult.vsyncTime.ns());
-    entry.executing(); // 1000 is executing
+    entry.executing(*entry.targetVsync()); // 1000 is executing
     // had 1000 not been executing, this could have been scheduled for time 800.
     scheduleResult = entry.schedule({.workDuration = 200, .readyDuration = 0, .lastVsync = 500},
                                     *mStubTracker, 0);
@@ -1290,7 +1461,7 @@ TEST_F(VSyncDispatchTimerQueueEntryTest,
     EXPECT_EQ(900, scheduleResult.callbackTime.ns());
     EXPECT_EQ(1000, scheduleResult.vsyncTime.ns());
 
-    entry.executing(); // 1000 is executing
+    entry.executing(*entry.targetVsync()); // 1000 is executing
 
     scheduleResult = entry.schedule({.workDuration = 200, .readyDuration = 0, .lastVsync = 500},
                                     *mStubTracker, 0);
@@ -1364,7 +1535,7 @@ TEST_F(VSyncDispatchTimerQueueEntryTest, runCallbackWithReadyDuration) {
     ASSERT_TRUE(ready);
     EXPECT_THAT(*ready, Eq(970));
 
-    entry.callback(entry.executing(), *wakeup, *ready);
+    entry.callback(entry.executing(*entry.targetVsync()), *wakeup, *ready);
 
     EXPECT_THAT(callCount, Eq(1));
     EXPECT_THAT(vsyncCalledTime, Eq(mPeriod));
@@ -1373,6 +1544,190 @@ TEST_F(VSyncDispatchTimerQueueEntryTest, runCallbackWithReadyDuration) {
     auto lastCalledTarget = entry.lastExecutedVsyncTarget();
     ASSERT_TRUE(lastCalledTarget);
     EXPECT_THAT(*lastCalledTarget, Eq(mPeriod));
+}
+
+TEST_F(VSyncDispatchTimerQueueTest_wRecompute, recomputesVsyncBeforeDispatch) {
+    const nsecs_t estimatedVsync = 2000;
+    const nsecs_t actualVsync = 2005;
+    const nsecs_t workDuration = 100;
+    const nsecs_t readyDuration = 50;
+
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(_, _))
+            .WillRepeatedly(Invoke([=](nsecs_t time, std::optional<nsecs_t>) {
+                if (time == estimatedVsync - mPeriod / 2) {
+                    return actualVsync;
+                }
+                return estimatedVsync;
+            }));
+
+    CountingCallback cb(mDispatch);
+    mDispatch->schedule(cb,
+                        {.workDuration = workDuration,
+                         .readyDuration = readyDuration,
+                         .lastVsync = 1000});
+
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(1));
+    EXPECT_THAT(cb.mCalls[0], Eq(actualVsync));
+    EXPECT_THAT(cb.mReadyTime[0], Eq(actualVsync - readyDuration));
+
+    // Test negative correction.
+    const nsecs_t estimatedVsync2 = 3000;
+    const nsecs_t actualVsync2 = 2995;
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(_, _))
+            .WillRepeatedly(Invoke([=](nsecs_t time, std::optional<nsecs_t>) {
+                if (time == estimatedVsync2 - mPeriod / 2) {
+                    return actualVsync2;
+                }
+                return estimatedVsync2;
+            }));
+
+    mDispatch->schedule(cb,
+                        {.workDuration = workDuration,
+                         .readyDuration = readyDuration,
+                         .lastVsync = 2000});
+
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(2));
+    EXPECT_THAT(cb.mCalls[1], Eq(actualVsync2));
+    EXPECT_THAT(cb.mReadyTime[1], Eq(actualVsync2 - readyDuration));
+}
+
+TEST_F(VSyncDispatchTimerQueueTest_wRecompute,
+       recomputesVsyncBeforeDispatch_preventsDuplicate_withImmediateWakeupFlagDisabled) {
+    SET_FLAG_FOR_TEST(flags::late_vsync_dispatch_immediate_wakeup, false);
+    CountingCallback cb(mDispatch);
+
+    // Step 1: Schedule 1000, dispatch 1000
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(100, std::optional<nsecs_t>(0)))
+            .WillOnce(Return(1000));
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(500, std::optional<nsecs_t>(0)))
+            .WillOnce(Return(1000));
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 0});
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(1));
+    EXPECT_THAT(cb.mCalls[0], Eq(1000));
+
+    // Step 2: Schedule 2000
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1000, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(1000));
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1300, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(2000));
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 1000});
+
+    // Step 3: Recompute returns 1600 (too close, simulated phase shift)
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1500, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(1600));
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(2000, std::optional<nsecs_t>(2000)))
+            .WillOnce(Return(2000));
+
+    advanceToNextCallback();
+
+    // Verify
+    ASSERT_THAT(cb.mCalls.size(), Eq(2));
+    EXPECT_THAT(cb.mCalls[1], Eq(2000));
+}
+
+TEST_F(VSyncDispatchTimerQueueTest_wRecompute,
+       recomputesVsyncBeforeDispatch_preventsDuplicate_withImmediateWakeupFlagEnabled) {
+    SET_FLAG_FOR_TEST(flags::late_vsync_dispatch_immediate_wakeup, true);
+    CountingCallback cb(mDispatch);
+
+    // Step 1: Schedule 1000, dispatch 1000
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(0, std::optional<nsecs_t>(0)))
+            .WillOnce(Return(1000));
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(500, std::optional<nsecs_t>(0)))
+            .WillOnce(Return(1000));
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 0});
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(1));
+    EXPECT_THAT(cb.mCalls[0], Eq(1000));
+
+    // Step 2: Schedule 2000
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1000, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(2000));
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 1000});
+
+    // Step 3: Recompute returns 1600 (too close, simulated phase shift)
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1500, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(1600));
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(2000, std::optional<nsecs_t>(2000)))
+            .WillOnce(Return(2000));
+
+    advanceToNextCallback();
+
+    // Verify
+    ASSERT_THAT(cb.mCalls.size(), Eq(2));
+    EXPECT_THAT(cb.mCalls[1], Eq(2000));
+}
+
+TEST_F(VSyncDispatchTimerQueueTest, scheduleSlightlyLate_targetsImmediateVsyncWhenFlagEnabled) {
+    SET_FLAG_FOR_TEST(flags::late_vsync_dispatch_immediate_wakeup, true);
+
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1000, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(2000));
+
+    CountingCallback cb(mDispatch);
+    mMockClock.advanceBy(1600);
+    const auto result =
+            mDispatch->schedule(cb, {.workDuration = 500, .readyDuration = 0, .lastVsync = 1000});
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_THAT(result->vsyncTime.ns(), Eq(2000));
+    EXPECT_THAT(result->callbackTime.ns(), Eq(1600));
+}
+
+TEST_F(VSyncDispatchTimerQueueTest, scheduleSlightlyLate_skipsVsyncWhenFlagDisabled) {
+    SET_FLAG_FOR_TEST(flags::late_vsync_dispatch_immediate_wakeup, false);
+
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(2100, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(3000));
+
+    CountingCallback cb(mDispatch);
+    mMockClock.advanceBy(1600);
+    const auto result =
+            mDispatch->schedule(cb, {.workDuration = 500, .readyDuration = 0, .lastVsync = 1000});
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_THAT(result->vsyncTime.ns(), Eq(3000));
+    EXPECT_THAT(result->callbackTime.ns(), Eq(2500));
+}
+
+TEST_F(VSyncDispatchTimerQueueTest, scheduleTooLate_skipsVsyncEvenWhenFlagEnabled) {
+    SET_FLAG_FOR_TEST(flags::late_vsync_dispatch_immediate_wakeup, true);
+
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1000, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(2000));
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(2300, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(3000));
+
+    CountingCallback cb(mDispatch);
+    mMockClock.advanceBy(1800);
+    const auto result =
+            mDispatch->schedule(cb, {.workDuration = 500, .readyDuration = 0, .lastVsync = 1000});
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_THAT(result->vsyncTime.ns(), Eq(3000));
+    EXPECT_THAT(result->callbackTime.ns(), Eq(2500));
 }
 
 } // namespace android::scheduler

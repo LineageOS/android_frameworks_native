@@ -73,6 +73,9 @@ void MultifileBlobCacheTest::clearProperties() {
 
     base::SetProperty("debug.egl.blobcache.build_id", "");
     base::WaitForProperty("debug.egl.blobcache.build_id", "");
+
+    base::SetProperty("debug.egl.blobcache.multifile_dir_suffix", "");
+    base::WaitForProperty("debug.egl.blobcache.multifile_dir_suffix", "");
 }
 
 TEST_F(MultifileBlobCacheTest, CacheSingleValueSucceeds) {
@@ -882,6 +885,38 @@ TEST_F(MultifileBlobCacheTest, ZeroSizeRemovesEntry) {
             ASSERT_EQ(result, entry);
         }
     }
+}
+
+TEST_F(MultifileBlobCacheTest, DebugSuffixOverridesDirectoryName) {
+    std::string testSuffix = "_test_suffix";
+
+    // Remove any existing dir
+    std::string expectedDir = std::string(&mTempFile->path[0]) + ".multifile" + testSuffix;
+    remove(expectedDir.c_str());
+
+    // Set the debug property
+    base::SetProperty("debug.egl.blobcache.multifile_dir_suffix", testSuffix);
+
+    // Instantiate the cache after the property is set
+    mMBC.reset(new MultifileBlobCache(kMaxKeySize, kMaxValueSize, kMaxTotalSize, kMaxTotalEntries,
+                                      &mTempFile->path[0]));
+
+    // Cache a single value
+    unsigned char buf[4] = {0xee, 0xee, 0xee, 0xee};
+    mMBC->set("abcd", 4, "efgh", 4);
+    ASSERT_EQ(size_t(4), mMBC->get("abcd", 4, buf, 4));
+    ASSERT_EQ('e', buf[0]);
+    ASSERT_EQ('f', buf[1]);
+    ASSERT_EQ('g', buf[2]);
+    ASSERT_EQ('h', buf[3]);
+
+    // Ensure the correct directory was used
+    struct stat st;
+    EXPECT_EQ(0, stat(expectedDir.c_str(), &st)) << "Suffixed directory was not created.";
+    EXPECT_TRUE(S_ISDIR(st.st_mode)) << "Suffixed path exists but is not a directory.";
+
+    // Clean up the debug directory
+    remove(expectedDir.c_str());
 }
 
 } // namespace android

@@ -49,7 +49,8 @@ extern "C" int LLVMFuzzerTestOneInput(uint8_t *data, size_t size) {
                                             eventTime, readTime,
                                             /*deviceId=*/fdp.ConsumeIntegral<int32_t>(),
                                             AINPUT_SOURCE_KEYBOARD, ui::LogicalDisplayId::DEFAULT,
-                                            /*policyFlags=*/fdp.ConsumeIntegral<uint32_t>(),
+                                            /*policyFlags=*/
+                                            ftl::Flags<PolicyFlag>(fdp.ConsumeIntegral<uint32_t>()),
                                             AKEY_EVENT_ACTION_DOWN,
                                             /*flags=*/fdp.ConsumeIntegral<int32_t>(), AKEYCODE_HOME,
                                             /*scanCode=*/fdp.ConsumeIntegral<int32_t>(), AMETA_NONE,
@@ -62,11 +63,13 @@ extern "C" int LLVMFuzzerTestOneInput(uint8_t *data, size_t size) {
                 },
                 [&]() -> void {
                     // SendToNextStage_NotifySwitchArgs
-                    mClassifier->notifySwitch({/*sequenceNum=*/fdp.ConsumeIntegral<int32_t>(),
-                                               /*eventTime=*/fdp.ConsumeIntegral<nsecs_t>(),
-                                               /*policyFlags=*/fdp.ConsumeIntegral<uint32_t>(),
-                                               /*switchValues=*/fdp.ConsumeIntegral<uint32_t>(),
-                                               /*switchMask=*/fdp.ConsumeIntegral<uint32_t>()});
+                    mClassifier->notifySwitch(
+                            {/*sequenceNum=*/fdp.ConsumeIntegral<int32_t>(),
+                             /*eventTime=*/fdp.ConsumeIntegral<nsecs_t>(),
+                             /*policyFlags=*/
+                             ftl::Flags<PolicyFlag>(fdp.ConsumeIntegral<uint32_t>()),
+                             /*switchValues=*/fdp.ConsumeIntegral<uint32_t>(),
+                             /*switchMask=*/fdp.ConsumeIntegral<uint32_t>()});
                 },
                 [&]() -> void {
                     // SendToNextStage_NotifyDeviceResetArgs

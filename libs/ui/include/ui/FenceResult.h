@@ -27,7 +27,7 @@ class Fence;
 using FenceResult = base::expected<sp<Fence>, status_t>;
 
 inline status_t fenceStatus(const FenceResult& fenceResult) {
-    return fenceResult.ok() ? NO_ERROR : fenceResult.error();
+    return fenceResult.has_value() ? NO_ERROR : fenceResult.error();
 }
 
 } // namespace android

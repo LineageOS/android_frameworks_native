@@ -19,4 +19,12 @@ package android.gui;
 import android.gui.DisplayInfo;
 import android.gui.WindowInfo;
 
-parcelable WindowInfosUpdate cpp_header "gui/WindowInfosUpdate.h" rust_type "gui_aidl_types_rs::WindowInfosUpdate";
+/** @hide */
+parcelable WindowInfosUpdate {
+    WindowInfo[] windowInfos;
+    DisplayInfo[] displayInfos;
+    long vsyncId = -1;
+    long timestamp = 0;
+}
+
+

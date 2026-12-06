@@ -16,14 +16,17 @@
 
 #include <feature_override/FeatureOverrideParser.h>
 
+#include <sys/stat.h>
 #include <chrono>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
-#include <sys/stat.h>
+#include <unordered_set>
 #include <vector>
 
 #include <android-base/macros.h>
+#include <com_android_graphicsenv_flags.h>
 #include <graphicsenv/FeatureOverrides.h>
 #include <log/log.h>
 #include <vkjson.h>
@@ -55,16 +58,18 @@ gpuVendorIdMatches(const VkJsonInstance &vkJsonInstance,
     return vendorID == configVendorId;
 }
 
-bool
-conditionsMet(const VkJsonInstance &vkJsonInstance,
-              const android::FeatureConfig &featureConfig) {
+bool conditionsMet(std::optional<VkJsonInstance>& vkJsonInstance,
+                   const android::FeatureConfig& featureConfig) {
     bool gpuVendorIdMatch = false;
 
     if (featureConfig.mGpuVendorIDs.empty()) {
         gpuVendorIdMatch = true;
     } else {
+        if (!vkJsonInstance) {
+            vkJsonInstance = VkJsonGetInstance();
+        }
         for (const auto &gpuVendorID: featureConfig.mGpuVendorIDs) {
-            if (gpuVendorIdMatches(vkJsonInstance, gpuVendorID)) {
+            if (gpuVendorIdMatches(*vkJsonInstance, gpuVendorID)) {
                 gpuVendorIdMatch = true;
                 break;
             }
@@ -86,9 +91,13 @@ void initFeatureConfig(android::FeatureConfig &featureConfig,
 feature_override::FeatureOverrideProtos readFeatureConfigProtos(const std::string &configFilePath) {
     feature_override::FeatureOverrideProtos overridesProtos;
 
+    if (configFilePath.empty()) {
+        return overridesProtos;
+    }
+
     std::ifstream protobufBinaryFile(configFilePath.c_str());
     if (protobufBinaryFile.fail()) {
-        ALOGE("Failed to open feature config file: `%s`.", configFilePath.c_str());
+        ALOGI("Failed to open feature config file: `%s`.", configFilePath.c_str());
         return overridesProtos;
     }
 
@@ -108,25 +117,13 @@ feature_override::FeatureOverrideProtos readFeatureConfigProtos(const std::strin
     return overridesProtos;
 }
 
-} // namespace
+void parseConfigFile(const std::string& configFilePath,
+                     std::optional<VkJsonInstance>& vkJsonInstance,
+                     android::FeatureOverrides& outOverrides) {
+    resetFeatureOverrides(outOverrides);
 
-namespace android {
-
-FeatureOverrideParser::FeatureOverrideParser(const std::string &configFilePath) {
-    // Parse the feature override values from the protobuf file in the ctor, before any gpuservice
-    // threads are forked in main() for Binder. Otherwise, a lock would be required to prevent
-    // multiple threads from updating mFeatureOverrides simultaneously.
-    // Note that this prevents reading the file after the device boots if it's ever updated on the
-    // device. That feature may require a lock in the future.
-    parseFeatureOverrides(configFilePath);
-}
-
-void FeatureOverrideParser::parseFeatureOverrides(const std::string &configFilePath) {
     const feature_override::FeatureOverrideProtos overridesProtos = readFeatureConfigProtos(
             configFilePath);
-
-    // Clear out the stale values before adding the newly parsed data.
-    resetFeatureOverrides(mFeatureOverrides);
 
     if (overridesProtos.global_features().empty() &&
         overridesProtos.package_features().empty()) {
@@ -134,15 +131,13 @@ void FeatureOverrideParser::parseFeatureOverrides(const std::string &configFileP
         return;
     }
 
-    const VkJsonInstance vkJsonInstance = VkJsonGetInstance();
-
     // Global feature overrides.
     for (const auto &featureConfigProto: overridesProtos.global_features()) {
-        FeatureConfig featureConfig;
+        android::FeatureConfig featureConfig;
         initFeatureConfig(featureConfig, featureConfigProto);
 
         if (conditionsMet(vkJsonInstance, featureConfig)) {
-            mFeatureOverrides.mGlobalFeatures.emplace_back(featureConfig);
+            outOverrides.mGlobalFeatures.emplace_back(featureConfig);
         }
     }
 
@@ -150,14 +145,14 @@ void FeatureOverrideParser::parseFeatureOverrides(const std::string &configFileP
     for (auto const &pkgConfigProto: overridesProtos.package_features()) {
         const std::string &packageName = pkgConfigProto.package_name();
 
-        if (mFeatureOverrides.mPackageFeatures.count(packageName)) {
+        if (outOverrides.mPackageFeatures.count(packageName)) {
             ALOGE("Package already has feature overrides! Skipping.");
             continue;
         }
 
-        std::vector<FeatureConfig> featureConfigs;
+        std::vector<android::FeatureConfig> featureConfigs;
         for (const auto &featureConfigProto: pkgConfigProto.feature_configs()) {
-            FeatureConfig featureConfig;
+            android::FeatureConfig featureConfig;
             initFeatureConfig(featureConfig, featureConfigProto);
 
             if (conditionsMet(vkJsonInstance, featureConfig)) {
@@ -165,7 +160,75 @@ void FeatureOverrideParser::parseFeatureOverrides(const std::string &configFileP
             }
         }
 
-        mFeatureOverrides.mPackageFeatures[packageName] = featureConfigs;
+        outOverrides.mPackageFeatures[packageName] = featureConfigs;
+    }
+}
+
+void combineFeatureConfigs(const std::vector<android::FeatureConfig>& sysConfigs,
+                           const std::vector<android::FeatureConfig>& venConfigs,
+                           std::vector<android::FeatureConfig>& outConfigs) {
+    std::unordered_set<std::string> venFeatureNames;
+    for (const auto& cfg : venConfigs) {
+        venFeatureNames.insert(cfg.mFeatureName);
+    }
+
+    for (const auto& sysCfg : sysConfigs) {
+        if (venFeatureNames.count(sysCfg.mFeatureName)) {
+            ALOGW("Merge conflict for global feature override: `%s`. Vendor config overrides "
+                  "system config.",
+                  sysCfg.mFeatureName.c_str());
+        } else {
+            outConfigs.emplace_back(sysCfg);
+        }
+    }
+
+    for (const auto& venCfg : venConfigs) {
+        outConfigs.emplace_back(venCfg);
+    }
+}
+
+} // namespace
+
+namespace graphicsenv_flags = com::android::graphicsenv::flags;
+
+namespace android {
+
+FeatureOverrideParser::FeatureOverrideParser(const std::string& systemConfigFilePath,
+                                             const std::string& vendorConfigFilePath) {
+    // Parse the feature override values from the protobuf file in the ctor, before any gpuservice
+    // threads are forked in main() for Binder. Otherwise, a lock would be required to prevent
+    // multiple threads from updating mFeatureOverrides simultaneously.
+    // Note that this prevents reading the file after the device boots if it's ever updated on the
+    // device. That feature may require a lock in the future.
+    parseFeatureOverrides(systemConfigFilePath, vendorConfigFilePath);
+}
+
+void FeatureOverrideParser::parseFeatureOverrides(const std::string& systemConfigFilePath,
+                                                  const std::string& vendorConfigFilePath) {
+    resetFeatureOverrides(mFeatureOverrides);
+
+    if (systemConfigFilePath.empty() && vendorConfigFilePath.empty()) {
+        return;
+    }
+
+    std::optional<VkJsonInstance> vkJsonInstance;
+
+    FeatureOverrides systemOverrides;
+    if (!systemConfigFilePath.empty()) {
+        parseConfigFile(systemConfigFilePath, vkJsonInstance, systemOverrides);
+    }
+
+    FeatureOverrides vendorOverrides;
+    if (graphicsenv_flags::vendor_angle_feature_overrides() && !vendorConfigFilePath.empty()) {
+        parseConfigFile(vendorConfigFilePath, vkJsonInstance, vendorOverrides);
+    }
+
+    combineFeatureConfigs(systemOverrides.mGlobalFeatures, vendorOverrides.mGlobalFeatures,
+                          mFeatureOverrides.mGlobalFeatures);
+
+    mFeatureOverrides.mPackageFeatures = std::move(systemOverrides.mPackageFeatures);
+    for (auto& entry : vendorOverrides.mPackageFeatures) {
+        mFeatureOverrides.mPackageFeatures[entry.first] = std::move(entry.second);
     }
 }
 

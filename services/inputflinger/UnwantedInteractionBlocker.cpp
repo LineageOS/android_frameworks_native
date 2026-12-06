@@ -75,8 +75,7 @@ const bool DEBUG_MODEL =
  * blocks touch, but hovering stylus doesn't interact with touch), we should just disable the entire
  * multi-device input feature.
  */
-const bool ENABLE_MULTI_DEVICE_INPUT = input_flags::enable_multi_device_input() &&
-        !input_flags::disable_reject_touch_on_stylus_hover();
+const bool ENABLE_MULTI_DEVICE_INPUT = !input_flags::disable_reject_touch_on_stylus_hover();
 
 // Category (=namespace) name for the input settings that are applied at boot time
 static const char* INPUT_NATIVE_BOOT = "input_native_boot";
@@ -315,13 +314,13 @@ std::vector<NotifyMotionArgs> cancelSuppressedPointers(
             // We are about to remove the last pointer, which means there will be no more gesture
             // remaining. This is identical to canceling all pointers, so just send a single CANCEL
             // event, without any of the preceding POINTER_UP with FLAG_CANCELED events.
-            oldArgs.flags |= AMOTION_EVENT_FLAG_CANCELED;
+            oldArgs.flags |= MotionFlag::CANCELED;
             oldArgs.action = AMOTION_EVENT_ACTION_CANCEL;
             return {oldArgs};
         }
         // Cancel the current pointer
         out.push_back(removedArgs);
-        out.back().flags |= AMOTION_EVENT_FLAG_CANCELED;
+        out.back().flags |= MotionFlag::CANCELED;
         out.back().action = getActionUpForPointerId(out.back(), pointerId);
 
         // Remove the newly canceled pointer from the args
@@ -430,6 +429,16 @@ void UnwantedInteractionBlocker::notifyInputDevicesChanged(
     mQueuedListener.flush();
 }
 
+void UnwantedInteractionBlocker::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
+    mQueuedListener.notify(args);
+    mQueuedListener.flush();
+}
+
+void UnwantedInteractionBlocker::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    mQueuedListener.notify(std::move(args));
+    mQueuedListener.flush();
+}
+
 void UnwantedInteractionBlocker::onInputDevicesChanged(
         const std::vector<InputDeviceInfo>& inputDevices) {
     std::scoped_lock lock(mLock);
@@ -468,10 +477,9 @@ void UnwantedInteractionBlocker::dump(std::string& dump) {
     dump += "UnwantedInteractionBlocker:\n";
     dump += "  mPreferStylusOverTouchBlocker:\n";
     dump += addLinePrefix(mPreferStylusOverTouchBlocker.dump(), "    ");
-    dump += StringPrintf("  mEnablePalmRejection: %s\n",
-                         std::to_string(mEnablePalmRejection).c_str());
-    dump += StringPrintf("  isPalmRejectionEnabled (flag value): %s\n",
-                         std::to_string(isPalmRejectionEnabled()).c_str());
+    dump += "  mEnablePalmRejection: " + constToString(mEnablePalmRejection) + "\n";
+    dump += "  isPalmRejectionEnabled (flag value): " + constToString(isPalmRejectionEnabled()) +
+            "\n";
     dump += mPalmRejectors.empty() ? "  mPalmRejectors: None\n" : "  mPalmRejectors:\n";
     for (const auto& [deviceId, palmRejector] : mPalmRejectors) {
         dump += StringPrintf("    deviceId = %" PRId32 ":\n", deviceId);

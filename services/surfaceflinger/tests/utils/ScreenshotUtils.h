@@ -377,6 +377,70 @@ public:
         }
     }
 
+    void expectBufferSimilar(const ScreenCapture& other, const char* name = "mismatch",
+                             double maxRmse = 5.0) const {
+        ui::Size s1 = getBufferSize();
+        ui::Size s2 = other.getBufferSize();
+        ASSERT_EQ(s1.width, s2.width);
+        ASSERT_EQ(s1.height, s2.height);
+
+        double totalSquaredError = 0.0;
+        int maxDiff = 0;
+        int diffX = -1;
+        int diffY = -1;
+        Color worstC1, worstC2;
+
+        for (int32_t y = 0; y < s1.height; y++) {
+            for (int32_t x = 0; x < s1.width; x++) {
+                Color c1 = getPixelColor(x, y);
+                Color c2 = other.getPixelColor(x, y);
+
+                int dr = c1.r - c2.r;
+                int dg = c1.g - c2.g;
+                int db = c1.b - c2.b;
+                int da = c1.a - c2.a;
+
+                int sqError = dr * dr + dg * dg + db * db + da * da;
+                totalSquaredError += sqError;
+
+                int maxLocalDiff =
+                        std::max({std::abs(dr), std::abs(dg), std::abs(db), std::abs(da)});
+                if (maxLocalDiff > maxDiff) {
+                    maxDiff = maxLocalDiff;
+                    diffX = x;
+                    diffY = y;
+                    worstC1 = c1;
+                    worstC2 = c2;
+                }
+            }
+        }
+
+        double rmse = std::sqrt(totalSquaredError / (s1.width * s1.height * 4));
+
+        if (rmse > maxRmse) {
+            std::filesystem::path debugDir =
+                    std::filesystem::temp_directory_path() / "SurfaceFlinger_test_screenshots";
+            std::error_code ec;
+            std::filesystem::create_directories(debugDir, ec);
+
+            std::filesystem::path path1 = debugDir / (std::string(name) + "_expected.png");
+            std::filesystem::path path2 = debugDir / (std::string(name) + "_actual.png");
+
+            writeGraphicBufferToPng(path1, mOutBuffer);
+            writeGraphicBufferToPng(path2, other.mOutBuffer);
+
+            ASSERT_LE(rmse, maxRmse)
+                    << "RMSE mismatch: " << rmse << " > " << maxRmse << "\n"
+                    << "Worst pixel mismatch at (" << diffX << ", " << diffY << ")\n"
+                    << "Expected: " << int(worstC1.r) << "," << int(worstC1.g) << ","
+                    << int(worstC1.b) << "," << int(worstC1.a) << "\n"
+                    << "Actual:   " << int(worstC2.r) << "," << int(worstC2.g) << ","
+                    << int(worstC2.b) << "," << int(worstC2.a) << "\n"
+                    << "Expected image: " << path1 << "\n"
+                    << "Actual image:   " << path2;
+        }
+    }
+
     void expectFGColor(uint32_t x, uint32_t y) { checkPixel(x, y, 195, 63, 63); }
 
     void expectBGColor(uint32_t x, uint32_t y) { checkPixel(x, y, 63, 63, 195); }

@@ -16,9 +16,13 @@
 
 #include "FakePointerController.h"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 namespace android {
+
+using ::testing::Contains;
+using ::testing::Not;
 
 void FakePointerController::setBounds(float minX, float minY, float maxX, float maxY) {
     mHaveBounds = true;
@@ -98,6 +102,17 @@ void FakePointerController::clearSkipScreenshotFlags() {
     mDisplaysToSkipScreenshot.clear();
 }
 
+void FakePointerController::setSkipOnUnsecureMirroredDisplayFlagForDisplay(
+        ui::LogicalDisplayId displayId) {
+    mDisplaysToSkipOnUnsecureMirroredFlagChanged = true;
+    mDisplaysToSkipOnUnsecureMirrored.insert(displayId);
+}
+
+void FakePointerController::clearSkipOnUnsecureMirroredDisplayFlags() {
+    mDisplaysToSkipOnUnsecureMirroredFlagChanged = true;
+    mDisplaysToSkipOnUnsecureMirrored.clear();
+}
+
 void FakePointerController::assertViewportSet(ui::LogicalDisplayId displayId) {
     ASSERT_TRUE(mDisplayId);
     ASSERT_EQ(displayId, mDisplayId);
@@ -140,11 +155,11 @@ void FakePointerController::assertCustomPointerIconNotSet() {
 }
 
 void FakePointerController::assertIsSkipScreenshotFlagSet(ui::LogicalDisplayId displayId) {
-    ASSERT_TRUE(mDisplaysToSkipScreenshot.find(displayId) != mDisplaysToSkipScreenshot.end());
+    ASSERT_THAT(mDisplaysToSkipScreenshot, Contains(displayId));
 }
 
 void FakePointerController::assertIsSkipScreenshotFlagNotSet(ui::LogicalDisplayId displayId) {
-    ASSERT_TRUE(mDisplaysToSkipScreenshot.find(displayId) == mDisplaysToSkipScreenshot.end());
+    ASSERT_THAT(mDisplaysToSkipScreenshot, Not(Contains(displayId)));
 }
 
 void FakePointerController::assertSkipScreenshotFlagChanged() {
@@ -154,6 +169,25 @@ void FakePointerController::assertSkipScreenshotFlagChanged() {
 
 void FakePointerController::assertSkipScreenshotFlagNotChanged() {
     ASSERT_FALSE(mDisplaysToSkipScreenshotFlagChanged);
+}
+
+void FakePointerController::assertIsSkipOnUnsecureMirroredDisplayFlagSet(
+        ui::LogicalDisplayId displayId) {
+    ASSERT_THAT(mDisplaysToSkipOnUnsecureMirrored, Contains(displayId));
+}
+
+void FakePointerController::assertIsSkipOnUnsecureMirroredDisplayFlagNotSet(
+        ui::LogicalDisplayId displayId) {
+    ASSERT_THAT(mDisplaysToSkipOnUnsecureMirrored, Not(Contains(displayId)));
+}
+
+void FakePointerController::assertSkipOnUnsecureMirroredDisplayFlagChanged() {
+    ASSERT_TRUE(mDisplaysToSkipOnUnsecureMirroredFlagChanged);
+    mDisplaysToSkipOnUnsecureMirroredFlagChanged = false;
+}
+
+void FakePointerController::assertSkipOnUnsecureMirroredDisplayFlagNotChanged() {
+    ASSERT_FALSE(mDisplaysToSkipOnUnsecureMirroredFlagChanged);
 }
 
 bool FakePointerController::isPointerShown() {

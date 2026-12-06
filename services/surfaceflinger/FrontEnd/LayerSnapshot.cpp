@@ -18,11 +18,14 @@
 
 #include <PowerAdvisor/Workload.h>
 #include <aidl/android/hardware/graphics/composer3/Composition.h>
+#include <common/FlagManager.h>
 #include <gui/LayerState.h>
+#include <renderengine/ColorSpaces.h>
 #include <utils/Log.h>
 
 #include "Layer.h"
 #include "LayerSnapshot.h"
+#include "Tracking/DirtyScope.h"
 
 namespace android::surfaceflinger::frontend {
 
@@ -31,8 +34,9 @@ using namespace aidl::android::hardware::graphics::composer3;
 
 namespace {
 
+template <TrackedField Bit>
 void updateSurfaceDamage(const RequestedLayerState& requested, bool hasReadyFrame,
-                         bool forceFullDamage, Region& outSurfaceDamageRegion) {
+                         bool forceFullDamage, TrackedRegion<Bit>& outSurfaceDamageRegion) {
     if (!hasReadyFrame) {
         outSurfaceDamageRegion.clear();
         return;
@@ -123,16 +127,17 @@ LayerSnapshot::LayerSnapshot(const RequestedLayerState& state,
     name = state.name;
     debugName = state.debugName;
     premultipliedAlpha = state.premultipliedAlpha;
-    inputInfo.name = state.name;
-    inputInfo.id = static_cast<int32_t>(uniqueSequence);
-    inputInfo.ownerUid = gui::Uid{state.ownerUid};
-    inputInfo.ownerPid = gui::Pid{state.ownerPid};
+    inputInfo.setName(state.name);
+    inputInfo.setId(static_cast<int32_t>(uniqueSequence));
+    inputInfo.setOwnerUid(gui::Uid{state.ownerUid});
+    inputInfo.setOwnerPid(gui::Pid{state.ownerPid});
     uid = state.ownerUid;
     pid = state.ownerPid;
+    outputFilter.setFilterUid(uid.get());
     permissions = state.ownerPermissions;
     changes = RequestedLayerState::Changes::Created;
     clientChanges.reset();
-    mirrorRootPath =
+    clonedRootPath =
             LayerHierarchy::isMirror(path.variant) ? path : LayerHierarchy::TraversalPath::ROOT;
     stopLayerId = state.stopLayerId;
     reachability = LayerSnapshot::Reachability::Unreachable;
@@ -171,7 +176,7 @@ bool LayerSnapshot::isOpaqueFormat(PixelFormat format) {
 
 bool LayerSnapshot::hasBufferOrSidebandStream() const {
     return ((sidebandStream != nullptr) || (externalTexture != nullptr)) ||
-            (renderCommandBuffer != nullptr);
+            (renderCommandBufferFrameId);
 }
 
 bool LayerSnapshot::drawShadows() const {
@@ -179,12 +184,12 @@ bool LayerSnapshot::drawShadows() const {
 }
 
 bool LayerSnapshot::fillsColor() const {
-    return !hasBufferOrSidebandStream() && color.r >= 0.0_hf && color.g >= 0.0_hf &&
-            color.b >= 0.0_hf;
+    return !hasBufferOrSidebandStream() && color.get().r >= 0.0_hf && color.get().g >= 0.0_hf &&
+            color.get().b >= 0.0_hf;
 }
 
 bool LayerSnapshot::hasBlur() const {
-    return backgroundBlurRadius > 0 || blurRegions.size() > 0 ||
+    return backgroundBlurRadius.get() > 0 || blurRegions.size() > 0 ||
             (postProcessShader && postProcessTarget == layer_state_t::SampleTarget::Behind);
 }
 
@@ -197,15 +202,20 @@ bool LayerSnapshot::hasBoxShadowSettings() const {
 }
 
 bool LayerSnapshot::hasEffect() const {
-    return fillsColor() || drawShadows() || hasBlur() || hasBorderSettings() ||
-            hasBoxShadowSettings() || postProcessShader;
+    return drawShadows() || hasBlur() || hasBorderSettings() || hasBoxShadowSettings() ||
+            postProcessShader;
 }
 
 bool LayerSnapshot::hasSomethingToDraw() const {
-    return hasEffect() || hasBufferOrSidebandStream() || renderCommandBuffer != nullptr;
+    return fillsColor() || hasEffect() || hasBufferOrSidebandStream() || renderCommandBufferFrameId;
 }
 
 bool LayerSnapshot::isContentOpaque() const {
+    // Render command buffers are always treated as translucent
+    if (renderCommandBufferFrameId) {
+        return false;
+    }
+
     // if we don't have a buffer or sidebandStream yet, we're translucent regardless of the
     // layer's opaque flag.
     if (!hasSomethingToDraw()) {
@@ -224,7 +234,54 @@ bool LayerSnapshot::isContentOpaque() const {
     }
 
     // Lastly consider the layer opaque if drawing a color with alpha == 1.0
-    return fillsColor() && color.a == 1.0_hf;
+    return fillsColor() && color.get().a == 1.0_hf;
+}
+
+Region LayerSnapshot::getOpaqueRegion() const {
+    if (!FlagManager::getInstance().rounded_corner_opaque_optimization()) {
+        return isOpaque ? Region(Rect(geomLayerBounds)) : Region();
+    }
+
+    if (!contentOpaque.get() &&
+        !(roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque)) {
+        return Region();
+    }
+
+    if (color.get().a != 1.f) {
+        return Region();
+    }
+
+    const bool hasRounding =
+            roundedCorner.hasSfDrawnRadius() || roundedCorner.hasClientDrawnRadius();
+    if (!hasRounding) {
+        return Region(Rect(geomLayerBounds));
+    }
+
+    const Rect bounds(geomLayerBounds);
+    const gui::CornerRadii& radii = roundedCorner.hasSfDrawnRadius()
+            ? roundedCorner.sfDrawnRadii.get()
+            : roundedCorner.clientDrawnRadii.get();
+
+    const float maxRadiusX =
+            std::max({radii.topLeft.x, radii.topRight.x, radii.bottomLeft.x, radii.bottomRight.x});
+    const float maxRadiusY =
+            std::max({radii.topLeft.y, radii.topRight.y, radii.bottomLeft.y, radii.bottomRight.y});
+
+    const int32_t rX = static_cast<int32_t>(std::ceil(maxRadiusX));
+    const int32_t rY = static_cast<int32_t>(std::ceil(maxRadiusY));
+
+    if (2 * rX < bounds.getWidth() && 2 * rY < bounds.getHeight()) {
+        Rect innerRect = bounds;
+        innerRect.inset(rX, 0, rX, 0);
+        Region opaqueRegion(innerRect);
+
+        innerRect = bounds;
+        innerRect.inset(0, rY, 0, rY);
+        opaqueRegion.orSelf(innerRect);
+        return opaqueRegion;
+    }
+
+    return Region();
 }
 
 bool LayerSnapshot::isHiddenByPolicy() const {
@@ -236,7 +293,7 @@ bool LayerSnapshot::getIsVisible() const {
         return false;
     }
 
-    if (handleSkipScreenshotFlag && outputFilter.skipScreenshot) {
+    if (handleSkipScreenshotFlag && outputFilter.get().skipScreenshot) {
         return false;
     }
 
@@ -248,7 +305,7 @@ bool LayerSnapshot::getIsVisible() const {
         return false;
     }
 
-    return color.a > 0.0f || hasBlur();
+    return color.get().a > 0.0f || hasBlur();
 }
 
 std::string LayerSnapshot::getIsVisibleReason() const {
@@ -259,9 +316,10 @@ std::string LayerSnapshot::getIsVisibleReason() const {
         return "layer only reachable via relative parent";
     if (isHiddenByPolicyFromParent) return "hidden by parent or layer flag";
     if (isHiddenByPolicyFromRelativeParent) return "hidden by relative parent";
-    if (handleSkipScreenshotFlag && outputFilter.skipScreenshot) return "eLayerSkipScreenshot";
+    if (handleSkipScreenshotFlag && outputFilter.get().skipScreenshot)
+        return "eLayerSkipScreenshot";
     if (invalidTransform) return "invalidTransform";
-    if (color.a == 0.0f && !hasBlur()) return "alpha = 0 and no blur";
+    if (color.get().a == 0.0f && !hasBlur()) return "alpha = 0 and no blur";
     if (!hasSomethingToDraw()) return "nothing to draw";
 
     // visible
@@ -269,22 +327,24 @@ std::string LayerSnapshot::getIsVisibleReason() const {
     if (sidebandStream != nullptr) reason << " sidebandStream";
     if (externalTexture != nullptr)
         reason << " buffer=" << externalTexture->getId() << " frame=" << frameNumber;
-    if (renderCommandBuffer != nullptr) reason << " renderCommandBuffer";
-    if (fillsColor()) reason << " color{" << color << "}";
-    if (color.a < 1.0f) reason << " alpha=" << color.a;
+    if (renderCommandBufferFrameId)
+        reason << " renderCommandBufferFrameId=" << renderCommandBufferFrameId;
+    if (fillsColor()) reason << " color{" << color.get() << "}";
+    if (color.get().a < 1.0f) reason << " alpha=" << color.get().a;
     if (drawShadows()) reason << " shadowSettings.length=" << shadowSettings.length;
     if (hasBoxShadowSettings())
         reason << " boxShadowSettings.length=" << boxShadowSettings.toString();
     if (hasBorderSettings()) reason << "borderSettings=" << borderSettings.toString();
-    if (backgroundBlurRadius > 0) reason << " backgroundBlurRadius=" << backgroundBlurRadius;
+    if (backgroundBlurRadius.get() > 0)
+        reason << " backgroundBlurRadius=" << backgroundBlurRadius.get();
     if (backgroundBlurScale != 1.0f) reason << " backgroundBlurScale=" << backgroundBlurScale;
     if (blurRegions.size() > 0) reason << " blurRegions.size()=" << blurRegions.size();
-    if (contentDirty) reason << " contentDirty";
+    if (contentDirty.get()) reason << " contentDirty";
     return reason.str();
 }
 
 bool LayerSnapshot::canReceiveInput() const {
-    return !isHiddenByPolicy() && (!hasBufferOrSidebandStream() || color.a > 0.0f);
+    return !isHiddenByPolicy() && (!hasBufferOrSidebandStream() || color.get().a > 0.0f);
 }
 
 bool LayerSnapshot::isTransformValid(const ui::Transform& t) {
@@ -293,8 +353,8 @@ bool LayerSnapshot::isTransformValid(const ui::Transform& t) {
 }
 
 bool LayerSnapshot::hasInputInfo() const {
-    return (inputInfo.token != nullptr ||
-            inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL)) &&
+    return (inputInfo.get().token != nullptr ||
+            inputInfo.get().inputConfig.test(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL)) &&
             reachability == Reachability::Reachable;
 }
 
@@ -302,18 +362,23 @@ std::string LayerSnapshot::getDebugString() const {
     std::stringstream debug;
     debug << "Snapshot{" << path.toString() << name << " isVisible=" << isVisible << " {"
           << getIsVisibleReason() << "} changes=" << changes.string()
-          << " layerStack=" << outputFilter.layerStack.id << " geomLayerBounds={"
-          << geomLayerBounds.left << "," << geomLayerBounds.top << "," << geomLayerBounds.bottom
-          << "," << geomLayerBounds.right << "}"
-          << " geomLayerTransform={tx=" << geomLayerTransform.tx()
-          << ",ty=" << geomLayerTransform.ty() << "}"
+          << " layerStack=" << outputFilter.get().layerStack.id
+          << " geomLayerBounds=" << geomLayerBounds.toString()
+          << " geomLayerCrop=" << geomLayerCrop.toString() << " opaqueRegion=";
+    for (const auto& rect : getOpaqueRegion()) {
+        debug << "{" << rect.left << "," << rect.top << "," << rect.bottom << "," << rect.right
+              << "} ";
+    }
+    debug << " geomLayerTransform={tx=" << geomLayerTransform.get().tx()
+          << ",ty=" << geomLayerTransform.get().ty() << "}"
           << "}";
     if (hasInputInfo()) {
         debug << " input{"
-              << "(" << inputInfo.inputConfig.string() << ")";
+              << "(" << inputInfo.get().inputConfig.string() << ")";
         if (touchCropId != UNASSIGNED_LAYER_ID) debug << " touchCropId=" << touchCropId;
-        if (inputInfo.replaceTouchableRegionWithCrop) debug << " replaceTouchableRegionWithCrop";
-        auto touchableRegion = inputInfo.touchableRegion.getBounds();
+        if (inputInfo.get().replaceTouchableRegionWithCrop)
+            debug << " replaceTouchableRegionWithCrop";
+        auto touchableRegion = inputInfo.get().touchableRegion.getBounds();
         debug << " touchableRegion={" << touchableRegion.left << "," << touchableRegion.top << ","
               << touchableRegion.bottom << "," << touchableRegion.right << "}"
               << "}";
@@ -336,22 +401,32 @@ std::ostream& operator<<(std::ostream& out, const LayerSnapshot& obj) {
     out << obj.name << "\n    " << (obj.isVisible ? "visible" : "invisible")
         << " reason=" << obj.getIsVisibleReason();
 
-    if (!obj.geomLayerBounds.isEmpty()) {
-        out << "\n    bounds={" << obj.transformedBounds.left << "," << obj.transformedBounds.top
-            << "," << obj.transformedBounds.bottom << "," << obj.transformedBounds.right << "}";
+    if (!obj.geomLayerBounds.toFloatRect().isEmpty()) {
+        out << "\n    bounds={" << obj.transformedBounds.get().left << ","
+            << obj.transformedBounds.get().top << "," << obj.transformedBounds.get().bottom << ","
+            << obj.transformedBounds.get().right << "}";
     }
 
-    if (obj.geomLayerTransform.getType() != ui::Transform::IDENTITY) {
-        out << " toDisplayTransform={" << obj.geomLayerTransform << "}";
+    if (!obj.getOpaqueRegion().isEmpty()) {
+        out << "\n    opaqueRegion=";
+        for (const auto& rect : obj.getOpaqueRegion()) {
+            out << "{" << rect.left << "," << rect.top << "," << rect.bottom << "," << rect.right
+                << "} ";
+        }
+    }
+
+    if (obj.geomLayerTransform.get().getType() != ui::Transform::IDENTITY) {
+        out << " toDisplayTransform={" << obj.geomLayerTransform.get() << "}";
     }
 
     if (obj.hasInputInfo()) {
         out << "\n    input{"
-            << "(" << obj.inputInfo.inputConfig.string() << ")";
-        if (obj.inputInfo.canOccludePresentation) out << " canOccludePresentation";
+            << "(" << obj.inputInfo.get().inputConfig.string() << ")";
+        if (obj.inputInfo.get().canOccludePresentation) out << " canOccludePresentation";
         if (obj.touchCropId != UNASSIGNED_LAYER_ID) out << " touchCropId=" << obj.touchCropId;
-        if (obj.inputInfo.replaceTouchableRegionWithCrop) out << " replaceTouchableRegionWithCrop";
-        auto touchableRegion = obj.inputInfo.touchableRegion.getBounds();
+        if (obj.inputInfo.get().replaceTouchableRegionWithCrop)
+            out << " replaceTouchableRegionWithCrop";
+        auto touchableRegion = obj.inputInfo.get().touchableRegion.getBounds();
         out << " touchableRegion={" << touchableRegion.left << "," << touchableRegion.top << ","
             << touchableRegion.bottom << "," << touchableRegion.right << "}"
             << "}";
@@ -381,7 +456,7 @@ std::ostream& operator<<(std::ostream& out, const LayerSnapshot& obj) {
 }
 
 FloatRect LayerSnapshot::sourceBounds() const {
-    if (!externalTexture && !renderCommandBuffer) {
+    if (!externalTexture && !renderCommandBufferFrameId) {
         return geomLayerBounds;
     }
     return geomBufferSize.toFloatRect();
@@ -398,7 +473,7 @@ bool LayerSnapshot::isFrontBuffered() const {
 Hwc2::IComposerClient::BlendMode LayerSnapshot::getBlendMode(
         const RequestedLayerState& requested) const {
     auto blendMode = Hwc2::IComposerClient::BlendMode::NONE;
-    if (alpha != 1.0f || !contentOpaque) {
+    if (alpha != 1.0f || !contentOpaque.get()) {
         blendMode = requested.premultipliedAlpha ? Hwc2::IComposerClient::BlendMode::PREMULTIPLIED
                                                  : Hwc2::IComposerClient::BlendMode::COVERAGE;
     }
@@ -408,6 +483,8 @@ Hwc2::IComposerClient::BlendMode LayerSnapshot::getBlendMode(
 void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate,
                           bool displayChanges, bool forceFullDamage, uint32_t displayRotationFlags,
                           ShaderRegistry* shaderRegistry) {
+    hasPreviousBuffer = externalTexture != nullptr;
+
     clientChanges = requested.what;
     changes = requested.changes;
     autoRefresh = requested.autoRefresh;
@@ -418,6 +495,9 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
 
     if (forceUpdate || requested.what & layer_state_t::eTransparentRegionChanged) {
         transparentRegionHint = requested.getTransparentRegion();
+    }
+    if (forceUpdate || requested.what & layer_state_t::eBlurThrottlingTargetFpsChanged) {
+        blurThrottlingTargetFps = requested.blurThrottlingTargetFps;
     }
     if (forceUpdate || requested.what & layer_state_t::eFlagsChanged) {
         layerOpaqueFlagSet =
@@ -431,6 +511,10 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
     }
     if (forceUpdate || requested.what & layer_state_t::eDataspaceChanged) {
         dataspace = Layer::translateDataspace(requested.dataspace);
+    }
+    if (forceUpdate ||
+        requested.what & layer_state_t::eSurfaceControlsToVerifyTransparencyChanged) {
+        layerIdsToVerifyTransparency = requested.layerIdsToVerifyTransparency;
     }
     if (forceUpdate || requested.what & layer_state_t::eExtendedRangeBrightnessChanged) {
         currentHdrSdrRatio = requested.currentHdrSdrRatio;
@@ -498,7 +582,7 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
 
     if (forceUpdate || requested.what & layer_state_t::eInputInfoChanged) {
         inputInfo = requested.getWindowInfo();
-        inputInfo.id = static_cast<int32_t>(uniqueSequence);
+        inputInfo.setId(static_cast<int32_t>(uniqueSequence));
         touchCropId = requested.touchCropId;
     }
 
@@ -506,16 +590,24 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
         requested.what &
                 (layer_state_t::eColorChanged | layer_state_t::eBufferChanged |
                  layer_state_t::eSidebandStreamChanged)) {
-        color.rgb = requested.getColor().rgb;
+        color.setRgb(requested.getColor().rgb);
     }
 
-    bool hasSmpte2094_50 = false;
     if (forceUpdate || requested.what & layer_state_t::eBufferChanged) {
-        acquireFence =
-                (requested.externalTexture &&
-                 requested.bufferData->flags.test(BufferData::BufferDataChange::fenceChanged))
-                ? requested.bufferData->acquireFence
-                : Fence::NO_FENCE;
+        if (FlagManager::getInstance().optimize_signaled_fence() && requested.fenceSignaled) {
+            // TODO(b/505721421): Remove this check before ramping flag to nextfood
+            if (requested.bufferData && requested.bufferData->acquireFence &&
+                requested.bufferData->acquireFence->getStatus() == Fence::Status::Unsignaled) {
+                LOG_ALWAYS_FATAL("optimize_fence: fenceSignaled is true but fence is unsignaled!");
+            }
+            acquireFence = Fence::NO_FENCE;
+        } else {
+            acquireFence =
+                    (requested.externalTexture &&
+                     requested.bufferData->flags.test(BufferData::BufferDataChange::fenceChanged))
+                    ? requested.bufferData->acquireFence
+                    : Fence::NO_FENCE;
+        }
         buffer = requested.externalTexture ? requested.externalTexture->getBuffer() : nullptr;
         externalTexture = requested.externalTexture;
         frameNumber = (requested.bufferData) ? requested.bufferData->frameNumber : 0;
@@ -523,7 +615,7 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
                 requested.externalTexture->getUsage() & GRALLOC_USAGE_PROTECTED;
         geomUsesSourceCrop = hasBufferOrSidebandStream();
 
-        if (buffer && FlagManager::getInstance().force_agtm_without_luts()) {
+        if (buffer) {
             auto& mapper = GraphicBufferMapper::get();
             std::optional<std::vector<uint8_t>> smpte2094_50;
             status_t err = OK;
@@ -532,10 +624,14 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
                 err = mapper.getSmpte2094_50(buffer->handle, &smpte2094_50);
             }
 
-            hasSmpte2094_50 = err == OK && smpte2094_50;
-
-            if (hasSmpte2094_50) {
+            if (err == OK && smpte2094_50) {
                 SFTRACE_NAME("Found smpte2094-50 on a layer!");
+                auto smpte2094_50Data =
+                        SkData::MakeWithoutCopy(smpte2094_50->data(), smpte2094_50->size());
+                skhdr::AdaptiveGlobalToneMap agtm;
+                if (agtm.parse(smpte2094_50Data.get())) {
+                    this->agtm = agtm;
+                }
             }
         }
     }
@@ -567,7 +663,12 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
 
     if (forceUpdate || requested.what & (layer_state_t::eColorChanged) ||
         requested.changes.test(RequestedLayerState::Changes::BufferSize)) {
-        color.rgb = requested.getColor().rgb;
+        color.setRgb(requested.getColor().rgb);
+    }
+
+    if (agtm.has_value()) {
+        float agtmRatio = renderengine::getMaxHeadroom(*agtm);
+        desiredHdrSdrRatio = std::max(desiredHdrSdrRatio, agtmRatio);
     }
 
     if (forceUpdate ||
@@ -575,10 +676,22 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
                 (layer_state_t::eBufferChanged | layer_state_t::eDataspaceChanged |
                  layer_state_t::eApiChanged | layer_state_t::eShadowRadiusChanged |
                  layer_state_t::eBlurRegionsChanged | layer_state_t::eStretchChanged |
-                 layer_state_t::eEdgeExtensionChanged | layer_state_t::eBorderSettingsChanged)) {
+                 layer_state_t::eEdgeExtensionChanged | layer_state_t::eBorderSettingsChanged |
+                 layer_state_t::eRenderCommandBufferFrameIdChanged)) {
         forceClientComposition = shadowSettings.length > 0 || stretchEffect.hasEffect() ||
                 edgeExtensionEffect.hasEffect() || borderSettings.strokeWidth > 0 ||
-                !boxShadowSettings.boxShadows.empty() || hasSmpte2094_50;
+                !boxShadowSettings.boxShadows.empty() ||
+                (agtm.has_value() && FlagManager::getInstance().force_agtm_without_luts()) ||
+                renderCommandBufferFrameId;
+    }
+
+    if (forceUpdate ||
+        requested.what &
+                (layer_state_t::eRenderCommandBufferChanged |
+                 layer_state_t::eRenderCommandBufferFrameIdChanged)) {
+        renderCommandBufferConsumer = requested.renderCommandBufferConsumer;
+        renderCommandBufferFrameId = requested.renderCommandBufferFrameId;
+        geomUsesSourceCrop = hasBufferOrSidebandStream();
     }
 
     if (forceUpdate ||
@@ -587,25 +700,21 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
                  layer_state_t::eBlurRegionsChanged | layer_state_t::eBackgroundBlurRadiusChanged |
                  layer_state_t::eCornerRadiusChanged | layer_state_t::eAlphaChanged |
                  layer_state_t::eFlagsChanged | layer_state_t::eBufferChanged |
-                 layer_state_t::eSidebandStreamChanged)) {
+                 layer_state_t::eSidebandStreamChanged |
+                 layer_state_t::eRenderCommandBufferFrameIdChanged)) {
         contentOpaque = isContentOpaque();
-        isOpaque = contentOpaque &&
+        inputInfo.setOpaque(
+                (contentOpaque.get() ||
+                 (roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque)) &&
+                color.get().a == 1.0f);
+        isOpaque = contentOpaque.get() &&
                 !(roundedCorner.hasSfDrawnRadius() || roundedCorner.hasClientDrawnRadius()) &&
-                color.a == 1.f;
+                color.get().a == 1.0f;
         blendMode = getBlendMode(requested);
     }
 
     if (forceUpdate || requested.what & layer_state_t::eLutsChanged) {
         luts = requested.luts;
-    }
-
-    if (forceUpdate ||
-        requested.what &
-                (layer_state_t::eRenderCommandBufferChanged |
-                 layer_state_t::eRenderCommandBufferFrameIdChanged)) {
-        renderCommandBuffer = requested.renderCommandBuffer;
-        renderCommandBufferFrameId = requested.renderCommandBufferFrameId;
-        geomUsesSourceCrop = hasBufferOrSidebandStream();
     }
 
     if (forceUpdate || requested.what & layer_state_t::eRenderResourceTokenChanged) {
@@ -628,8 +737,58 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
                 postProcessEffect && postProcessTarget == layer_state_t::SampleTarget::Behind;
     }
 
-    if (renderCommandBuffer != nullptr) {
+    if (renderCommandBufferFrameId) {
         forceClientComposition = true;
+    }
+
+    // Mark changed requested fields for tracking
+    if (forceUpdate ||
+        requested.what &
+                (layer_state_t::eLayerChanged | layer_state_t::eRelativeLayerChanged |
+                 layer_state_t::eReparent)) {
+        mark(TrackedField::kZ);
+        mark(TrackedField::kIsRelativeOf);
+    }
+    const bool requestedTransformChanged = requested.what &
+            (layer_state_t::ePositionChanged | layer_state_t::eMatrixChanged |
+             layer_state_t::eDestinationFrameChanged | layer_state_t::eBufferChanged |
+             layer_state_t::eBufferTransformChanged |
+             layer_state_t::eTransformToDisplayInverseChanged | layer_state_t::eFlagsChanged);
+
+    if (forceUpdate || requestedTransformChanged) {
+        mark(TrackedField::kRequestedTransform);
+        mark(TrackedField::kRequestedPosition);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eDestinationFrameChanged) {
+        mark(TrackedField::kDestinationFrame);
+    }
+    if (forceUpdate ||
+        requested.what & (layer_state_t::eColorChanged | layer_state_t::eAlphaChanged)) {
+        mark(TrackedField::kRequestedColor);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eCornerRadiusChanged) {
+        mark(TrackedField::kRequestedCornerRadii);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eFlagsChanged) {
+        mark(TrackedField::kFlags);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eCropChanged) {
+        mark(TrackedField::kCrop);
+    }
+    if (forceUpdate || requested.changes.test(RequestedLayerState::Changes::Metadata)) {
+        mark(TrackedField::kMetadata);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eBufferChanged) {
+        mark(TrackedField::kBuffer);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eTransparentRegionChanged) {
+        mark(TrackedField::kTransparentRegion);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eSystemContentPriorityChanged) {
+        mark(TrackedField::kSystemContentPriority);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eShadowRadiusChanged) {
+        mark(TrackedField::kShadowRadius);
     }
 }
 
@@ -660,7 +819,7 @@ char LayerSnapshot::classifyCompositionForDebug(
     char code = '.'; // Default to invisible
     if (hasBlur()) {
         code = 'l'; // Blur
-    } else if (hasProtectedContent) {
+    } else if (hasProtectedContent.get()) {
         code = 'p'; // Protected content
     } else if (roundedCorner.hasSfDrawnRadius()) {
         code = 'r'; // SF Drawn Rounded corners

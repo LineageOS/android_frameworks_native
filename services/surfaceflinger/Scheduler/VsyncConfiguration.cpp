@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 
+#include <common/FlagManager.h>
 #include <cutils/properties.h>
 #include <log/log.h>
 
@@ -35,6 +36,15 @@ std::optional<nsecs_t> getProperty(const char* name) {
     property_get(name, value, "-1");
     if (const int i = atoi(value); i != -1) return i;
     return std::nullopt;
+}
+
+std::optional<nsecs_t> getWorkDurationProperty(const char* name) {
+    if (android::FlagManager::getInstance().use_experimental_work_duration()) {
+        if (const auto prop = getProperty((std::string(name) + ".experimental").c_str())) {
+            return prop;
+        }
+    }
+    return getProperty(name);
 }
 
 } // namespace
@@ -367,17 +377,22 @@ VsyncConfigSet WorkDuration::constructOffsets(nsecs_t vsyncDuration) const {
 }
 
 WorkDuration::WorkDuration(Fps currentRefreshRate)
-      : WorkDuration(currentRefreshRate, getProperty("debug.sf.late.sf.duration").value_or(-1),
-                     getProperty("debug.sf.late.app.duration").value_or(-1),
-                     getProperty("debug.sf.early.sf.duration")
-                             .value_or(getProperty("debug.sf.late.sf.duration").value_or(-1)),
-                     getProperty("debug.sf.early.app.duration")
-                             .value_or(getProperty("debug.sf.late.app.duration").value_or(-1)),
-                     getProperty("debug.sf.earlyGl.sf.duration")
-                             .value_or(getProperty("debug.sf.late.sf.duration").value_or(-1)),
-                     getProperty("debug.sf.earlyGl.app.duration")
-                             .value_or(getProperty("debug.sf.late.app.duration").value_or(-1)),
-                     getProperty("debug.sf.hwc.min.duration").value_or(0)) {
+      : WorkDuration(currentRefreshRate,
+                     getWorkDurationProperty("debug.sf.late.sf.duration").value_or(-1),
+                     getWorkDurationProperty("debug.sf.late.app.duration").value_or(-1),
+                     getWorkDurationProperty("debug.sf.early.sf.duration")
+                             .value_or(getWorkDurationProperty("debug.sf.late.sf.duration")
+                                               .value_or(-1)),
+                     getWorkDurationProperty("debug.sf.early.app.duration")
+                             .value_or(getWorkDurationProperty("debug.sf.late.app.duration")
+                                               .value_or(-1)),
+                     getWorkDurationProperty("debug.sf.earlyGl.sf.duration")
+                             .value_or(getWorkDurationProperty("debug.sf.late.sf.duration")
+                                               .value_or(-1)),
+                     getWorkDurationProperty("debug.sf.earlyGl.app.duration")
+                             .value_or(getWorkDurationProperty("debug.sf.late.app.duration")
+                                               .value_or(-1)),
+                     getWorkDurationProperty("debug.sf.hwc.min.duration").value_or(0)) {
     validateSysprops();
 }
 

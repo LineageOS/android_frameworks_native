@@ -48,6 +48,21 @@ constexpr const char* kXattrInodeCache = "user.inode_cache";
 constexpr const char* kXattrInodeCodeCache = "user.inode_code_cache";
 constexpr const char* kXattrCacheGroup = "user.cache_group";
 constexpr const char* kXattrCacheTombstone = "user.cache_tombstone";
+constexpr const char* kXattrRestoreconInProgress = "trusted.restorecon_in_progress";
+
+bool getRestoreconInProgress(const std::string& path);
+
+struct RestoreconInProgress {
+    explicit RestoreconInProgress(const std::string& path);
+    ~RestoreconInProgress();
+
+    RestoreconInProgress(const RestoreconInProgress&) = delete;
+    RestoreconInProgress& operator=(const RestoreconInProgress&) = delete;
+
+private:
+    // Stored by value to prevent dangling references if constructed with a temporary string.
+    const std::string mPath;
+};
 
 std::string create_data_path(const char* volume_uuid);
 
@@ -105,27 +120,30 @@ std::string create_primary_current_profile_package_dir_path(
 std::string create_primary_ref_profile_dir_path();
 std::string create_primary_reference_profile_package_dir_path(const std::string& package_name);
 
-std::string create_current_profile_path(
-        userid_t user,
-        const std::string& package_name,
-        const std::string& location,
-        bool is_secondary_dex);
-std::string create_reference_profile_path(
-        const std::string& package_name,
-        const std::string& location,
-        bool is_secondary_dex);
-std::string create_snapshot_profile_path(
-        const std::string& package,
-        const std::string& profile_name);
-
 std::vector<userid_t> get_known_users(const char* volume_uuid);
 
+/**
+ * Recursively calculates the size of a directory tree or a single file.
+ *
+ * This function safely traverses the directory tree using file-descriptor-based
+ * operations (mitigating TOCTOU symlink swapping attacks). It aggregates the
+ * disk space occupied by files (in bytes, based on block allocation).
+ *
+ * @param path The root path of the tree or file to measure.
+ * @param size Pointer to accumulate the calculated size (in bytes).
+ * @param include_gid If not -1, only files matching this GID are counted.
+ * @param exclude_gid If not -1, files matching this GID are excluded from counting.
+ * @param exclude_apps If true, skips traversing and measuring any directories
+ *                     owned by application UIDs or cache/shared GIDs.
+ * @return 0 on success, or -1 on error.
+ */
 int calculate_tree_size(const std::string& path, int64_t* size,
         int32_t include_gid = -1, int32_t exclude_gid = -1, bool exclude_apps = false);
 
 int create_user_config_path(char path[PKG_PATH_MAX], userid_t userid);
 
 bool is_valid_filename(const std::string& name);
+bool is_tmpfs(const std::string& path);
 bool is_valid_package_name(const std::string& packageName);
 
 int create_dir_if_needed(const std::string& pathname, mode_t mode);
@@ -159,18 +177,27 @@ int write_path_inode(const std::string& parent, const char* name, const char* in
 std::string read_path_inode(const std::string& parent, const char* name, const char* inode_xattr);
 void remove_path_xattr(const std::string& path, const char* inode_xattr);
 
-int validate_system_app_path(const char* path);
-bool validate_secondary_dex_path(const std::string& pkgname, const std::string& dex_path,
-        const char* volume_uuid, int uid, int storage_flag);
-
 int validate_apk_path(const char *path);
 int validate_apk_path_subdirs(const char *path);
 
 int ensure_config_user_dirs(userid_t userid);
 
-// Waits for a child process, or kills it if it times out. Returns the exit code.
-int wait_child_with_timeout(pid_t pid, int timeout_ms);
-
+/**
+ * Prepares an app cache directory, creating it if missing or fixing its
+ * ownership (GID) and permissions (mode) if they mismatch (e.g., during a platform upgrade).
+ *
+ * This function secures the directory against TOCTOU (Time-of-Check to Time-of-Use)
+ * symlink swapping attacks by using file-descriptor-based recursive traversal. It
+ * ensures that permission and ownership changes are only applied to actual files and
+ * directories owned by the app, never following attacker-controlled symlinks.
+ *
+ * @param parent The parent directory path.
+ * @param name The name of the cache directory to prepare (path will be parent/name).
+ * @param target_mode The target directory permissions mode.
+ * @param uid The expected owner UID. Mismatched UID on an existing directory is fatal.
+ * @param gid The target GID to apply to the directory and its contents.
+ * @return 0 on success, or -1 on error.
+ */
 int prepare_app_cache_dir(const std::string& parent, const char* name, mode_t target_mode,
         uid_t uid, gid_t gid);
 
@@ -180,18 +207,6 @@ long get_pcc_project_id(uid_t uid, long start_project_id_range);
 int set_quota_project_id(const std::string& path, long project_id, bool set_inherit);
 int64_t get_occupied_app_space_external(const std::string& uuid, int32_t userId, int32_t appId);
 int64_t get_occupied_app_cache_space_external(const std::string& uuid, int32_t userId, int32_t appId);
-
-// Collect all non empty profiles from the global profile directory and
-// put then into profile_paths. The profiles are identified based on PROFILE_EXT extension.
-// If a subdirectory or profile file cannot be opened the method logs a warning and moves on.
-// It returns true if there were no errors at all, and false otherwise.
-bool collect_profiles(std::vector<std::string>* profiles_paths);
-
-void drop_capabilities(uid_t uid);
-
-// Removes a file specified by a file descriptor. Returns true on success. Reports the file path to
-// `path` if present.
-bool remove_file_at_fd(int fd, /*out*/ std::string* path = nullptr);
 
 // Recursively chown the given fd and all its children. Does not follow symlinks.
 void chown_recursive(int fd, uid_t uid, gid_t gid, const std::string& absolute_path,

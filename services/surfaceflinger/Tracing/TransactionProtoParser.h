@@ -45,28 +45,30 @@ public:
     TransactionProtoParser(std::unique_ptr<FlingerDataMapper> provider)
           : mMapper(std::move(provider)) {}
 
-    perfetto::protos::TransactionState toProto(const QueuedTransactionState&);
-    perfetto::protos::TransactionState toProto(
+    com::android::internal::TransactionState toProto(const QueuedTransactionState&);
+    com::android::internal::TransactionState toProto(
             const std::map<uint32_t /* layerId */, TracingLayerState>&);
-    perfetto::protos::LayerCreationArgs toProto(const LayerCreationArgs& args);
-    perfetto::protos::LayerState toProto(const ResolvedComposerState&);
-    static perfetto::protos::DisplayInfo toProto(const frontend::DisplayInfo&, uint32_t layerStack);
+    com::android::internal::LayerCreationArgs toProto(const LayerCreationArgs& args);
+    com::android::internal::LayerState toProto(const ResolvedComposerState&);
+    static com::android::internal::DisplayInfo toProto(const frontend::DisplayInfo&,
+                                                       uint32_t layerStack);
 
-    QueuedTransactionState fromProto(const perfetto::protos::TransactionState&);
-    void mergeFromProto(const perfetto::protos::LayerState&, TracingLayerState& outState);
-    void fromProto(const perfetto::protos::LayerCreationArgs&, LayerCreationArgs& outArgs);
+    QueuedTransactionState fromProto(const com::android::internal::TransactionState&);
+    void mergeFromProto(const com::android::internal::LayerState&, TracingLayerState& outState);
+    void fromProto(const com::android::internal::LayerCreationArgs&, LayerCreationArgs& outArgs);
     std::unique_ptr<FlingerDataMapper> mMapper;
-    static frontend::DisplayInfo fromProto(const perfetto::protos::DisplayInfo&);
-    static void fromProto(const google::protobuf::RepeatedPtrField<perfetto::protos::DisplayInfo>&,
-                          frontend::DisplayInfos& outDisplayInfos);
+    static frontend::DisplayInfo fromProto(const com::android::internal::DisplayInfo&);
+    static void fromProto(
+            const google::protobuf::RepeatedPtrField<com::android::internal::DisplayInfo>&,
+            frontend::DisplayInfos& outDisplayInfos);
 
-    static perfetto::protos::TransactionBarrier toProto(const gui::TransactionBarrier&);
-    static gui::TransactionBarrier fromProto(const perfetto::protos::TransactionBarrier&);
+    static com::android::internal::TransactionBarrier toProto(const gui::TransactionBarrier&);
+    static gui::TransactionBarrier fromProto(const com::android::internal::TransactionBarrier&);
 
 private:
-    perfetto::protos::DisplayState toProto(const DisplayState&);
-    void fromProto(const perfetto::protos::LayerState&, ResolvedComposerState& out);
-    DisplayState fromProto(const perfetto::protos::DisplayState&);
+    com::android::internal::DisplayState toProto(const DisplayState&);
+    void fromProto(const com::android::internal::LayerState&, ResolvedComposerState& out);
+    DisplayState fromProto(const com::android::internal::DisplayState&);
 };
 
 } // namespace android::surfaceflinger

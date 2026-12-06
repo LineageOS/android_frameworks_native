@@ -15,13 +15,13 @@
  */
 
 #include <array>
+#include <expected>
 
 #include <unistd.h>
 #include <time.h>
 #include <errno.h>
 
 #include <android-base/logging.h>
-#include <android-base/result-gmock.h>
 #include <binder/Binder.h>
 #include <binder/Parcel.h>
 #include <gtest/gtest.h>
@@ -31,9 +31,6 @@
 #include <utils/StopWatch.h>
 #include <utils/StrongPointer.h>
 #include <utils/Timers.h>
-
-using android::base::testing::Ok;
-using testing::Not;
 
 namespace android {
 
@@ -55,11 +52,11 @@ bool operator==(const InputChannel& left, const InputChannel& right) {
  * Read a message from the provided channel. Read will continue until there's data, so only call
  * this if there's data in the channel, or it's closed. If there's no data, this will loop forever.
  */
-android::base::Result<InputMessage> readMessage(InputChannel& channel) {
+std::expected<InputMessage, status_t> readMessage(InputChannel& channel) {
     while (true) {
         // Keep reading until we get something other than 'WOULD_BLOCK'
-        android::base::Result<InputMessage> result = channel.receiveMessage();
-        if (!result.ok() && result.error().code() == WOULD_BLOCK) {
+        std::expected<InputMessage, status_t> result = channel.receiveMessage();
+        if (!result.has_value() && result.error() == WOULD_BLOCK) {
             // The data is not available yet.
             continue; // try again
         }
@@ -114,8 +111,8 @@ TEST_F(InputChannelTest, OpenInputChannelPair_ReturnsAPairOfConnectedChannels) {
     EXPECT_EQ(OK, serverChannel->sendMessage(&serverMsg))
             << "server channel should be able to send message to client channel";
 
-    android::base::Result<InputMessage> clientMsgResult = clientChannel->receiveMessage();
-    ASSERT_THAT(clientMsgResult, Ok())
+    std::expected<InputMessage, status_t> clientMsgResult = clientChannel->receiveMessage();
+    ASSERT_TRUE(clientMsgResult.has_value())
             << "client channel should be able to receive message from server channel";
     const InputMessage& clientMsg = *clientMsgResult;
     EXPECT_EQ(serverMsg.header.type, clientMsg.header.type)
@@ -131,8 +128,8 @@ TEST_F(InputChannelTest, OpenInputChannelPair_ReturnsAPairOfConnectedChannels) {
     EXPECT_EQ(OK, clientChannel->sendMessage(&clientReply))
             << "client channel should be able to send message to server channel";
 
-    android::base::Result<InputMessage> serverReplyResult = serverChannel->receiveMessage();
-    ASSERT_THAT(serverReplyResult, Ok())
+    std::expected<InputMessage, status_t> serverReplyResult = serverChannel->receiveMessage();
+    ASSERT_TRUE(serverReplyResult.has_value())
             << "server channel should be able to receive message from client channel";
     const InputMessage& serverReply = *serverReplyResult;
     EXPECT_EQ(clientReply.header.type, serverReply.header.type)
@@ -172,8 +169,8 @@ TEST_F(InputChannelTest, ProbablyHasInput) {
             << "client channel should observe that message is available before receiving it";
 
     // Receive (consume) the message.
-    android::base::Result<InputMessage> clientMsgResult = receiverChannel->receiveMessage();
-    ASSERT_THAT(clientMsgResult, Ok())
+    std::expected<InputMessage, status_t> clientMsgResult = receiverChannel->receiveMessage();
+    ASSERT_TRUE(clientMsgResult.has_value())
             << "client channel should be able to receive message from server channel";
     const InputMessage& clientMsg = *clientMsgResult;
     EXPECT_EQ(serverMsg.header.type, clientMsg.header.type)
@@ -195,9 +192,9 @@ TEST_F(InputChannelTest, ReceiveSignal_WhenNoSignalPresent_ReturnsAnError) {
     ASSERT_EQ(OK, result)
             << "should have successfully opened a channel pair";
 
-    android::base::Result<InputMessage> msgResult = clientChannel->receiveMessage();
-    EXPECT_EQ(WOULD_BLOCK, msgResult.error().code())
-            << "receiveMessage should have returned WOULD_BLOCK";
+    std::expected<InputMessage, status_t> msgResult = clientChannel->receiveMessage();
+    ASSERT_FALSE(msgResult.has_value());
+    EXPECT_EQ(WOULD_BLOCK, msgResult.error()) << "receiveMessage should have returned WOULD_BLOCK";
 }
 
 TEST_F(InputChannelTest, ReceiveSignal_WhenPeerClosed_ReturnsAnError) {
@@ -211,9 +208,9 @@ TEST_F(InputChannelTest, ReceiveSignal_WhenPeerClosed_ReturnsAnError) {
 
     serverChannel.reset(); // close server channel
 
-    android::base::Result<InputMessage> msgResult = clientChannel->receiveMessage();
-    EXPECT_EQ(DEAD_OBJECT, msgResult.error().code())
-            << "receiveMessage should have returned DEAD_OBJECT";
+    std::expected<InputMessage, status_t> msgResult = clientChannel->receiveMessage();
+    ASSERT_FALSE(msgResult.has_value());
+    EXPECT_EQ(DEAD_OBJECT, msgResult.error()) << "receiveMessage should have returned DEAD_OBJECT";
 }
 
 TEST_F(InputChannelTest, SendSignal_WhenPeerClosed_ReturnsAnError) {
@@ -257,8 +254,8 @@ TEST_F(InputChannelTest, SendAndReceive_MotionClassification) {
         EXPECT_EQ(OK, serverChannel->sendMessage(&serverMsg))
                 << "server channel should be able to send message to client channel";
 
-        android::base::Result<InputMessage> clientMsgResult = clientChannel->receiveMessage();
-        ASSERT_THAT(clientMsgResult, Ok())
+        std::expected<InputMessage, status_t> clientMsgResult = clientChannel->receiveMessage();
+        ASSERT_TRUE(clientMsgResult.has_value())
                 << "client channel should be able to receive message from server channel";
         const InputMessage& clientMsg = *clientMsgResult;
         EXPECT_EQ(serverMsg.header.type, clientMsg.header.type);
@@ -305,8 +302,8 @@ TEST_F(InputChannelTest, ReceiveAfterCloseMultiThreaded) {
 
     std::thread consumer = std::thread([clientChannel = std::move(clientChannel)]() mutable {
         // Read the first key
-        android::base::Result<InputMessage> firstKey = readMessage(*clientChannel);
-        if (!firstKey.ok()) {
+        std::expected<InputMessage, status_t> firstKey = readMessage(*clientChannel);
+        if (!firstKey.has_value()) {
             FAIL() << "Did not receive the first key";
         }
 
@@ -318,15 +315,15 @@ TEST_F(InputChannelTest, ReceiveAfterCloseMultiThreaded) {
     });
 
     // Now try to read the finish message, even though client closed the fd
-    android::base::Result<InputMessage> response = readMessage(*serverChannel);
+    std::expected<InputMessage, status_t> response = readMessage(*serverChannel);
     consumer.join();
-    if (response.ok()) {
+    if (response.has_value()) {
         ASSERT_EQ(response->header.type, InputMessage::Type::FINISHED);
     } else {
         // It's possible that after the client closes the fd, server will receive ECONNRESET.
         // In those situations, this error code will be translated into DEAD_OBJECT by the
         // InputChannel.
-        ASSERT_EQ(response.error().code(), DEAD_OBJECT);
+        ASSERT_EQ(response.error(), DEAD_OBJECT);
         // In most cases, subsequent attempts to read the client channel at this
         // point would succeed. However, for simplicity, we exit here (since
         // it's not guaranteed).
@@ -335,8 +332,8 @@ TEST_F(InputChannelTest, ReceiveAfterCloseMultiThreaded) {
 
     // There should not be any more events from the client, since the client closed fd after the
     // first key.
-    android::base::Result<InputMessage> noEvent = serverChannel->receiveMessage();
-    ASSERT_THAT(noEvent, Not(Ok())) << "Got event " << *noEvent;
+    std::expected<InputMessage, status_t> noEvent = serverChannel->receiveMessage();
+    ASSERT_FALSE(noEvent.has_value()) << "Got event " << *noEvent;
 }
 
 /**
@@ -358,8 +355,8 @@ TEST_F(InputChannelTest, ReceiveAfterCloseSingleThreaded) {
     serverChannel->sendMessage(&key3);
 
     // Read the first key
-    android::base::Result<InputMessage> firstKey = readMessage(*clientChannel);
-    if (!firstKey.ok()) {
+    std::expected<InputMessage, status_t> firstKey = readMessage(*clientChannel);
+    if (!firstKey.has_value()) {
         FAIL() << "Did not receive the first key";
     }
 
@@ -370,14 +367,14 @@ TEST_F(InputChannelTest, ReceiveAfterCloseSingleThreaded) {
     clientChannel.reset();
 
     // Now try to read the finish message, even though client closed the fd
-    android::base::Result<InputMessage> response = readMessage(*serverChannel);
-    ASSERT_THAT(response, Not(Ok()));
-    ASSERT_EQ(response.error().code(), DEAD_OBJECT);
+    std::expected<InputMessage, status_t> response = readMessage(*serverChannel);
+    ASSERT_FALSE(response.has_value());
+    ASSERT_EQ(response.error(), DEAD_OBJECT);
 
     // We can still read the finish event (but in practice, the expectation is that the server will
     // not be doing this after getting DEAD_OBJECT).
-    android::base::Result<InputMessage> finishEvent = serverChannel->receiveMessage();
-    ASSERT_THAT(finishEvent, Ok());
+    std::expected<InputMessage, status_t> finishEvent = serverChannel->receiveMessage();
+    ASSERT_TRUE(finishEvent.has_value());
     ASSERT_EQ(finishEvent->header.type, InputMessage::Type::FINISHED);
 }
 

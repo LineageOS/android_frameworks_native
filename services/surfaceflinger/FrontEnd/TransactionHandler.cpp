@@ -132,6 +132,11 @@ void TransactionHandler::applyUnsignaledBufferTransaction(
                                     "Could not find queue with unsignaled buffer!");
 
     auto& queue = it->second;
+    if (queue.front().latchedFenceState == LatchedFenceState::Unset) {
+        queue.front().latchedFenceState = LatchedFenceState::LatchedUnsignaled;
+    } else if (queue.front().latchedFenceState == LatchedFenceState::DelayLatchFenceUnsignaled) {
+        queue.front().latchedFenceState = LatchedFenceState::DelayLatchFenceLatchedUnsignaled;
+    }
     popTransactionFromPending(transactions, flushState, queue);
     if (queue.empty()) {
         it = mPendingTransactionQueues.erase(it);
@@ -150,16 +155,9 @@ void TransactionHandler::popTransactionFromPending(
 
     auto& readyToApplyTransaction = transactions.back();
     readyToApplyTransaction.traverseStatesWithBuffers([&](const layer_state_t& state) {
-        const bool frameNumberChanged =
-                state.bufferData->flags.test(BufferData::BufferDataChange::frameNumberChanged);
-        if (frameNumberChanged) {
+        if (const auto frameNumber = state.getFrameNumber()) {
             flushState.bufferLayersReadyToPresent.emplace_or_replace(state.surface.get(),
-                                                                     state.bufferData->frameNumber);
-        } else {
-            // Barrier function only used for BBQ which always includes a frame number.
-            // This value only used for barrier logic.
-            flushState.bufferLayersReadyToPresent
-                    .emplace_or_replace(state.surface.get(), std::numeric_limits<uint64_t>::max());
+                                                                     *frameNumber);
         }
     });
 
@@ -177,17 +175,32 @@ TransactionHandler::TransactionReadiness TransactionHandler::applyFilters(
     for (auto& filter : mTransactionReadyFilters) {
         auto perFilterReady = filter(flushState);
         switch (perFilterReady) {
+            case TransactionReadiness::NotReadyUnsignaledDisallowed:
+                if (flushState.transaction->latchedFenceState == LatchedFenceState::Unset) {
+                    flushState.transaction->latchedFenceState =
+                            LatchedFenceState::DelayLatchFenceUnsignaled;
+                }
+                return TransactionReadiness::NotReady;
             case TransactionReadiness::NotReady:
             case TransactionReadiness::NotReadyBarrier:
                 return perFilterReady;
 
             case TransactionReadiness::NotReadyUnsignaled:
+                if (flushState.transaction->latchedFenceState == LatchedFenceState::Unset) {
+                    flushState.transaction->latchedFenceState =
+                            LatchedFenceState::LatchedUnsignaled;
+                }
                 // If one of the filters allows latching an unsignaled buffer, latch this ready
                 // state.
                 ready = perFilterReady;
                 break;
             case TransactionReadiness::Ready:
                 continue;
+        }
+    }
+    if (ready == TransactionReadiness::Ready) {
+        if (flushState.transaction->latchedFenceState == LatchedFenceState::Unset) {
+            flushState.transaction->latchedFenceState = LatchedFenceState::LatchedSignaled;
         }
     }
     return ready;

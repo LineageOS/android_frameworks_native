@@ -20,6 +20,8 @@
 #include <ui/Fence.h>
 #include <ui/FenceResult.h>
 
+#include <vector>
+
 namespace android {
 
 // TODO: measure if Fence::merge is cheaper
@@ -74,11 +76,15 @@ public:
     sp<Fence> waitAndGetFence(const char* name);
     void addFuture(ftl::Future<FenceResult>&& future);
     void addFence(const char* name, sp<Fence> fence);
-    const sp<Fence>& getFence() const;
+    bool hasFences() const {
+        return (mFence != nullptr && mFence->isValid()) || !mFenceFutureList.empty();
+    }
 
 private:
     std::vector<ftl::Future<FenceResult>> mFenceFutureList;
-    sp<Fence> mFence;
+    sp<Fence> mFence = Fence::NO_FENCE;
+    // Hidden to prevent callers from bypassing waitAndGetFence
+    const sp<Fence>& getFence() const;
 };
 
 } // namespace android

@@ -18,8 +18,14 @@
 
 #include <chrono>
 #include <memory>
+#include <unordered_map>
 #include "FrontEnd/Caching/MergeableHierarchy.h"
+#include "FrontEnd/Caching/TexturePool.h"
 #include "compositionengine/CompositionEngine.h"
+
+namespace android {
+class Layer;
+}
 
 namespace android::surfaceflinger::frontend {
 
@@ -31,52 +37,15 @@ class MergeableHierarchyManager {
 public:
     // Collection of tunables which are backed by sysprops
     struct Tunables {
-        // Tunables that are specific to scheduling when a mergeable hierarchy should be rendered
-        struct RenderScheduling {
-            // This default assumes that rendering a mergeable hierarchy takes about 3ms. That time
-            // is then cut in half - the next frame using the mergeable hierarchy would have the
-            // same workload, meaning that composition cost is the same. This is best illustrated
-            // with the following example:
-            //
-            // Suppose we're at a 120hz cadence so SurfaceFlinger is budgeted 8.3ms per-frame. If
-            // renderMergeableHierarchies costs 3ms, then two consecutive frames have timings:
-            //
-            // First frame: Start at 0ms, end at 6.8ms.
-            // renderMergeableHierarchies: Start at 6.8ms, end at 9.8ms.
-            // Second frame: Start at 9.8ms, end at 16.6ms.
-            //
-            // Now the second frame won't render a mergeable hierarchy afterwards, but the first
-            // frame didn't really steal time from the second frame.
-            static const constexpr std::chrono::nanoseconds
-                    kDefaultMergeableHierarchyRenderDuration = 1500us;
-
-            static const constexpr size_t kDefaultMaxDeferRenderAttempts = 240;
-
-            // Duration allocated for rendering a mergeable hierarchy. If we don't have enough time
-            // for rendering a mergeable hierarchy, then rendering is deferred to another frame.
-            const std::chrono::nanoseconds mergeableHierarchyRenderDuration;
-            // Maximum of times that we defer rendering a mergeable hierarchy. If we defer rendering
-            // a mergeable hierarchy too many times, then render it anyways so that future frames
-            // would benefit from the flattened mergeable hierarchy.
-            const size_t maxDeferRenderAttempts;
-        };
-
         static const constexpr std::chrono::milliseconds kDefaultActiveLayerTimeout = 150ms;
-
-        static const constexpr bool kDefaultEnableHolePunch = true;
 
         // Threshold for determing whether a layer is active. A layer whose properties, including
         // the buffer, have not changed in at least this time is considered inactive and is
         // therefore a candidate for flattening.
         const std::chrono::milliseconds mActiveLayerTimeout;
-
-        // Toggles for scheduling when it's safe to render a mergeable hierarchy.
-        // See: RenderScheduling
-        const std::optional<RenderScheduling> mRenderScheduling;
-
-        // True if the hole punching feature should be enabled.
-        const bool mEnableHolePunch;
     };
+
+    MergeableHierarchyManager(compositionengine::CompositionEngine& compositionEngine);
 
     void update(const LayerHierarchy& hierarchy);
 
@@ -86,11 +55,10 @@ public:
         }
 
         return systemTime(SYSTEM_TIME_MONOTONIC) - lastUpdateTime >
-                std::chrono::nanoseconds(Tunables::kDefaultActiveLayerTimeout).count();
+                std::chrono::nanoseconds(mTunables.mActiveLayerTimeout).count();
     }
 
     void constructSnapshots(LayerSnapshotBuilder& builder, const LayerSnapshotBuilder::Args& args,
-                            compositionengine::CompositionEngine& compositionEngine,
                             std::unordered_map<uint32_t, sp<Layer>>& legacyLayers);
 
     std::unique_ptr<LayerSnapshot> findLayerSnapshotCopy(uint32_t id) {
@@ -107,14 +75,14 @@ public:
         return findHierarchy(id) != mMergeableHierarchies.end();
     }
 
-    // Dumps all tracked MergeableHiearchies to a string
+    // Dumps all tracked MergeableHierarchies to a string
     std::string dump() const {
         std::ostringstream os;
         dump(os);
         return os.str();
     }
 
-    // Dumps all tracked MergeableHiearchies to the supplied ostream
+    // Dumps all tracked MergeableHierarchies to the supplied ostream
     void dump(std::ostream& out) const {
         out << "\nMergeable Hierarchies\n";
         for (const auto& mergeableHierarchy : mMergeableHierarchies) {
@@ -130,6 +98,9 @@ private:
     struct UpdatePayload {
         nsecs_t lastUpdateTimeIncludingChilderen;
         bool containsMergedHierarchy;
+        bool containsCursor;
+        bool containsProtected;
+        bool containsHdr;
     };
     UpdatePayload update(const LayerHierarchy* hierarchy,
                          std::vector<HierarchyEntry>& topHierarchies,
@@ -196,6 +167,12 @@ private:
         }
     };
     std::vector<HierarchyEntry> mMergeableHierarchies;
+
+    compositionengine::CompositionEngine& mCompositionEngine;
+    const Tunables mTunables;
+    std::unordered_map<ui::LayerStack, std::unique_ptr<TexturePool>> mTexturePools;
+
+    TexturePool& getTexturePool(ui::LayerStack layerStack);
 };
 
 } // namespace caching

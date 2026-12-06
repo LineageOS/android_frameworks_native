@@ -31,13 +31,12 @@
 #include <NotifyArgsBuilders.h>
 #include <android-base/logging.h>
 #include <android/content/pm/IPackageManagerNative.h>
+#include <android/tracing/winscope/android_input_event.pbzero.h>
+#include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
 #include <com_android_input_flags.h>
 #include <gtest/gtest.h>
 #include <input/Input.h>
 #include <linux/input-event-codes.h>
-#include <perfetto/trace/android/android_input_event.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions_impl.pbzero.h>
 #include <perfetto/trace/trace.pbzero.h>
 #include <private/android_filesystem_config.h>
 #include <map>
@@ -195,7 +194,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, EmptyConfigTracesNothing) {
     InputTraceSession s{[](auto& config) {}};
 
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
@@ -210,7 +209,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, TraceAll) {
             [](auto& config) { config->set_mode(AndroidInputEventConfig::TRACE_MODE_TRACE_ALL); }};
 
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
@@ -228,7 +227,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, NoRulesTracesNothing) {
     }};
 
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
@@ -249,7 +248,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, EmptyRuleMatchesEverything) {
     }};
 
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
@@ -269,7 +268,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, UnspecifiedTracelLevel) {
     }};
 
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
@@ -296,29 +295,34 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MatchSecureWindow) {
     auto spy = sp<FakeWindowHandle>::make(APP, mDispatcher, "Spy", DISPLAY_ID);
     spy->setSpy(true);
     spy->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Since neither are secure windows, events should not be traced.
     tapAndExpect({spy, window}, Level::NONE, Level::NONE, s);
 
     // Events should be matched as secure if any of the target windows is marked as secure.
     spy->setSecure(true);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
     tapAndExpect({spy, window}, Level::COMPLETE, Level::COMPLETE, s);
 
     spy->setSecure(false);
     window->setSecure(true);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
     tapAndExpect({spy, window}, Level::COMPLETE, Level::COMPLETE, s);
 
     spy->setSecure(true);
     window->setSecure(true);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
     tapAndExpect({spy, window}, Level::COMPLETE, Level::COMPLETE, s);
 
     spy->setSecure(false);
     window->setSecure(false);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
     tapAndExpect({spy, window}, Level::NONE, Level::NONE, s);
 
     waitForTracerIdle();
@@ -340,7 +344,8 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MatchImeConnectionActive) {
     auto spy = sp<FakeWindowHandle>::make(APP, mDispatcher, "Spy", DISPLAY_ID);
     spy->setSpy(true);
     spy->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Since IME connection is not active, events should not be traced.
     tapAndExpect({spy, window}, Level::NONE, Level::NONE, s);
@@ -378,7 +383,8 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MatchAllPackages) {
     systemSpy->setSpy(true);
     systemSpy->setTrustedOverlay(true);
     mDispatcher->onWindowInfosChanged(
-            {{*systemSpy->getInfo(), *spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*systemSpy->getInfo(), *spy->getInfo(), *window->getInfo()},
+                                    {}, 0, 0));
 
     tapAndExpect({systemSpy, spy, window}, Level::COMPLETE, Level::COMPLETE, s);
 
@@ -387,27 +393,26 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MatchAllPackages) {
     disallowedSpy->setOwnerInfo(PID, DISALLOWED_UID_1);
     disallowedSpy->setSpy(true);
     disallowedSpy->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged({{*systemSpy->getInfo(), *spy->getInfo(),
-                                        *disallowedSpy->getInfo(), *window->getInfo()},
-                                       {},
-                                       0,
-                                       0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*systemSpy->getInfo(), *spy->getInfo(),
+                                     *disallowedSpy->getInfo(), *window->getInfo()},
+                                    {}, 0, 0));
 
     tapAndExpect({systemSpy, spy, disallowedSpy, window}, Level::NONE, Level::NONE, s);
 
     // Change the owner of the disallowed spy to one for which we don't have a package mapping.
     disallowedSpy->setOwnerInfo(PID, UNLISTED_UID);
-    mDispatcher->onWindowInfosChanged({{*systemSpy->getInfo(), *spy->getInfo(),
-                                        *disallowedSpy->getInfo(), *window->getInfo()},
-                                       {},
-                                       0,
-                                       0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*systemSpy->getInfo(), *spy->getInfo(),
+                                     *disallowedSpy->getInfo(), *window->getInfo()},
+                                    {}, 0, 0));
 
     tapAndExpect({systemSpy, spy, disallowedSpy, window}, Level::NONE, Level::NONE, s);
 
     // Remove the disallowed spy. Events are traced again.
     mDispatcher->onWindowInfosChanged(
-            {{*systemSpy->getInfo(), *spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*systemSpy->getInfo(), *spy->getInfo(), *window->getInfo()},
+                                    {}, 0, 0));
 
     tapAndExpect({systemSpy, spy, window}, Level::COMPLETE, Level::COMPLETE, s);
 
@@ -429,7 +434,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MatchAnyPackages) {
     // Just a disallowed window. Events are not traced.
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
     window->setOwnerInfo(PID, DISALLOWED_UID_1);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({window}, Level::NONE, Level::NONE, s);
 
@@ -438,7 +443,8 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MatchAnyPackages) {
     disallowedSpy->setOwnerInfo(PID, UNLISTED_UID);
     disallowedSpy->setSpy(true);
     disallowedSpy->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged({{*disallowedSpy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*disallowedSpy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({disallowedSpy, window}, Level::NONE, Level::NONE, s);
 
@@ -447,8 +453,9 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MatchAnyPackages) {
     spy->setOwnerInfo(PID, ALLOWED_UID_1);
     spy->setSpy(true);
     spy->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged(
-            {{*disallowedSpy->getInfo(), *spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*disallowedSpy->getInfo(),
+                                                               *spy->getInfo(), *window->getInfo()},
+                                                              {}, 0, 0));
 
     tapAndExpect({disallowedSpy, spy, window}, Level::COMPLETE, Level::COMPLETE, s);
 
@@ -457,11 +464,10 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MatchAnyPackages) {
     disallowedSpy2->setOwnerInfo(PID, DISALLOWED_UID_2);
     disallowedSpy2->setSpy(true);
     disallowedSpy2->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged({{*disallowedSpy->getInfo(), *disallowedSpy2->getInfo(),
-                                        *spy->getInfo(), *window->getInfo()},
-                                       {},
-                                       0,
-                                       0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*disallowedSpy->getInfo(), *disallowedSpy2->getInfo(),
+                                     *spy->getInfo(), *window->getInfo()},
+                                    {}, 0, 0));
 
     tapAndExpect({disallowedSpy, disallowedSpy2, spy, window}, Level::COMPLETE, Level::COMPLETE, s);
 
@@ -487,19 +493,19 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MultipleMatchersInOneRule) {
     // A single window into an allowed UID. Matches all matchers.
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
     window->setOwnerInfo(PID, ALLOWED_UID_1);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({window}, Level::COMPLETE, Level::COMPLETE, s);
 
     // Secure window does not match.
     window->setSecure(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({window}, Level::NONE, Level::NONE, s);
 
     // IME Connection Active does not match.
     window->setSecure(false);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     mDispatcher->setInputMethodConnectionIsActive(true);
 
     tapAndExpect({window}, Level::NONE, Level::NONE, s);
@@ -510,13 +516,14 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MultipleMatchersInOneRule) {
     disallowedSpy->setOwnerInfo(PID, DISALLOWED_UID_1);
     disallowedSpy->setSpy(true);
     disallowedSpy->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged({{*disallowedSpy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*disallowedSpy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({disallowedSpy, window}, Level::NONE, Level::NONE, s);
 
     // Event going to ALLOWED_PKG_1 does not match because it's not listed in match_any_packages.
     window->setOwnerInfo(PID, ALLOWED_UID_2);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({window}, Level::NONE, Level::NONE, s);
 
@@ -525,7 +532,8 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MultipleMatchersInOneRule) {
     spy->setOwnerInfo(PID, ALLOWED_UID_1);
     spy->setSpy(true);
     spy->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({spy, window}, Level::COMPLETE, Level::COMPLETE, s);
 
@@ -554,7 +562,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MultipleRulesMatchInOrder) {
 
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
     window->setOwnerInfo(PID, ALLOWED_UID_1);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({window}, Level::COMPLETE, Level::COMPLETE, s);
 
@@ -569,17 +577,20 @@ TEST_F(DISABLED_InputDispatcherTracingTest, MultipleRulesMatchInOrder) {
     spy->setSpy(true);
     spy->setTrustedOverlay(true);
     spy->setSecure(true);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({spy, window}, Level::NONE, Level::NONE, s);
 
     spy->setSecure(false);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({spy, window}, Level::COMPLETE, Level::COMPLETE, s);
 
     spy->setOwnerInfo(PID, DISALLOWED_UID_1);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     tapAndExpect({spy, window}, Level::REDACTED, Level::REDACTED, s);
 
@@ -598,7 +609,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, TraceInboundEvents) {
 
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
     window->setOwnerInfo(PID, ALLOWED_UID_1);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Only the inbound events are traced. No dispatch events are traced.
     tapAndExpect({window}, Level::REDACTED, Level::NONE, s);
@@ -634,7 +645,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, TraceWindowDispatch) {
 
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
     window->setOwnerInfo(PID, ALLOWED_UID_1);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Only dispatch events are traced. No inbound events are traced.
     tapAndExpect({window}, Level::NONE, Level::REDACTED, s);
@@ -663,7 +674,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, DISABLED_SimultaneousTracingSessions
             [](auto& config) { config->set_mode(AndroidInputEventConfig::TRACE_MODE_TRACE_ALL); });
 
     auto window = sp<FakeWindowHandle>::make(APP, mDispatcher, "Window", DISPLAY_ID);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
@@ -720,7 +731,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, DISABLED_SimultaneousTracingSessions
     // Move event after window became secure.
     mDispatcher->setInputMethodConnectionIsActive(false);
     window->setSecure(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     const auto move2 = MotionArgsBuilder(ACTION_MOVE, AINPUT_SOURCE_TOUCHSCREEN)
                                .pointer(PointerBuilder(0, ToolType::FINGER).x(100).y(110))
                                .build();
@@ -738,7 +749,7 @@ TEST_F(DISABLED_InputDispatcherTracingTest, DISABLED_SimultaneousTracingSessions
 
     // Up event.
     window->setSecure(false);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     const auto up = MotionArgsBuilder(ACTION_UP, AINPUT_SOURCE_TOUCHSCREEN)
                             .pointer(PointerBuilder(0, ToolType::FINGER).x(100).y(110))
                             .build();

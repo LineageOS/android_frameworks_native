@@ -150,7 +150,22 @@ bool AidlSensorHalWrapper::connect(SensorDeviceCallback *callback) {
               mWakeLockQueueFlag != nullptr);
 
         mCallback = ndk::SharedRefBase::make<AidlSensorsCallback>(mSensorDeviceCallback);
-        mSensors->initialize(mEventQueue->dupeDesc(), mWakeLockQueue->dupeDesc(), mCallback);
+        auto status = mSensors->initialize(
+                mEventQueue->dupeDesc(), mWakeLockQueue->dupeDesc(), mCallback);
+        if (!status.isOk()) {
+            ALOGE("Failed to initialize Sensors AIDL HAL: %s", status.getDescription().c_str());
+            mEventQueue.reset();
+            mWakeLockQueue.reset();
+            if (mEventQueueFlag != nullptr) {
+                EventFlag::deleteEventFlag(&mEventQueueFlag);
+            }
+            if (mWakeLockQueueFlag != nullptr) {
+                EventFlag::deleteEventFlag(&mWakeLockQueueFlag);
+            }
+            mCallback = nullptr;
+            mSensors = nullptr;
+            return false;
+        }
 
         AIBinder_linkToDeath(mSensors->asBinder().get(), mDeathRecipient.get(), this);
     }

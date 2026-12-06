@@ -129,16 +129,16 @@ static common::Button getActionButton(int32_t actionButton) {
     return static_cast<common::Button>(actionButton);
 }
 
-static common::Flag getFlags(int32_t flags) {
+static common::Flag getFlags(ftl::Flags<MotionFlag> flags) {
     static_assert(static_cast<common::Flag>(AMOTION_EVENT_FLAG_WINDOW_IS_OBSCURED) ==
                   common::Flag::WINDOW_IS_OBSCURED);
     static_assert(static_cast<common::Flag>(AMOTION_EVENT_FLAG_IS_GENERATED_GESTURE) ==
                   common::Flag::IS_GENERATED_GESTURE);
     static_assert(static_cast<common::Flag>(AMOTION_EVENT_FLAG_TAINTED) == common::Flag::TAINTED);
-    return static_cast<common::Flag>(flags);
+    return static_cast<common::Flag>(flags.get());
 }
 
-static common::PolicyFlag getPolicyFlags(int32_t flags) {
+static common::PolicyFlag getPolicyFlags(ftl::Flags<PolicyFlag> flags) {
     static_assert(static_cast<common::PolicyFlag>(POLICY_FLAG_WAKE) == common::PolicyFlag::WAKE);
     static_assert(static_cast<common::PolicyFlag>(POLICY_FLAG_VIRTUAL) ==
                   common::PolicyFlag::VIRTUAL);
@@ -158,7 +158,7 @@ static common::PolicyFlag getPolicyFlags(int32_t flags) {
                   common::PolicyFlag::INTERACTIVE);
     static_assert(static_cast<common::PolicyFlag>(POLICY_FLAG_PASS_TO_USER) ==
                   common::PolicyFlag::PASS_TO_USER);
-    return static_cast<common::PolicyFlag>(flags);
+    return static_cast<common::PolicyFlag>(flags.get());
 }
 
 static common::Meta getMetastate(int32_t state) {
@@ -248,11 +248,11 @@ static_assert(static_cast<common::Axis>(AMOTION_EVENT_AXIS_GENERIC_14) == common
 static_assert(static_cast<common::Axis>(AMOTION_EVENT_AXIS_GENERIC_15) == common::Axis::GENERIC_15);
 static_assert(static_cast<common::Axis>(AMOTION_EVENT_AXIS_GENERIC_16) == common::Axis::GENERIC_16);
 // TODO(b/251196347): add GESTURE_{X,Y}_OFFSET, GESTURE_SCROLL_{X,Y}_DISTANCE,
-// GESTURE_PINCH_SCALE_FACTOR, and GESTURE_SWIPE_FINGER_COUNT.
+// GESTURE_PINCH_SCALE_FACTOR, GESTURE_SWIPE_FINGER_COUNT, and TWIST.
 // If you added a new axis, consider whether this should also be exposed as a HAL axis. Update the
 // static_assert below and add the new axis here, or leave a comment summarizing your decision.
 static_assert(static_cast<common::Axis>(AMOTION_EVENT_MAXIMUM_VALID_AXIS_VALUE) ==
-              static_cast<common::Axis>(AMOTION_EVENT_AXIS_GESTURE_SWIPE_FINGER_COUNT));
+              static_cast<common::Axis>(AMOTION_EVENT_AXIS_TWIST));
 
 static common::VideoFrame getHalVideoFrame(const TouchVideoFrame& frame) {
     common::VideoFrame out;
@@ -335,12 +335,11 @@ MotionEvent toMotionEvent(const NotifyMotionArgs& args, const ui::Transform* tra
 
     MotionEvent event;
     event.initialize(args.id, args.deviceId, args.source, args.displayId, *hmac, args.action,
-                     args.actionButton, ftl::Flags<MotionFlag>(args.flags),
-                     AMOTION_EVENT_EDGE_FLAG_NONE, args.metaState, args.buttonState,
-                     args.classification, *transform, args.xPrecision, args.yPrecision,
-                     args.xCursorPosition, args.yCursorPosition, *rawTransform, args.downTime,
-                     args.eventTime, args.getPointerCount(), args.pointerProperties.data(),
-                     args.pointerCoords.data());
+                     args.actionButton, args.flags, AMOTION_EVENT_EDGE_FLAG_NONE, args.metaState,
+                     args.buttonState, args.classification, *transform, args.xPrecision,
+                     args.yPrecision, args.xCursorPosition, args.yCursorPosition, *rawTransform,
+                     args.downTime, args.eventTime, args.getPointerCount(),
+                     args.pointerProperties.data(), args.pointerCoords.data());
     return event;
 }
 

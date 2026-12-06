@@ -18,6 +18,8 @@
 
 #include "InputDevice.h"
 
+#include <algorithm>
+#include <array>
 #include <string>
 
 #include <android-base/logging.h>
@@ -25,6 +27,7 @@
 #include <com_android_input_flags.h>
 #include <ftl/flags.h>
 #include <input/Input.h>
+#include <input/PrintTools.h>
 
 #include "CursorInputMapper.h"
 #include "ExternalStylusInputMapper.h"
@@ -43,6 +46,26 @@
 namespace android {
 
 namespace input_flags = com::android::input::flags;
+
+namespace {
+
+struct ButtonMapping {
+    int32_t motionEventButton;
+    int32_t evdevButton;
+};
+
+constexpr std::array<ButtonMapping, 8> BUTTON_MAPPINGS = {
+        ButtonMapping{AMOTION_EVENT_BUTTON_PRIMARY, BTN_LEFT},
+        ButtonMapping{AMOTION_EVENT_BUTTON_SECONDARY, BTN_RIGHT},
+        ButtonMapping{AMOTION_EVENT_BUTTON_TERTIARY, BTN_MIDDLE},
+        ButtonMapping{AMOTION_EVENT_BUTTON_BACK, BTN_BACK},
+        ButtonMapping{AMOTION_EVENT_BUTTON_FORWARD, BTN_FORWARD},
+        ButtonMapping{AMOTION_EVENT_BUTTON_EXTRA, BTN_EXTRA},
+        ButtonMapping{AMOTION_EVENT_BUTTON_SIDE, BTN_SIDE},
+        ButtonMapping{AMOTION_EVENT_BUTTON_TASK, BTN_TASK},
+};
+
+} // namespace
 
 InputDevice::InputDevice(InputReaderContext* context, DeviceId id, int32_t generation,
                          const InputDeviceIdentifier& identifier)
@@ -148,34 +171,25 @@ void InputDevice::dump(std::string& dump, const std::string& eventHubDevStr) {
 
     dump += StringPrintf(INDENT "Device %d: %s\n", deviceInfo.getId(),
                          deviceInfo.getDisplayName().c_str());
-    dump += StringPrintf(INDENT "%s", eventHubDevStr.c_str());
+    dump += INDENT + eventHubDevStr;
     dump += StringPrintf(INDENT2 "Generation: %d\n", mGeneration);
-    dump += StringPrintf(INDENT2 "IsExternal: %s\n", toString(mIsExternal));
-    dump += StringPrintf(INDENT2 "IsVirtualDevice: %s\n", toString(mIsVirtualDevice));
-    dump += StringPrintf(INDENT2 "IsWaking: %s\n", toString(mIsWaking));
-    dump += StringPrintf(INDENT2 "AssociatedDisplayPort: ");
+    dump += INDENT2 "IsExternal: " + constToString(mIsExternal) + "\n";
+    dump += INDENT2 "IsVirtualDevice: " + constToString(mIsVirtualDevice) + "\n";
+    dump += INDENT2 "IsWaking: " + constToString(mIsWaking) + "\n";
+    dump += INDENT2 "AssociatedDisplayPort: ";
     if (mAssociatedDisplayPort) {
         dump += StringPrintf("%" PRIu8 "\n", *mAssociatedDisplayPort);
     } else {
         dump += "<none>\n";
     }
-    dump += StringPrintf(INDENT2 "AssociatedDisplayUniqueIdByPort: ");
-    if (mAssociatedDisplayUniqueIdByPort) {
-        dump += StringPrintf("%s\n", mAssociatedDisplayUniqueIdByPort->c_str());
-    } else {
-        dump += "<none>\n";
-    }
-    dump += StringPrintf(INDENT2 "AssociatedDisplayUniqueIdByDescriptor: ");
-    if (mAssociatedDisplayUniqueIdByDescriptor) {
-        dump += StringPrintf("%s\n", mAssociatedDisplayUniqueIdByDescriptor->c_str());
-    } else {
-        dump += "<none>\n";
-    }
-    dump += StringPrintf(INDENT2 "SysfsRootPath:     %s\n",
-                         mSysfsRootPath.empty() ? "<none>" : mSysfsRootPath.c_str());
-    dump += StringPrintf(INDENT2 "HasMic:     %s\n", toString(mHasMic));
-    dump += StringPrintf(INDENT2 "Sources: %s\n",
-                         inputEventSourceToString(deviceInfo.getSources()).c_str());
+    dump += INDENT2 "AssociatedDisplayUniqueIdByPort: " +
+            mAssociatedDisplayUniqueIdByPort.value_or("<none>") + "\n";
+    dump += INDENT2 "AssociatedDisplayUniqueIdByDescriptor: " +
+            mAssociatedDisplayUniqueIdByDescriptor.value_or("<none>") + "\n";
+    dump += INDENT2 "SysfsRootPath:     " +
+            (mSysfsRootPath.empty() ? "<none>" : mSysfsRootPath.string()) + "\n";
+    dump += INDENT2 "HasMic:     " + constToString(mHasMic) + "\n";
+    dump += INDENT2 "Sources: " + inputEventSourceToString(deviceInfo.getSources()) + "\n";
     dump += StringPrintf(INDENT2 "KeyboardType: %d\n", deviceInfo.getKeyboardType());
     dump += StringPrintf(INDENT2 "ControllerNum: %d\n", deviceInfo.getControllerNumber());
 
@@ -538,11 +552,11 @@ void InputDevice::postProcess(std::list<NotifyArgs>& args) const {
         // Update policy flags to request wake for the `NotifyArgs` that come from waking devices.
         for (auto& arg : args) {
             if (const auto notifyMotionArgs = std::get_if<NotifyMotionArgs>(&arg)) {
-                notifyMotionArgs->policyFlags |= POLICY_FLAG_WAKE;
+                notifyMotionArgs->policyFlags |= PolicyFlag::WAKE;
             } else if (const auto notifySwitchArgs = std::get_if<NotifySwitchArgs>(&arg)) {
-                notifySwitchArgs->policyFlags |= POLICY_FLAG_WAKE;
+                notifySwitchArgs->policyFlags |= PolicyFlag::WAKE;
             } else if (const auto notifyKeyArgs = std::get_if<NotifyKeyArgs>(&arg)) {
-                notifyKeyArgs->policyFlags |= POLICY_FLAG_WAKE;
+                notifyKeyArgs->policyFlags |= PolicyFlag::WAKE;
             }
         }
     }
@@ -708,6 +722,26 @@ bool InputDevice::markSupportedKeyCodes(uint32_t sourceMask, const std::vector<i
     return result;
 }
 
+std::bitset<32> InputDevice::getSupportedButtons(uint32_t sourceMask) const {
+    std::bitset<32> buttonMask{};
+    for (const auto& [_, devicePair] : mDevices) {
+        const auto& [contextPtr, mappers] = devicePair;
+        const bool sourceSupported = std::any_of(mappers.cbegin(), mappers.cend(),
+                [sourceMask](const auto& mapperPtr) {
+                    return sourcesMatchMask(mapperPtr->getSources(), sourceMask);
+                });
+        if (!sourceSupported) {
+            continue;
+        }
+        for (const auto& [motionEventButton, evdevButton] : BUTTON_MAPPINGS) {
+            if (contextPtr->hasScanCode(evdevButton)) {
+                buttonMask |= motionEventButton;
+            }
+        }
+    }
+    return buttonMask;
+}
+
 int32_t InputDevice::getKeyCodeForKeyLocation(int32_t locationKeyCode) const {
     std::optional<int32_t> result = first_in_mappers<int32_t>(
             [locationKeyCode](const InputMapper& mapper) -> std::optional<int32_t> const {
@@ -736,6 +770,15 @@ std::list<NotifyArgs> InputDevice::cancelVibrate(int32_t token) {
     std::list<NotifyArgs> out;
     for_each_mapper([&](InputMapper& mapper) { out += mapper.cancelVibrate(token); });
     return out;
+}
+
+bool InputDevice::registerHapticWaveform(VibrationElement::Primitive primitive,
+                                         uint16_t intensity) {
+    bool result = false;
+    for_each_mapper([&result, primitive, intensity](InputMapper& mapper) {
+        result |= mapper.registerHapticWaveform(primitive, intensity);
+    });
+    return result;
 }
 
 bool InputDevice::isVibrating() {

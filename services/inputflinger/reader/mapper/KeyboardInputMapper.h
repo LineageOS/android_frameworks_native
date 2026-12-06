@@ -18,6 +18,8 @@
 
 #include <com_android_input_flags.h>
 
+#include <array>
+
 #include "HidUsageAccumulator.h"
 #include "InputMapper.h"
 
@@ -82,16 +84,24 @@ private:
     LedState mNumLockLedState{};
     LedState mScrollLockLedState{};
 
+    enum class SwapVolumeKeysMode {
+        NEVER, // Swapping is disabled.
+        SLATE_DEVICE_STATE, // Swapping is enabled only when the device is in a slate device state.
+        ALWAYS, // Swapping is always enabled in given orientation.
+        ftl_last = ALWAYS,
+    };
+
     // Immutable configuration parameters.
     struct Parameters {
         bool orientationAware{};
         bool handlesKeyRepeat{};
         bool doNotWakeByDefault{};
+        // Mode for volume key swapping specified per-rotation (indexed by ui::Rotation).
+        std::array<SwapVolumeKeysMode, 4> swapVolumeKeysModePerRotation{};
     } mParameters{};
 
-    // Store the value of enable wake for alphanumeric keyboard flag.
-    const bool mEnableAlphabeticKeyboardWakeFlag =
-            com::android::input::flags::enable_alphabetic_keyboard_wake();
+    // True if the device is currently in slate state. Gets updated on reconfigure.
+    bool mIsSlateDeviceState{};
 
     KeyboardInputMapper(InputDeviceContext& deviceContext,
                         const InputReaderConfiguration& readerConfig, uint32_t source);
@@ -110,6 +120,9 @@ private:
     std::optional<KeyboardLayoutInfo> getKeyboardLayoutInfo() const;
     bool updateKeyboardLayoutOverlay();
 
+    bool isVolumeKeySwapEnabled() const;
+    int32_t swapVolumeKey(int32_t keyCode) const;
+
     void resetLedState();
     void initializeLedState(LedState& ledState, int32_t led);
     void updateLedStateForModifier(LedState& ledState, int32_t led, int32_t modifier, bool reset);
@@ -117,8 +130,6 @@ private:
     [[nodiscard]] std::list<NotifyArgs> cancelAllDownKeys(nsecs_t when);
     void onKeyDownProcessed(nsecs_t downTime);
     uint32_t getEventSource() const;
-
-    bool wakeOnAlphabeticKeyboard(const KeyboardType keyboardType) const;
 };
 
 } // namespace android

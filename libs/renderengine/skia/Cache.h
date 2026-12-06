@@ -29,7 +29,7 @@ public:
     static void primeShaderCache(SkiaRenderEngine*, PrimeCacheConfig config);
 
     static void initializeGaneshDiskCache();
-    static void initializeGraphiteDiskCache();
+    static void initializeGraphiteDiskCaches();
 
 private:
     Cache() = default;

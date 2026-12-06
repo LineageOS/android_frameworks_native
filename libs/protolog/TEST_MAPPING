@@ -2,6 +2,9 @@
   "presubmit": [
     {
       "name": "ProtologNativeTests"
+    },
+    {
+      "name": "TracingTests"
     }
   ]
 }

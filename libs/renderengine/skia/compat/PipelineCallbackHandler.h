@@ -21,9 +21,12 @@
 
 #include <include/core/SkData.h>
 #include <include/gpu/graphite/ContextOptions.h>
+#include <include/gpu/graphite/PrecompileContext.h>
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -31,6 +34,12 @@ namespace android::renderengine::skia {
 
 class PipelineCallbackHandler {
 public:
+    struct SerializedKeyInfo {
+        uint32_t mLastUsageEpoch;
+        sk_sp<SkData> mSerializedKey;
+    };
+
+    // This callback is passed to Skia and used to log Pipeline usages to this class
     static void Callback(void* context, skgpu::graphite::ContextOptions::PipelineCacheOp op,
                          const std::string& label, uint32_t uniqueKeyHash, bool fromPrecompile,
                          sk_sp<SkData> androidStyleKey) {
@@ -38,7 +47,8 @@ public:
         handler->add(op, label, uniqueKeyHash, fromPrecompile, std::move(androidStyleKey));
     }
 
-    PipelineCallbackHandler(bool isProtected, bool storeSerializedKeys);
+    PipelineCallbackHandler(bool isProtected, bool storeSerializedKeys, uint32_t epochOfSave,
+                            std::vector<SerializedKeyInfo>&& keysFromDisk);
 
     void beginWarmup() EXCLUDES(mMutex);
     void endWarmup() EXCLUDES(mMutex);
@@ -52,30 +62,51 @@ public:
              uint32_t uniqueKeyHash, bool fromPrecompile, sk_sp<SkData> androidStyleKey)
             EXCLUDES(mMutex);
 
-    void report(const char* label, std::string& result) EXCLUDES(mMutex);
+    void report(const char* label, std::string& result) const EXCLUDES(mMutex);
+
+    void reset() EXCLUDES(mMutex);
+    void prepopulate(std::unique_ptr<skgpu::graphite::PrecompileContext>) EXCLUDES(mMutex);
+
+    // The serialized keys are set in the constructor and then never altered.
+    bool hasSerializedKeysFromDisk() const { return !mKeysFromFile.empty(); }
+    std::span<const SerializedKeyInfo> serializedKeysFromDisk() const { return mKeysFromFile; }
+
+    void traceAllUsageStats();
 
 protected:
-    std::mutex mMutex;
+    friend class PipelineCallbackHandlerTestUtils;
+
+    mutable std::mutex mMutex;
 
     void updateEpoch() EXCLUSIVE_LOCKS_REQUIRED(mMutex);
 
     bool maybeSaveCache() EXCLUSIVE_LOCKS_REQUIRED(mMutex);
 
+    void prepopulate(const std::string& label, uint32_t uniqueKeyHash, sk_sp<SkData> serializedKey,
+                     uint32_t epoch) EXCLUSIVE_LOCKS_REQUIRED(mMutex);
+
+    // Assumes that "uses" never decreases for a given pipeline, and that this is never called
+    // twice with the same number of uses for a given pipeline.
+    // TODO: track precompile (PaintOptions) vs. prewarm vs. on-demand vs. SerializedKey cache (and
+    // valid combinations therein)
+    void deriveAndTraceUsageStats(const uint32_t uses, const bool alreadyInMap);
+    void traceUsageStat(const bool areUsedPipelines, const uint32_t count);
+
     // This is held as a unique_ptr in 'mMap' to simplify sorting in report() and to provide
     // a stable std::string* for the PipelineKey to use.
     struct PipelineData {
         explicit PipelineData(const std::string& label, std::chrono::milliseconds creationTime,
-                              sk_sp<SkData> serializedKey, uint32_t creationEpoch,
+                              sk_sp<SkData> serializedKey, uint32_t creationEpoch, uint32_t uses,
                               bool fromPrecompile, bool fromWarmup)
               : mLabel(label),
                 mCreationTime(creationTime),
                 mSerializedKey(std::move(serializedKey)),
                 mLastUsageEpoch(creationEpoch),
-                mUses(fromPrecompile ? 0 : (fromWarmup ? 0 : 1)),
+                mUses(uses),
                 mFromPrecompile(fromPrecompile),
                 mFromWarmup(fromWarmup) {}
         const std::string mLabel;
-        const std::chrono::milliseconds mCreationTime;
+        std::chrono::milliseconds mCreationTime;
         const sk_sp<SkData> mSerializedKey;
         uint32_t mLastUsageEpoch = 0;
         uint32_t mUses;
@@ -86,16 +117,6 @@ protected:
     static constexpr uint32_t kMaxNumSerializedPipelineKeys = 512;
     static constexpr uint32_t kMaxSerializedKeySizeInBytes = 1024;
     static constexpr uint32_t kMaxBlobSizeInBytes = 32768;
-
-    struct SerializedKeyInfo {
-        uint32_t mLastUsageEpoch;
-        sk_sp<SkData> mSerializedKey;
-    };
-
-    static sk_sp<SkData> CreateBlob(const std::vector<const PipelineData*>& keys,
-                                    uint32_t epochOfSave, uint32_t rebaseEpoch);
-    static bool UnpackBlob(SkData* src, std::vector<SerializedKeyInfo>* keysOut,
-                           uint32_t* epochOfSave);
 
     // 'mLabel' will either point to: a temporary search label for find()
     //                                or PipelineData::mLabel for emplace()
@@ -116,10 +137,9 @@ protected:
 
     using PipelineMap = std::unordered_map<PipelineKey, std::unique_ptr<PipelineData>, PipelineKey>;
 
-    static std::vector<const PipelineData*> Gather(const PipelineMap&, uint32_t currentEpoch,
-                                                   uint32_t* rebaseEpoch);
+    static std::vector<SerializedKeyInfo> Gather(const PipelineMap&, uint32_t currentEpoch,
+                                                 uint32_t* epochOfSave);
 
-    const std::chrono::time_point<std::chrono::steady_clock> mStartTime;
     PipelineMap mMap GUARDED_BY(mMutex);
     bool mInWarmup GUARDED_BY(mMutex) = false;
     const bool mIsProtected;
@@ -139,8 +159,17 @@ protected:
     uint32_t mEpochOfLastSave GUARDED_BY(mMutex) = 0;
     std::chrono::time_point<std::chrono::steady_clock> mLastEpochUpdateTime GUARDED_BY(mMutex);
 
+    // These two are set in the constructor and then never changed. For that reason they aren't
+    // guarded by the mutex.
+    const std::vector<SerializedKeyInfo> mKeysFromFile;
+    const std::chrono::time_point<std::chrono::steady_clock> mStartTime;
+
+    std::atomic<uint32_t> mNumUsedPipelines{0};
+    std::atomic<uint32_t> mNumUnusedPipelines{0};
+
     // Even when 'mPipelineAddedSinceLastSave' is true the next constant will be used to space out
     // saves to reduce disk thrashing.
+    // Note that the SerializedPipelineKeyCache's kDeferredSaveDelaySeconds is currently 4s.
     static constexpr uint32_t kNumEpochsBetweenNewPipelineSaves = 2; // 20s
     // Regardless of whether a new pipeline has been added, the file will be saved after the
     // following number of epochs. This serves to update the usage counts.

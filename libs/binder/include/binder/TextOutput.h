@@ -22,7 +22,12 @@
 
 #include <stdint.h>
 #include <string.h>
-#include <sstream>
+#include <cstdio>
+#include <cstring>
+#include <iosfwd>
+#include <string>
+#include <string_view>
+#include <type_traits>
 
 // ---------------------------------------------------------------------------
 namespace android {
@@ -31,10 +36,10 @@ class LIBBINDER_EXPORTED TextOutput {
 public:
                         TextOutput();
     virtual             ~TextOutput();
-    
+
     virtual status_t    print(const char* txt, size_t len) = 0;
     virtual void        moveIndent(int delta) = 0;
-    
+
     class Bundle {
     public:
         inline explicit Bundle(TextOutput& to) : mTO(to) { to.pushBundle(); }
@@ -42,7 +47,7 @@ public:
     private:
         TextOutput&     mTO;
     };
-    
+
     virtual void        pushBundle() = 0;
     virtual void        popBundle() = 0;
 };
@@ -65,10 +70,9 @@ TextOutput& endl(TextOutput& to);
 TextOutput& indent(TextOutput& to);
 TextOutput& dedent(TextOutput& to);
 
-template<typename T>
-TextOutput& operator<<(TextOutput& to, const T& val)
-{
-    std::stringstream strbuf;
+template <typename T, typename Stream = std::stringstream>
+TextOutput& operator<<(TextOutput& to, const T& val) {
+    Stream strbuf;
     strbuf << val;
     std::string str = strbuf.str();
     to.print(str.c_str(), str.size());
@@ -82,24 +86,26 @@ public:
     inline explicit TypeCode(uint32_t code);
     inline ~TypeCode();
 
+    std::string toString() const;
+
     inline uint32_t typeCode() const;
 
 private:
     uint32_t mCode;
 };
 
-LIBBINDER_EXPORTED std::ostream& operator<<(std::ostream& to, const TypeCode& val);
-
 class LIBBINDER_EXPORTED HexDump {
 public:
     HexDump(const void *buf, size_t size, size_t bytesPerLine=16);
     inline ~HexDump();
-    
+
     inline HexDump& setBytesPerLine(size_t bytesPerLine);
     inline HexDump& setSingleLineCutoff(int32_t bytes);
     inline HexDump& setAlignment(size_t alignment);
     inline HexDump& setCArrayStyle(bool enabled);
-    
+
+    std::string toString() const;
+
     inline const void* buffer() const;
     inline size_t size() const;
     inline size_t bytesPerLine() const;
@@ -116,7 +122,22 @@ private:
     bool mCArrayStyle;
 };
 
-LIBBINDER_EXPORTED std::ostream& operator<<(std::ostream& to, const HexDump& val);
+template <typename Stream,
+          typename = std::enable_if_t<std::is_same_v<Stream, ::std::stringstream> ||
+                                      std::is_same_v<Stream, ::std::ostream>>>
+Stream& operator<<(Stream& os, const TypeCode& val) {
+    os << val.toString();
+    return os;
+}
+
+template <typename Stream,
+          typename = std::enable_if_t<std::is_same_v<Stream, ::std::stringstream> ||
+                                      std::is_same_v<Stream, ::std::ostream>>>
+Stream& operator<<(Stream& os, const HexDump& val) {
+    os << val.toString();
+    return os;
+}
+
 inline TextOutput& operator<<(TextOutput& to,
                               decltype(std::endl<char,
                                        std::char_traits<char>>)
@@ -135,6 +156,13 @@ inline TextOutput& operator<<(TextOutput& to, const bool &val)
 {
     if (val) to.print("true", 4);
     else to.print("false", 5);
+    return to;
+}
+
+inline TextOutput& operator<<(TextOutput& to, const char* str) {
+    if (str) {
+        to.print(str, strlen(str));
+    }
     return to;
 }
 

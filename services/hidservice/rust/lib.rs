@@ -14,5 +14,20 @@
 
 //! `libhidservice` contains the main part of Native HID Service.
 
+mod device_events_handler;
+pub mod error;
+mod hid_device_native;
+mod hid_manager_native;
+mod raw_hid;
+
+/// Window focus tracking trait and implementations.
+pub mod focus_tracker;
+
+/// Permission checking trait and implementations.
+pub mod permission;
+
 /// Implements `IHidManager` service
 pub mod hid_manager;
+
+/// Standalone module to manage persistent permissions
+pub mod permission_store;

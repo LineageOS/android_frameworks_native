@@ -156,24 +156,32 @@ filegroup {
     ],
 }
 
+filegroup {
+    name: "libgui_aidl_exports",
+    path: "aidl/",
+    srcs: [
+        "aidl/android/gui/BLASTBufferQueueState.aidl",
+        "aidl/android/gui/IBLASTBufferQueue.aidl",
+        "aidl/android/gui/ITransactionHangCallback.aidl",
+        "aidl/android/gui/ITransactionReadyCallback.aidl",
+        "aidl/android/gui/Size.aidl",
+    ],
+}
+
+aidl_library {
+    name: "libgui_aidl_library",
+    hdrs: [":libgui_aidl_exports"],
+}
+
 cc_library_static {
     name: "libgui_window_info_static",
     vendor_available: true,
     host_supported: true,
     srcs: [
+        ":android_gui_aidl",
         ":guiconstants_aidl",
-        ":inputconstants_aidl",
-        "android/gui/DisplayInfo.aidl",
-        "android/gui/FocusRequest.aidl",
-        "android/gui/InputApplicationInfo.aidl",
-        "android/gui/IWindowInfosListener.aidl",
-        "android/gui/IWindowInfosPublisher.aidl",
-        "android/gui/IWindowInfosReportedListener.aidl",
-        "android/gui/WindowInfosUpdate.aidl",
-        "android/gui/WindowInfo.aidl",
         "DisplayInfo.cpp",
         "WindowInfo.cpp",
-        "WindowInfosUpdate.cpp",
     ],
 
     shared_libs: [
@@ -189,15 +197,24 @@ cc_library_static {
     ],
 
     static_libs: [
+        "inputconstants-cpp",
         "libui-types",
+    ],
+
+    export_static_lib_headers: [
+        "inputconstants-cpp",
     ],
 
     aidl: {
         export_aidl_headers: true,
+        libs: [
+            "libgui_aidl_library",
+            "libinput_aidl_constants",
+        ],
     },
 
-    include_dirs: [
-        "frameworks/native/include",
+    header_libs: [
+        "native_headers",
     ],
 
     target: {
@@ -228,9 +245,6 @@ filegroup {
         "android/gui/DisplayInfo.aidl",
         "android/gui/InputApplicationInfo.aidl",
         "android/gui/WindowInfo.aidl",
-        "android/gui/WindowInfosUpdate.aidl",
-        "aidl/android/gui/GraphicBuffersRegisterInfo.aidl",
-        "aidl/android/gui/GraphicBuffersUnregisterInfo.aidl",
     ],
 }
 
@@ -245,12 +259,21 @@ aidl_library {
 }
 
 aidl_library {
+    name: "libgui_aidl_private",
+    hdrs: ["aidl_private/**/*.aidl"],
+    strip_import_prefix: "aidl_private",
+}
+
+aidl_library {
     name: "libgui_aidl",
     srcs: ["aidl/**/*.aidl"],
     strip_import_prefix: "aidl",
     deps: [
+        "framework_native_aidl_gui_aidl",
         "libgui_aidl_hdrs",
+        "libgui_aidl_private",
         "libgui_extra_unstructured_aidl_hdrs",
+        "libinput_aidl_constants",
     ],
 }
 
@@ -265,6 +288,9 @@ cc_library_static {
     vendor_available: true,
 
     shared_libs: [
+        "android.hidl.token@1.0-utils",
+        "android.hardware.graphics.bufferqueue@1.0",
+        "android.hardware.graphics.bufferqueue@2.0",
         "libbinder",
         "libui",
     ],
@@ -273,8 +299,9 @@ cc_library_static {
         "include",
     ],
 
-    include_dirs: [
-        "frameworks/native/include",
+    header_libs: [
+        "native_headers",
+        "gl_headers",
     ],
 
     export_shared_lib_headers: [
@@ -282,8 +309,10 @@ cc_library_static {
     ],
 
     static_libs: [
+        "inputconstants-cpp",
         "libui-types",
         "libgui_window_info_static",
+        "libguiflags",
     ],
 
     aidl: {
@@ -297,9 +326,7 @@ filegroup {
     srcs: [
         ":framework_native_aidl_binder",
         ":framework_native_aidl_gui",
-        ":inputconstants_aidl",
         ":libgui_bufferqueue_sources",
-        ":rendercommandbuffer_sources",
         "AsyncWorker.cpp",
         "BitTube.cpp",
         "BLASTBufferQueue.cpp",
@@ -308,6 +335,7 @@ filegroup {
         "Choreographer.cpp",
         "CompositorTiming.cpp",
         "ConsumerBase.cpp",
+        "ConsumerListener.cpp",
         "CpuConsumer.cpp",
         "DebugEGLImageTracker.cpp",
         "DisplayEventDispatcher.cpp",
@@ -315,8 +343,7 @@ filegroup {
         "FenceMonitor.cpp",
         "Flags.cpp",
         "GLConsumer.cpp",
-        "GraphicBuffersRegisterInfo.cpp",
-        "GraphicBuffersUnregisterInfo.cpp",
+        "OoprTransaction.cpp",
         "IGraphicBufferProducer.cpp",
         "IProducerListener.cpp",
         "ISurfaceComposer.cpp",
@@ -335,22 +362,15 @@ filegroup {
         "TransactionState.cpp",
         "VsyncEventData.cpp",
         "view/Surface.cpp",
+        "view/SurfaceControl.cpp",
         "WindowInfosListenerReporter.cpp",
+        "OoprQueue.cpp",
         "bufferqueue/1.0/B2HProducerListener.cpp",
         "bufferqueue/1.0/H2BGraphicBufferProducer.cpp",
         "bufferqueue/2.0/B2HProducerListener.cpp",
         "bufferqueue/2.0/H2BGraphicBufferProducer.cpp",
         "bufferqueue/2.0/Surface2HGraphicBufferProducer.cpp",
         "bufferqueue/1.0/Surface2HGraphicBufferProducer.cpp",
-    ],
-}
-
-filegroup {
-    name: "rendercommandbuffer_sources",
-    srcs: [
-        "RenderCommandBuffer.cpp",
-        "RenderCommandBufferProducer.cpp",
-        "RenderCommandBufferConsumer.cpp",
     ],
 }
 
@@ -403,13 +423,16 @@ cc_defaults {
     ],
 
     static_libs: [
+        "inputconstants-cpp",
         "libgui_aidl_static",
         "libgui_window_info_static",
         "libguiflags",
     ],
     shared_libs: [
+        "libaconfig_storage_read_api_cc",
         "libbinder",
         "libGLESv2",
+        "libaconfig_storage_read_api_cc",
     ],
     export_static_lib_headers: [
         "libguiflags",
@@ -454,10 +477,6 @@ cc_defaults {
         "libsurfaceflingerflags",
     ],
 
-    shared_libs: [
-        "libaconfig_storage_read_api_cc",
-    ],
-
     afdo: true,
 
     lto: {
@@ -490,8 +509,11 @@ cc_library_static {
 
     srcs: [
         ":libgui_frame_event_aidl",
-        ":inputconstants_aidl",
         ":libgui_bufferqueue_sources",
+    ],
+
+    static_libs: [
+        "inputconstants-cpp",
     ],
 
     aidl: {
@@ -515,6 +537,7 @@ filegroup {
         "BufferQueueThreadState.cpp",
         "BufferSlot.cpp",
         "ConsumerBase.cpp",
+        "ConsumerListener.cpp",
         "FenceMonitor.cpp",
         "FrameRateUtils.cpp",
         "FrameTimestamps.cpp",
@@ -584,10 +607,7 @@ cc_defaults {
     header_libs: [
         "libgui_headers",
         "libnativebase_headers",
-    ],
-
-    include_dirs: [
-        "frameworks/native/include",
+        "native_headers",
     ],
 
     export_shared_lib_headers: [
@@ -620,12 +640,21 @@ cc_library_static {
         "libgtest",
         "libgmock",
         "libguiflags",
+        "libgui_aidl_static",
+        "libgui_window_info_static",
     ],
 
     srcs: [
         ":libgui_frame_event_aidl",
         "mock/GraphicBufferConsumer.cpp",
         "mock/GraphicBufferProducer.cpp",
+    ],
+
+    header_libs: [
+        "libgui_aidl_headers",
+    ],
+    export_header_lib_headers: [
+        "libgui_aidl_headers",
     ],
 }
 

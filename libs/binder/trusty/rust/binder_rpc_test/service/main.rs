@@ -26,7 +26,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use tipc::{service_dispatcher, wrap_service, Manager, PortCfg};
 
-const RUST_SERVICE_PORT: &str = "com.android.trusty.rust.binderRpcTestService.V1";
+const RUST_SERVICE_PORT: &str = "com.android.trusty.rust.binderRpcTestService.V2";
 
 // -----------------------------------------------------------------------------
 

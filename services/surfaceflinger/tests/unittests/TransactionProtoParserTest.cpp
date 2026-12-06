@@ -90,7 +90,7 @@ TEST(TransactionProtoParserTest, parse) {
 
     TransactionProtoParser parser(std::make_unique<TestMapper>(displayHandle));
 
-    perfetto::protos::TransactionState proto = parser.toProto(t1);
+    com::android::internal::TransactionState proto = parser.toProto(t1);
     QueuedTransactionState t2 = parser.fromProto(proto);
 
     ASSERT_EQ(t1.originPid, t2.originPid);
@@ -128,7 +128,7 @@ TEST(TransactionProtoParserTest, parseDisplayInfo) {
     d1.transformHint = ui::Transform::ROT_90;
 
     const uint32_t layerStack = 2;
-    google::protobuf::RepeatedPtrField<perfetto::protos::DisplayInfo> displayProtos;
+    google::protobuf::RepeatedPtrField<com::android::internal::DisplayInfo> displayProtos;
     auto displayInfoProto = displayProtos.Add();
     *displayInfoProto = TransactionProtoParser::toProto(d1, layerStack);
     frontend::DisplayInfos displayInfos;
@@ -158,7 +158,7 @@ TEST(TransactionProtoParserTest, parseDisplayInfo) {
 }
 
 TEST(TransactionProtoParserTest, parseTransactionBarrier) {
-    perfetto::protos::TransactionBarrier proto;
+    com::android::internal::TransactionBarrier proto;
     proto.set_barrier_token("привет");
     proto.set_kind(42); // invalid
     auto barrier = TransactionProtoParser::fromProto(proto);

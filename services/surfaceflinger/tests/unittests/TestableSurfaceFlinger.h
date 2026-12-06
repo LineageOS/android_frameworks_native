@@ -53,6 +53,7 @@
 #include "Scheduler/VsyncController.h"
 #include "SurfaceFlinger.h"
 #include "TestableScheduler.h"
+#include "android/gui/ISurfaceComposer.h"
 #include "android/gui/ISurfaceComposerClient.h"
 
 #include "mock/DisplayHardware/MockComposer.h"
@@ -122,7 +123,7 @@ public:
     }
 
     std::unique_ptr<scheduler::FrameTimeline> createFrameTimeline(
-            std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid = 0) override {
+            std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid) override {
         return std::make_unique<mock::FrameTimeline>(timeStats, surfaceFlingerPid);
     }
 
@@ -172,6 +173,18 @@ public:
         mFlinger->mPowerAdvisor = std::move(powerAdvisor);
     }
 
+    void setupPowerIdleTimer() {
+        struct PowerIdleTimerHandler : MessageHandler {
+            SurfaceFlinger* mFlinger;
+            PowerIdleTimerHandler(SurfaceFlinger* flinger) : mFlinger(flinger) {}
+            void handleMessage(const Message&) override {
+                ftl::FakeGuard guard(kMainThreadContext);
+                mFlinger->disableExpensiveRendering();
+            }
+        };
+        mFlinger->mPowerIdleTimerHandler = sp<PowerIdleTimerHandler>::make(mFlinger.get());
+    }
+
     void setupTimeStats(const std::shared_ptr<TimeStats>& timeStats) {
         mFlinger->mCompositionEngine->setTimeStats(timeStats);
     }
@@ -195,6 +208,10 @@ public:
     surfaceflinger::Factory& getFactory() { return mFactory; }
 
     TimeStats& getTimeStats() { return *mFlinger->mTimeStats; }
+
+    mock::FrameTimeline* getMockFrameTimeline() {
+        return static_cast<mock::FrameTimeline*>(mFlinger->mFrameTimeline.get());
+    }
 
     void setupScheduler(std::unique_ptr<scheduler::VsyncController> vsyncController,
                         std::shared_ptr<scheduler::VSyncTracker> vsyncTracker,
@@ -264,6 +281,9 @@ public:
     void resetScheduler(scheduler::Scheduler* scheduler) { mFlinger->mScheduler.reset(scheduler); }
 
     scheduler::TestableScheduler& mutableScheduler() { return *mScheduler; }
+    mock::FrameTimeline& mutableFrameTimeline() {
+        return static_cast<mock::FrameTimeline&>(*mFlinger->mFrameTimeline);
+    }
     scheduler::mock::SchedulerCallback& mockSchedulerCallback() { return mSchedulerCallback; }
 
     void setInternalDisplayPrimaries(const ui::DisplayPrimaries& primaries) {
@@ -275,18 +295,19 @@ public:
     auto& mutableStateLock() { return mFlinger->mStateLock; }
 
     compositionengine::OutputLayer* findOutputLayerForDisplay(
-            uint32_t layerId, const sp<const DisplayDevice>& display) {
+            uint32_t layerId, const compositionengine::Display& display) {
         ftl::FakeGuard guard(kMainThreadContext);
         if (mFlinger->mLegacyLayers.find(layerId) == mFlinger->mLegacyLayers.end()) {
             return nullptr;
         }
-        return mFlinger->mLegacyLayers[layerId]->findOutputLayerForDisplay(display.get());
+        return mFlinger->mLegacyLayers[layerId]->findOutputLayerForDisplay(display);
     }
 
     void setLayerCompositionType(const sp<Layer>& layer,
                                  aidl::android::hardware::graphics::composer3::Composition type) {
+        auto display = mFlinger->getFrontInternalDisplay();
         auto outputLayer = findOutputLayerForDisplay(static_cast<uint32_t>(layer->sequence),
-                                                     mFlinger->getFrontInternalDisplay());
+                                                     *display->getCompositionDisplay());
         LOG_ALWAYS_FATAL_IF(!outputLayer);
         auto& state = outputLayer->editState();
         LOG_ALWAYS_FATAL_IF(!outputLayer->getState().hwc);
@@ -327,8 +348,9 @@ public:
 
         scheduler::FrameTargets targets;
         scheduler::FrameTargeters targeters;
-        const auto& displays = FTL_FAKE_GUARD(mFlinger->mStateLock, mFlinger->mPhysicalDisplays);
-        for (const auto& [id, display] : displays) {
+        const auto& displays = FTL_FAKE_GUARD(mFlinger->mStateLock, mFlinger->mDisplays);
+        for (const auto& [_, display] : displays) {
+            const auto id = display->getDisplayIdVariant();
             targets.try_emplace(id, &frameTargeter.target());
             targeters.try_emplace(id, &frameTargeter);
         }
@@ -349,6 +371,13 @@ public:
         commit(frameTime, kVsyncId, composite);
     }
 
+    void onNewPacesetterDisplay() {
+        Mutex::Autolock lock(mFlinger->mStateLock);
+        std::lock_guard<std::mutex> modeLock(mFlinger->mModeTransitionMutex);
+        ftl::FakeGuard guard(kMainThreadContext);
+        mFlinger->onNewPacesetterDisplay();
+    }
+
     void commitAndComposite(TimePoint frameTime, VsyncId vsyncId, TimePoint expectedVsyncTime) {
         constexpr bool kComposite = true;
         commit(frameTime, vsyncId, expectedVsyncTime, kComposite);
@@ -357,6 +386,12 @@ public:
     void commitAndComposite() {
         constexpr bool kComposite = true;
         commit(kComposite);
+    }
+
+    CompositeResultsPerDisplay composite(DisplayIdVariant displayId,
+                                         const scheduler::FrameTargeters& targeters) {
+        ftl::FakeGuard guard(kMainThreadContext);
+        return mFlinger->composite(displayId, targeters);
     }
 
     auto applyOptimizationPolicy(const char* where) {
@@ -372,15 +407,27 @@ public:
         return mFlinger
                 ->createVirtualDisplay(displayName, isSecure,
                                        gui::ISurfaceComposer::OptimizationPolicy::optimizeForPower,
-                                       kTestId, ownerUid, requestedRefreshRate);
+                                       gui::ISurfaceComposer::ContentAccessPolicy::AllUids, kTestId,
+                                       ownerUid, requestedRefreshRate);
     }
 
     auto createVirtualDisplay(const std::string& displayName, bool isSecure,
                               gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy,
                               const std::string& uniqueId, float requestedRefreshRate = 0.0f) {
         uid_t ownerUid = static_cast<uid_t>(gui::Uid::INVALID);
-        return mFlinger->createVirtualDisplay(displayName, isSecure, optimizationPolicy, uniqueId,
-                                              ownerUid, requestedRefreshRate);
+        return mFlinger->createVirtualDisplay(displayName, isSecure, optimizationPolicy,
+                                              gui::ISurfaceComposer::ContentAccessPolicy::AllUids,
+                                              uniqueId, ownerUid, requestedRefreshRate);
+    }
+
+    auto createVirtualDisplay(const std::string& displayName, bool isSecure,
+                              gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy,
+                              gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy,
+                              const std::string& uniqueId, uid_t ownerUid,
+                              float requestedRefreshRate = 0.0f) {
+        return mFlinger->createVirtualDisplay(displayName, isSecure, optimizationPolicy,
+                                              contentAccessPolicy, uniqueId, ownerUid,
+                                              requestedRefreshRate);
     }
 
     auto acquireVirtualDisplay(ui::Size resolution, ui::PixelFormat format,
@@ -397,6 +444,11 @@ public:
     auto getDisplay(const sp<IBinder>& displayToken) {
         Mutex::Autolock lock(mFlinger->mStateLock);
         return mFlinger->getDisplayDeviceLocked(displayToken);
+    }
+
+    auto getPhysicalDisplayTokenLocked(PhysicalDisplayId id) const {
+        Mutex::Autolock lock(mFlinger->mStateLock);
+        return mFlinger->getPhysicalDisplayTokenLocked(id);
     }
 
     void enableHalVirtualDisplays(bool enable) { mFlinger->enableHalVirtualDisplays(enable); }
@@ -444,6 +496,21 @@ public:
     auto setPhysicalDisplayPowerMode(const sp<DisplayDevice>& display,
                                      hal::PowerMode mode) NO_THREAD_SAFETY_ANALYSIS {
         return mFlinger->setPhysicalDisplayPowerMode(display, mode);
+    }
+
+    auto setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& display,
+                                          hal::PowerMode mode) NO_THREAD_SAFETY_ANALYSIS {
+        return mFlinger->setPhysicalDisplayPowerModeAsync(display, mode);
+    }
+
+    auto makePowerModeAsyncFinalizer(PhysicalDisplayId displayId,
+                                     hal::PowerMode mode) NO_THREAD_SAFETY_ANALYSIS {
+        return mFlinger->makePowerModeAsyncFinalizer(displayId, mode);
+    }
+
+    // Invoked on the main thread
+    void setPowerMode(const sp<IBinder>& displayToken, int mode) NO_THREAD_SAFETY_ANALYSIS {
+        mFlinger->setPowerMode(displayToken, mode);
     }
 
     auto renderScreenImpl(const sp<DisplayDevice> display, const Rect sourceCrop,
@@ -530,7 +597,14 @@ public:
 
     auto setDesiredDisplayModeSpecs(const gui::DisplayModeSpecs& specs) {
         sp<IBinder> applyToken = sp<BBinder>::make();
-        return mFlinger->setDesiredDisplayModeSpecs(applyToken, {specs});
+        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult result;
+        return mFlinger->setDesiredDisplayModeSpecs(applyToken, {specs}, &result);
+    }
+
+    auto setDesiredDisplayModeSpecs(const gui::DisplayModeSpecs& specs,
+                                    gui::ISurfaceComposerDefault::ModeSpecsUpdateResult* result) {
+        sp<IBinder> applyToken = sp<BBinder>::make();
+        return mFlinger->setDesiredDisplayModeSpecs(applyToken, {specs}, result);
     }
 
     void onNewFrontInternalDisplay(const DisplayDevice* oldFrontInternalDisplayPtr,
@@ -571,6 +645,17 @@ public:
                                                compositionDisplay);
         creationArgs.requestedRefreshRate = Fps::fromValue(requestedRefreshRate);
         creationArgs.nativeWindow = sp<mock::NativeWindow>::make();
+
+        auto mode = DisplayMode::Builder(displayId)
+                            .setId(DisplayModeId(0))
+                            .setResolution(kResolution)
+                            .setVsyncPeriod(Fps::fromValue(requestedRefreshRate).getPeriodNsecs())
+                            .setGroup(0)
+                            .build();
+        creationArgs.refreshRateSelector = std::make_shared<
+                scheduler::RefreshRateSelector>(makeModes(std::move(mode)), DisplayModeId(0),
+                                                scheduler::RefreshRateSelector::Config{});
+
         return sp<DisplayDevice>::make(creationArgs);
     }
 
@@ -597,7 +682,7 @@ public:
         mFlinger->mNewLayers.emplace_back(std::move(layer));
     }
 
-    void enableLayerCachingTexturePool(PhysicalDisplayId id, bool enable) {
+    void enableLayerCachingTexturePool(DisplayIdVariant id, bool enable) {
         FTL_FAKE_GUARD(kMainThreadContext, mFlinger->enableLayerCachingTexturePool(id, enable));
     }
 
@@ -656,6 +741,9 @@ public:
      * Read-write access to private data to set up preconditions and assert
      * post-conditions.
      */
+
+    auto& mutableIdleTimerActive() { return mFlinger->mIdleTimerActive; }
+    auto& mutablePowerIdleTimerHandler() { return mFlinger->mPowerIdleTimerHandler; }
 
     const auto& displays() const NO_THREAD_SAFETY_ANALYSIS { return mFlinger->mDisplays; }
     const auto& physicalDisplays() const NO_THREAD_SAFETY_ANALYSIS {
@@ -962,8 +1050,10 @@ public:
                                   std::shared_ptr<compositionengine::Display> display,
                                   std::optional<ui::DisplayConnectionType> connectionType,
                                   std::optional<uint8_t> port,
-                                  std::optional<hal::HWDisplayId> hwcDisplayId, bool isPrimary)
+                                  std::optional<hal::HWDisplayId> hwcDisplayId, bool isPrimary,
+                                  sp<IBinder> token = nullptr)
               : mFlinger(flinger),
+                mDisplayToken(token ? token : sp<IBinder>(sp<BBinder>::make())),
                 mCreationArgs(flinger.mFlinger, flinger.mFlinger->getHwComposer(), mDisplayToken,
                               display),
                 mConnectionType(connectionType),
@@ -1088,9 +1178,9 @@ public:
                     if (modes.empty()) {
                         constexpr DisplayModeId kModeId{0};
                         DisplayModePtr mode =
-                                DisplayMode::Builder(FakeHwcDisplayInjector::DEFAULT_ACTIVE_CONFIG)
+                                DisplayMode::Builder(*physicalId,
+                                                     FakeHwcDisplayInjector::DEFAULT_ACTIVE_CONFIG)
                                         .setId(kModeId)
-                                        .setPhysicalDisplayId(*physicalId)
                                         .setResolution(FakeHwcDisplayInjector::DEFAULT_RESOLUTION)
                                         .setVsyncPeriod(
                                                 FakeHwcDisplayInjector::DEFAULT_VSYNC_PERIOD)
@@ -1142,6 +1232,38 @@ public:
                                .value_or(false)) {
                 constexpr uid_t kOwnerUid = 123;
                 stateOpt = DisplayDeviceState::createVirtual(kOwnerUid);
+
+                if (!mCreationArgs.refreshRateSelector) {
+                    constexpr DisplayModeId kModeId{0};
+                    DisplayModePtr mode =
+                            DisplayMode::Builder(
+                                    *asVirtualDisplayIdVariant(*(mCreationArgs.compositionDisplay
+                                                                         ->getDisplayIdVariant())))
+                                    .setId(kModeId)
+                                    .setResolution(FakeHwcDisplayInjector::DEFAULT_RESOLUTION)
+                                    .setVsyncPeriod(FakeHwcDisplayInjector::DEFAULT_VSYNC_PERIOD)
+                                    .setDpiX(FakeHwcDisplayInjector::DEFAULT_DPI)
+                                    .setDpiY(FakeHwcDisplayInjector::DEFAULT_DPI)
+                                    .setGroup(FakeHwcDisplayInjector::DEFAULT_CONFIG_GROUP)
+                                    .build();
+
+                    modes = ftl::init::map(kModeId, std::move(mode));
+                    activeModeId = kModeId;
+
+                    mCreationArgs.refreshRateSelector =
+                            std::make_shared<scheduler::RefreshRateSelector>(modes, activeModeId);
+                }
+
+                if (mFlinger.scheduler() && mSchedulerRegistration) {
+                    const auto schedulerId = mCreationArgs.compositionDisplay->getDisplayIdVariant()
+                                                     .and_then(asPhysicalDisplayId)
+                                                     .value_or(PhysicalDisplayId::fromPort(0));
+                    mFlinger.scheduler()->registerDisplay(schedulerId,
+                                                          ui::DisplayConnectionType::Internal,
+                                                          mCreationArgs.refreshRateSelector,
+                                                          std::move(controller),
+                                                          std::move(tracker));
+                }
             }
 
             LOG_ALWAYS_FATAL_IF(!stateOpt);
@@ -1159,7 +1281,7 @@ public:
 
     private:
         TestableSurfaceFlinger& mFlinger;
-        sp<BBinder> mDisplayToken = sp<BBinder>::make();
+        sp<IBinder> mDisplayToken;
         DisplayDeviceCreationArgs mCreationArgs;
         DisplayModes mDisplayModes;
         DisplayModeId mActiveModeId;

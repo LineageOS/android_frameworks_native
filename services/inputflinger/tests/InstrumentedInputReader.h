@@ -81,6 +81,12 @@ protected:
             return mGeneration;
         }
 
+        // Overridden purely to add NO_THREAD_SAFETY_ANALYSIS. ContextImpl::getSwitchState requires
+        // holding mReader->mLock, but tests using FakeInputReaderContext call this without locking.
+        int32_t getSwitchState(int32_t switchCode) const NO_THREAD_SAFETY_ANALYSIS override {
+            return ContextImpl::getSwitchState(switchCode);
+        }
+
         void requestTimeoutAtTime(nsecs_t when) override { mRequestedTimeout = when; }
 
         void assertTimeoutWasRequested(nsecs_t when) {

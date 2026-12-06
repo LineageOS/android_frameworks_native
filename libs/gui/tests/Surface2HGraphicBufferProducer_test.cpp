@@ -1002,4 +1002,121 @@ TEST_F(Surface2HGraphicBufferProducerTest, NativeAttach_HidlCancel_Succeeds) {
     EXPECT_EQ(HStatus::OK, status);
 }
 
+TEST_F(Surface2HGraphicBufferProducerTest, Attach_ReattachExistingPointer) {
+    sp<TestHProducerListener> listener = sp<TestHProducerListener>::make();
+    auto [connectStatus, connectOutput] = connect(listener, HConnectionType::CPU, false);
+    ASSERT_EQ(HStatus::OK, connectStatus);
+
+    // 1. Create a buffer and attach it to get a slot
+    sp<GraphicBuffer> buffer =
+            new GraphicBuffer(1, 1, HAL_PIXEL_FORMAT_RGBA_8888, 1, kDefaultUsage);
+    int slot1 = -1;
+    ASSERT_EQ(NO_ERROR, mHGBP->attachGraphicBuffer(&slot1, buffer));
+    EXPECT_GE(slot1, 0);
+
+    // 2. Attach the EXACT same pointer again
+    // FIXED: attachGraphicBuffer performs lookup, returns slot1.
+    // BUGGY: attachGraphicBuffer blindly allocates, returns a different slot.
+    int slot2 = -1;
+    ASSERT_EQ(NO_ERROR, mHGBP->attachGraphicBuffer(&slot2, buffer));
+
+    EXPECT_EQ(slot1, slot2)
+            << "FAILED: attachGraphicBuffer allocated new slot for already known pointer!";
+}
+
+TEST_F(Surface2HGraphicBufferProducerTest, DequeueReuse_SetsIsDequeued) {
+    sp<TestHProducerListener> listener = sp<TestHProducerListener>::make();
+    auto [connectStatus, connectOutput] = connect(listener, HConnectionType::CPU, false);
+    ASSERT_EQ(HStatus::OK, connectStatus);
+
+    HGraphicBufferProducer::DequeueBufferInput input{.width = 1, .height = 1};
+
+    // 1. Dequeue Slot A
+    auto [status1, slot1, output1] = dequeueBuffer(input);
+    ASSERT_EQ(HStatus::OK, status1);
+
+    // 2. Request and Queue Slot A
+    auto [requestStatus, buffer1, gen1] = requestBuffer(slot1);
+    ASSERT_EQ(HStatus::OK, requestStatus);
+
+    HGraphicBufferProducer::QueueBufferInput qInput{};
+    auto [qStatus1, qOutput1] = queueBuffer(slot1, qInput);
+    ASSERT_EQ(HStatus::OK, qStatus1);
+
+    // 3. Acquire and Release in consumer to make it FREE
+    BufferItem item;
+    ASSERT_EQ(OK, mConsumer->acquireBuffer(&item, 0));
+    ASSERT_EQ(OK, mConsumer->releaseBuffer(item, item.mFence));
+
+    // 4. Dequeue again. BQ reuses slot1.
+    auto [status2, slot2, output2] = dequeueBuffer(input);
+    ASSERT_EQ(HStatus::OK, status2);
+    ASSERT_EQ(slot1, slot2);
+
+    // 5. Verify failure: queueBuffer returns BAD_VALUE (-22) because isDequeued is false
+    SurfaceQueueBufferInput sqInput{};
+    sqInput.fence = Fence::NO_FENCE;
+    sqInput.timestamp = 0;
+    SurfaceQueueBufferOutput sqOutput{};
+    status_t queueStatus2 = mHGBP->queueGraphicBuffer(slot2, sqInput, &sqOutput);
+    EXPECT_EQ(OK, queueStatus2) << "FAILED: isDequeued was not set to true on reuse!";
+}
+
+TEST_F(Surface2HGraphicBufferProducerTest, Dequeue_IdentityCrisis) {
+    sp<TestHProducerListener> listener = sp<TestHProducerListener>::make();
+    auto [connectStatus, connectOutput] = connect(listener, HConnectionType::CPU, false);
+    ASSERT_EQ(HStatus::OK, connectStatus);
+
+    // BQ Math: maxAcquired + maxDequeued + (async?1:0) <= maxBufferCount (64)
+    const int maxAcquired = 60;
+    const int maxDequeued = 1;
+    ASSERT_EQ(OK, mConsumer->setMaxAcquiredBufferCount(maxAcquired));
+    ASSERT_EQ(HStatus::OK, setMaxDequeuedBufferCount(maxDequeued));
+
+    std::vector<BufferItem> heldItems;
+    std::vector<int> shimSlots;
+    for (int i = 0; i < maxAcquired; ++i) {
+        HGraphicBufferProducer::DequeueBufferInput input{.width = 1, .height = 1};
+        auto [status, slot, output] = dequeueBuffer(input);
+        ASSERT_EQ(HStatus::OK, status) << "Failed at i=" << i;
+        shimSlots.push_back(slot);
+
+        auto [reqStatus, hBuf, gen] = requestBuffer(slot);
+        ASSERT_EQ(HStatus::OK, reqStatus);
+
+        HGraphicBufferProducer::QueueBufferInput qInput{};
+        qInput.fence = ::android::hardware::hidl_handle();
+        auto [qStatus, qOutput] = queueBuffer(slot, qInput);
+        ASSERT_EQ(HStatus::OK, qStatus);
+
+        BufferItem item;
+        ASSERT_EQ(OK, mConsumer->acquireBuffer(&item, 0));
+        heldItems.push_back(std::move(item));
+    }
+
+    // Release slot 5.
+    int targetSlot = shimSlots[5];
+    ASSERT_EQ(OK, mConsumer->releaseBuffer(heldItems[5], heldItems[5].mFence));
+
+    // Dequeue again. BQ will reuse the released slot.
+    auto [status2, slot2, output2] = dequeueBuffer({});
+    ASSERT_EQ(HStatus::OK, status2);
+    ASSERT_EQ(targetSlot, slot2);
+
+    // Verify failure: queueBuffer fails because shim didn't update isDequeued on reuse.
+    SurfaceQueueBufferInput sqInput{};
+    sqInput.fence = Fence::NO_FENCE;
+    sqInput.timestamp = 0;
+    SurfaceQueueBufferOutput sqOutput{};
+    status_t queueStatus = mHGBP->queueGraphicBuffer(slot2, sqInput, &sqOutput);
+    EXPECT_EQ(OK, queueStatus)
+            << "FAILED: Identity or isDequeued tracking failed during saturation!";
+
+    for (auto& item : heldItems) {
+        if (item.mSlot != -1) {
+            mConsumer->releaseBuffer(item, item.mFence);
+        }
+    }
+}
+
 } // namespace android

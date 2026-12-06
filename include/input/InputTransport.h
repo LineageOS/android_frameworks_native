@@ -28,11 +28,11 @@
  * The InputConsumer is used by the application to receive events from the input dispatcher.
  */
 
+#include <expected>
 #include <string>
 #include <unordered_map>
 
 #include <android-base/chrono_utils.h>
-#include <android-base/result.h>
 #include <android-base/unique_fd.h>
 
 #include <android/os/InputChannelCore.h>
@@ -177,9 +177,11 @@ struct InputMessage {
 
         struct Focus {
             int32_t eventId;
-            // The following 2 fields take up 4 bytes total
+            // The following 3 fields take up 8 bytes total
             bool hasFocus;
             uint8_t empty[3];
+
+            int32_t direction;
 
             inline size_t size() const { return sizeof(Focus); }
         } focus;
@@ -198,6 +200,8 @@ struct InputMessage {
             float y;
             bool isExiting;
             uint8_t empty[3];
+            uint32_t source;
+            int32_t metaState;
 
             inline size_t size() const { return sizeof(Drag); }
         } drag;
@@ -276,7 +280,7 @@ public:
      * Return DEAD_OBJECT if the channel's peer has been closed.
      * Other errors probably indicate that the channel is broken.
      */
-    virtual android::base::Result<InputMessage> receiveMessage();
+    virtual std::expected<InputMessage, status_t> receiveMessage();
 
     /* Tells whether there is a message in the channel available to be received.
      *
@@ -371,7 +375,7 @@ public:
      */
     status_t publishMotionEvent(uint32_t seq, int32_t eventId, DeviceId deviceId, int32_t source,
                                 ui::LogicalDisplayId displayId, std::array<uint8_t, 32> hmac,
-                                int32_t action, int32_t actionButton, int32_t flags,
+                                int32_t action, int32_t actionButton, ftl::Flags<MotionFlag> flags,
                                 int32_t metaState, int32_t buttonState,
                                 MotionClassification classification, const ui::Transform& transform,
                                 float xPrecision, float yPrecision, float xCursorPosition,
@@ -387,7 +391,8 @@ public:
      * Returns DEAD_OBJECT if the channel's peer has been closed.
      * Other errors probably indicate that the channel is broken.
      */
-    status_t publishFocusEvent(uint32_t seq, int32_t eventId, bool hasFocus);
+    status_t publishFocusEvent(uint32_t seq, int32_t eventId, bool hasFocus,
+                               android::os::FocusDirection direction);
 
     /* Publishes a capture event to the input channel.
      *
@@ -405,7 +410,8 @@ public:
      * Returns DEAD_OBJECT if the channel's peer has been closed.
      * Other errors probably indicate that the channel is broken.
      */
-    status_t publishDragEvent(uint32_t seq, int32_t eventId, float x, float y, bool isExiting);
+    status_t publishDragEvent(uint32_t seq, int32_t eventId, float x, float y, bool isExiting,
+                              uint32_t source, int32_t metaState);
 
     /* Publishes a touch mode event to the input channel.
      *
@@ -448,7 +454,7 @@ public:
      *         DEAD_OBJECT if the channel's peer has been closed.
      *         Other errors probably indicate that the channel is broken.
      */
-    android::base::Result<ConsumerResponse> receiveConsumerResponse();
+    std::expected<ConsumerResponse, status_t> receiveConsumerResponse();
 
 private:
     std::unique_ptr<InputChannel> mChannel;

@@ -38,16 +38,24 @@ namespace android {
 namespace renderengine {
 namespace threaded {
 
-std::unique_ptr<RenderEngineThreaded> RenderEngineThreaded::create(CreateInstanceFactory factory) {
-    return std::make_unique<RenderEngineThreaded>(std::move(factory));
+std::unique_ptr<RenderEngineThreaded> RenderEngineThreaded::create(
+        CreateInstanceFactory factory, bool mayCreateInstanceOffRenderingThread) {
+    return std::make_unique<RenderEngineThreaded>(std::move(factory),
+                                                  mayCreateInstanceOffRenderingThread);
 }
 
-RenderEngineThreaded::RenderEngineThreaded(CreateInstanceFactory factory)
+RenderEngineThreaded::RenderEngineThreaded(CreateInstanceFactory factory,
+                                           bool mayCreateInstanceOffRenderingThread)
       : RenderEngine(Threaded::Yes) {
     SFTRACE_CALL();
 
     std::lock_guard lockThread(mThreadMutex);
-    mThread = std::thread(&RenderEngineThreaded::threadMain, this, factory);
+    // Greedy creation before threadMain (when allowed) seems to reduce boot time in SF.
+    if (mayCreateInstanceOffRenderingThread) {
+        mRenderEngine = factory();
+    }
+    mThread = std::thread(&RenderEngineThreaded::threadMain, this,
+                          mRenderEngine ? nullptr : std::move(factory));
 }
 
 RenderEngineThreaded::~RenderEngineThreaded() {
@@ -81,6 +89,7 @@ status_t RenderEngineThreaded::setSchedFifo(bool enabled) {
 
 // NO_THREAD_SAFETY_ANALYSIS is because std::unique_lock presently lacks thread safety annotations.
 void RenderEngineThreaded::threadMain(CreateInstanceFactory factory) NO_THREAD_SAFETY_ANALYSIS {
+    pthread_setname_np(pthread_self(), mThreadName);
     SFTRACE_CALL();
 
     if (!SetTaskProfiles(0, {"SFRenderEnginePolicy"})) {
@@ -91,9 +100,14 @@ void RenderEngineThreaded::threadMain(CreateInstanceFactory factory) NO_THREAD_S
         ALOGW("Couldn't set SCHED_FIFO");
     }
 
-    mRenderEngine = factory();
-
-    pthread_setname_np(pthread_self(), mThreadName);
+    // Underlying instance may have already been created prior to this rendering thread.
+    if (!mRenderEngine) {
+        // Assume this is slow. Must not hold mThreadMutex to avoid blocking future tasks from being
+        // queued, and must not hold mInitializedMutex to avoid deadlocking with
+        // waitUntilInitialized(). It's safe to hold neither lock, since no other interactions with
+        // mRenderEngine can occur yet.
+        mRenderEngine = factory();
+    }
 
     {
         std::scoped_lock lock(mInitializedMutex);
@@ -134,7 +148,8 @@ void RenderEngineThreaded::threadMain(CreateInstanceFactory factory) NO_THREAD_S
         (*task)(*mRenderEngine);
     }
 
-    // we must release the RenderEngine on the thread that created it
+    // Some RenderEngine backends (GL) require creation, drawing, and teardown to all occur on the
+    // same thread. Explicitly resetting here satisfies all backends' lifecycle requirements.
     mRenderEngine.reset();
 }
 
@@ -234,6 +249,28 @@ bool RenderEngineThreaded::supportsProtectedContent() const {
     return mRenderEngine->supportsProtectedContent();
 }
 
+std::future<void> RenderEngineThreaded::drainOOPRBuffers(const std::vector<OoprLayer>& layers) {
+    const auto resultPromise = std::make_shared<std::promise<void>>();
+    std::future<void> resultFuture = resultPromise->get_future();
+    {
+        std::lock_guard lock(mThreadMutex);
+        mFunctionCalls.push([layers, resultPromise](renderengine::RenderEngine& instance) {
+            instance.drainOOPRBuffers(layers);
+            resultPromise->set_value();
+        });
+    }
+    mCondition.notify_one();
+    return resultFuture;
+}
+
+bool RenderEngineThreaded::supportsProtectedContextRecovery() const {
+    return mRenderEngine->supportsProtectedContextRecovery();
+}
+
+bool RenderEngineThreaded::isProtectedContextInTeardown() const {
+    return mRenderEngine->isProtectedContextInTeardown();
+}
+
 void RenderEngineThreaded::cleanupPostRender() {
     if (canSkipPostRenderCleanup()) {
         return;
@@ -259,7 +296,8 @@ bool RenderEngineThreaded::canSkipPostRenderCleanup() const {
 void RenderEngineThreaded::drawLayersInternal(
         const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
         const DisplaySettings& display, const std::vector<LayerSettings>& layers,
-        const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence) {
+        const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
+        const ftl::Flags<DrawingOptions> options) {
     resultPromise->set_value(Fence::NO_FENCE);
     return;
 }
@@ -268,14 +306,15 @@ void RenderEngineThreaded::tonemapAndDrawGainmapInternal(
         const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
         const std::shared_ptr<ExternalTexture>& hdr, base::borrowed_fd&& hdrFence,
         float hdrSdrRatio, ui::Dataspace dataspace, const std::shared_ptr<ExternalTexture>& sdr,
-        const std::shared_ptr<ExternalTexture>& gainmap) {
+        const std::shared_ptr<ExternalTexture>& gainmap, const ftl::Flags<DrawingOptions> options) {
     resultPromise->set_value(Fence::NO_FENCE);
     return;
 }
 
 ftl::Future<FenceResult> RenderEngineThreaded::drawLayers(
         const DisplaySettings& display, const std::vector<LayerSettings>& layers,
-        const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence) {
+        const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
+        const ftl::Flags<DrawingOptions> options) {
     SFTRACE_CALL();
     const auto resultPromise = std::make_shared<std::promise<FenceResult>>();
     std::future<FenceResult> resultFuture = resultPromise->get_future();
@@ -284,13 +323,13 @@ ftl::Future<FenceResult> RenderEngineThreaded::drawLayers(
         std::lock_guard lock(mThreadMutex);
         mNeedsPostRenderCleanup = true;
         mFunctionCalls.push(
-                [resultPromise, display, layers, buffer, fd,
+                [resultPromise, display, layers, buffer, fd, options,
                  registration = panopticon::share()](renderengine::RenderEngine& instance) {
                     SFTRACE_NAME("REThreaded::drawLayers");
-                    registration->start();
+                    auto exclusive = registration->exclusive();
                     instance.updateProtectedContext(layers, {buffer.get()});
                     instance.drawLayersInternal(std::move(resultPromise), display, layers, buffer,
-                                                base::unique_fd(fd));
+                                                base::unique_fd(fd), options);
                 });
     }
     mCondition.notify_one();
@@ -300,7 +339,7 @@ ftl::Future<FenceResult> RenderEngineThreaded::drawLayers(
 ftl::Future<FenceResult> RenderEngineThreaded::tonemapAndDrawGainmap(
         const std::shared_ptr<ExternalTexture>& hdr, base::borrowed_fd&& hdrFence,
         float hdrSdrRatio, ui::Dataspace dataspace, const std::shared_ptr<ExternalTexture>& sdr,
-        const std::shared_ptr<ExternalTexture>& gainmap) {
+        const std::shared_ptr<ExternalTexture>& gainmap, const ftl::Flags<DrawingOptions> options) {
     SFTRACE_CALL();
     const auto resultPromise = std::make_shared<std::promise<FenceResult>>();
     std::future<FenceResult> resultFuture = resultPromise->get_future();
@@ -308,13 +347,13 @@ ftl::Future<FenceResult> RenderEngineThreaded::tonemapAndDrawGainmap(
         std::lock_guard lock(mThreadMutex);
         mNeedsPostRenderCleanup = true;
         mFunctionCalls.push([resultPromise, hdr, hdrFence = std::move(hdrFence), hdrSdrRatio,
-                             dataspace, sdr,
-                             gainmap](renderengine::RenderEngine& instance) mutable {
+                             dataspace, sdr, gainmap,
+                             options](renderengine::RenderEngine& instance) mutable {
             SFTRACE_NAME("REThreaded::tonemapAndDrawGainmap");
             instance.updateProtectedContext({}, {hdr.get(), sdr.get(), gainmap.get()});
             instance.tonemapAndDrawGainmapInternal(std::move(resultPromise), hdr,
                                                    std::move(hdrFence), hdrSdrRatio, dataspace, sdr,
-                                                   gainmap);
+                                                   gainmap, options);
         });
     }
     mCondition.notify_one();

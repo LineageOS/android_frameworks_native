@@ -184,8 +184,7 @@ struct DisplayIdGetter<PhysicalDisplayIdType<PhysicalDisplay>> {
         }
 
         const bool useStableEdidIds =
-                PhysicalDisplay::CONNECTION_TYPE == ui::DisplayConnectionType::External &&
-                FlagManager::getInstance().stable_edid_ids();
+                PhysicalDisplay::CONNECTION_TYPE == ui::DisplayConnectionType::External;
         const auto info =
                 display::parseDisplayIdentificationData(PhysicalDisplay::PORT,
                                                         PhysicalDisplay::GET_IDENTIFICATION_DATA(),
@@ -276,7 +275,9 @@ struct DisplayVariant {
 
     static constexpr int DISPLAY_FLAGS = displayFlags;
 
-    static auto makeFakeExistingDisplayInjector(DisplayTransactionTest* test) {
+    static auto makeFakeExistingDisplayInjector(
+            DisplayTransactionTest* test,
+            sp<compositionengine::mock::DisplaySurface> displaySurface = nullptr) {
         auto ceDisplayArgs = compositionengine::DisplayCreationArgsBuilder();
         ceDisplayArgs.setId(DISPLAY_ID::get())
                 .setPixels(RESOLUTION)
@@ -286,17 +287,23 @@ struct DisplayVariant {
                 compositionengine::impl::createDisplay(test->mFlinger.getCompositionEngine(),
                                                        ceDisplayArgs.build());
 
+        sp<IBinder> existingToken = nullptr;
+        if (const auto physicalIdOpt = asPhysicalDisplayId(DISPLAY_ID::get())) {
+            existingToken = test->mFlinger.getPhysicalDisplayTokenLocked(*physicalIdOpt);
+        }
+
         auto injector =
                 TestableSurfaceFlinger::FakeDisplayDeviceInjector(test->mFlinger,
                                                                   compositionDisplay,
                                                                   CONNECTION_TYPE::value,
                                                                   PORT::value,
                                                                   HWC_DISPLAY_ID_OPT::value,
-                                                                  static_cast<bool>(PRIMARY));
+                                                                  static_cast<bool>(PRIMARY),
+                                                                  existingToken);
 
         injector.setSecure(static_cast<bool>(SECURE));
         injector.setNativeWindow(test->mNativeWindow);
-        injector.setDisplaySurface(test->mDisplaySurface);
+        injector.setDisplaySurface(displaySurface ? displaySurface : test->mDisplaySurface);
 
         // Creating a DisplayDevice requires getting default dimensions from the
         // native window along with some other initial setup.
@@ -746,7 +753,8 @@ using SimpleExternalDisplayCase =
              HdrNotSupportedVariant<ExternalDisplayVariant>,
              NoPerFrameMetadataSupportVariant<ExternalDisplayVariant>>;
 using SimpleExternalDisplayNonSecureCase =
-        Case<ExternalDisplayNonSecureVariant, WideColorNotSupportedVariant<ExternalDisplayNonSecureVariant>,
+        Case<ExternalDisplayNonSecureVariant,
+             WideColorNotSupportedVariant<ExternalDisplayNonSecureVariant>,
              HdrNotSupportedVariant<ExternalDisplayNonSecureVariant>,
              NoPerFrameMetadataSupportVariant<ExternalDisplayNonSecureVariant>>;
 using SimpleTertiaryDisplayCase =
@@ -770,9 +778,9 @@ using HwcVirtualDisplayCase =
 
 inline DisplayModePtr createDisplayMode(DisplayModeId modeId, Fps refreshRate, int32_t group = 0,
                                         ui::Size resolution = ui::Size(1920, 1080)) {
-    const auto physicalDisplayId = asPhysicalDisplayId(PrimaryDisplayVariant::DISPLAY_ID::get());
-    LOG_ALWAYS_FATAL_IF(!physicalDisplayId);
-    return mock::createDisplayMode(modeId, refreshRate, group, resolution, *physicalDisplayId);
+    const auto physicalDisplayIdOpt = asPhysicalDisplayId(PrimaryDisplayVariant::DISPLAY_ID::get());
+    LOG_ALWAYS_FATAL_IF(!physicalDisplayIdOpt);
+    return mock::createDisplayMode(modeId, refreshRate, group, resolution, *physicalDisplayIdOpt);
 }
 
 } // namespace android

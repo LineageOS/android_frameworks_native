@@ -17,6 +17,7 @@
 #undef LOG_TAG
 #define LOG_TAG "LibSurfaceFlingerUnittests"
 
+#include <common/test/FlagUtils.h>
 #include <ftl/fake_guard.h>
 #include <gui/BufferItemConsumer.h>
 #include <gui/Surface.h>
@@ -31,6 +32,7 @@ namespace android {
 namespace {
 
 using hal::RenderIntent;
+namespace flags = com::android::graphics::surfaceflinger::flags;
 
 // For this variant, SurfaceFlinger should configure itself with wide display
 // support, and the display should respond with an non-empty list of supported
@@ -198,6 +200,7 @@ public:
 
 template <typename Case>
 void SetupNewDisplayDeviceInternalTest::setupNewDisplayDeviceInternalTest() {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::vd_aware_scheduler, true);
     const sp<BBinder> displayToken = sp<BBinder>::make();
     const sp<compositionengine::mock::DisplaySurface> displaySurface =
             sp<compositionengine::mock::DisplaySurface>::make();
@@ -239,13 +242,14 @@ void SetupNewDisplayDeviceInternalTest::setupNewDisplayDeviceInternalTest() {
         ASSERT_TRUE(hwcDisplayId);
         const auto port = Case::Display::PORT::value;
         ASSERT_TRUE(port);
-        DisplayModePtr activeMode = DisplayMode::Builder(Case::Display::HWC_ACTIVE_CONFIG_ID)
-                                            .setResolution(Case::Display::RESOLUTION)
-                                            .setVsyncPeriod(DEFAULT_VSYNC_PERIOD)
-                                            .setDpiX(DEFAULT_DPI)
-                                            .setDpiY(DEFAULT_DPI)
-                                            .setGroup(0)
-                                            .build();
+        DisplayModePtr activeMode =
+                DisplayMode::Builder(*displayId, Case::Display::HWC_ACTIVE_CONFIG_ID)
+                        .setResolution(Case::Display::RESOLUTION)
+                        .setVsyncPeriod(DEFAULT_VSYNC_PERIOD)
+                        .setDpiX(DEFAULT_DPI)
+                        .setDpiY(DEFAULT_DPI)
+                        .setGroup(0)
+                        .build();
 
         stateOpt = DisplayDeviceState::createPhysical(*displayId, *hwcDisplayId, *port, activeMode);
 
@@ -281,6 +285,7 @@ void SetupNewDisplayDeviceInternalTest::setupNewDisplayDeviceInternalTest() {
     // Postconditions
 
     ASSERT_NE(nullptr, device);
+    EXPECT_NE(nullptr, device->holdRefreshRateSelector());
     EXPECT_EQ(Case::Display::DISPLAY_ID::get(), device->getDisplayIdVariant());
     EXPECT_EQ(static_cast<bool>(Case::Display::VIRTUAL), device->isVirtual());
     EXPECT_EQ(static_cast<bool>(Case::Display::SECURE), device->isSecure());
@@ -301,7 +306,7 @@ void SetupNewDisplayDeviceInternalTest::setupNewDisplayDeviceInternalTest() {
         EXPECT_EQ(Case::Display::HWC_ACTIVE_CONFIG_ID,
                   mFlinger.mutableDisplayModeController()
                           .getActiveMode(device->getPhysicalId())
-                          .modePtr->getHwcId());
+                          ->modePtr->getHwcId());
 
         EXPECT_EQ(Case::Display::PORT::value,
                   mFlinger.physicalDisplays()
@@ -356,6 +361,263 @@ TEST_F(SetupNewDisplayDeviceInternalTest, createHdrSmpte2086DisplayCase) {
 
 TEST_F(SetupNewDisplayDeviceInternalTest, createHdrCta816_3_DisplayCase) {
     setupNewDisplayDeviceInternalTest<HdrCta861_3_DisplayCase>();
+}
+
+TEST_F(SetupNewDisplayDeviceInternalTest, createVirtualDisplayAlignedPacesetter) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    ftl::FakeGuard guard(kMainThreadContext);
+
+    // 1. Inject a mock physical display at 120Hz and force it as pacesetter
+    const auto physicalId120 = PhysicalDisplayId::fromPort(10);
+    const auto mode120Id = DisplayModeId(0);
+    auto mode120 = DisplayMode::Builder(physicalId120, hal::HWConfigId(0))
+                           .setId(mode120Id)
+                           .setResolution(ui::Size(1920, 1080))
+                           .setVsyncPeriod((120_Hz).getPeriodNsecs())
+                           .build();
+    auto physicalSelector = std::make_shared<
+            scheduler::RefreshRateSelector>(makeModes(mode120), mode120Id,
+                                            scheduler::RefreshRateSelector::Config{});
+
+    FakeDisplayInjectorArgs args120;
+    args120.displayId = physicalId120;
+    args120.port = 10;
+    args120.hwcDisplayId = hal::HWDisplayId(10);
+    args120.isPrimary = true;
+
+    auto physicalDevice = mFakeDisplayInjector.injectInternalDisplay(
+            [&](FakeDisplayDeviceInjector& injector) {
+                injector.setRefreshRateSelector(physicalSelector);
+            },
+            args120);
+
+    mFlinger.mutableScheduler().forcePacesetterDisplay(physicalId120);
+    ASSERT_EQ(120, mFlinger.scheduler()->getPacesetterRefreshRate().getIntValue());
+
+    // 2. Setup Virtual Display preconditions
+    const sp<BBinder> displayToken = sp<BBinder>::make();
+    const sp<compositionengine::mock::DisplaySurface> displaySurface =
+            sp<compositionengine::mock::DisplaySurface>::make();
+    const auto [consumer, surface] =
+            BufferItemConsumer::create(AHARDWAREBUFFER_USAGE_CPU_READ_RARELY);
+
+    // Construct ceDisplayArgs
+    auto ceDisplayArgs = compositionengine::DisplayCreationArgsBuilder()
+                                 .setId(DisplayIdGetter<GpuVirtualDisplayIdType>::get())
+                                 .setPixels(ui::Size(1024, 768))
+                                 .setIsSecure(false)
+                                 .setPowerAdvisor(&mPowerAdvisor)
+                                 .build();
+    auto compositionDisplay =
+            compositionengine::impl::createDisplay(mFlinger.getCompositionEngine(), ceDisplayArgs);
+
+    // 3. Configure state with requested refresh rate = 60Hz
+    auto state = DisplayDeviceState::createVirtual(123);
+    state.requestedRefreshRate = 60_Hz;
+    state.width = 1024;
+    state.height = 768;
+
+    // 4. Trigger Setup
+    auto device = mFlinger.setupNewDisplayDeviceInternal(displayToken, compositionDisplay, state,
+                                                         displaySurface, surface);
+
+    // 5. Postcondition Assertions
+    ASSERT_NE(nullptr, device);
+    auto selector = device->holdRefreshRateSelector();
+    ASSERT_NE(nullptr, selector);
+
+    // The selector holds exactly 1 mode representing the divisor-throttled rate
+    // (120 / 2 = 60Hz) on startup.
+    const auto& modes = selector->displayModes();
+    ASSERT_EQ(1u, modes.size());
+    const auto modeOpt = modes.get(DisplayModeId(0));
+    ASSERT_TRUE(modeOpt.has_value());
+    EXPECT_EQ(60, modeOpt->get()->getPeakFps().getIntValue());
+}
+
+TEST_F(SetupNewDisplayDeviceInternalTest,
+       createVirtualDisplayInitializesSelectorWithRequestedRate) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    ftl::FakeGuard guard(kMainThreadContext);
+
+    const sp<BBinder> displayToken = sp<BBinder>::make();
+    const sp<compositionengine::mock::DisplaySurface> displaySurface =
+            sp<compositionengine::mock::DisplaySurface>::make();
+    const auto [consumer, surface] =
+            BufferItemConsumer::create(AHARDWAREBUFFER_USAGE_CPU_READ_RARELY);
+
+    auto ceDisplayArgs = compositionengine::DisplayCreationArgsBuilder()
+                                 .setId(DisplayIdGetter<GpuVirtualDisplayIdType>::get())
+                                 .setPixels(ui::Size(1024, 768))
+                                 .setIsSecure(false)
+                                 .setPowerAdvisor(&mPowerAdvisor)
+                                 .build();
+    auto compositionDisplay =
+            compositionengine::impl::createDisplay(mFlinger.getCompositionEngine(), ceDisplayArgs);
+
+    auto state = DisplayDeviceState::createVirtual(123);
+    state.requestedRefreshRate = 72_Hz;
+    state.width = 1024;
+    state.height = 768;
+
+    auto device = mFlinger.setupNewDisplayDeviceInternal(displayToken, compositionDisplay, state,
+                                                         displaySurface, surface);
+
+    ASSERT_NE(nullptr, device);
+    auto selector = device->holdRefreshRateSelector();
+    ASSERT_NE(nullptr, selector);
+
+    const auto& modes = selector->displayModes();
+    ASSERT_EQ(1u, modes.size());
+    const auto mode0Opt = modes.get(DisplayModeId(0));
+    ASSERT_TRUE(mode0Opt.has_value());
+    EXPECT_EQ(72, mode0Opt->get()->getPeakFps().getIntValue());
+}
+
+TEST_F(SetupNewDisplayDeviceInternalTest, pacesetterTransitionRebuiltVirtualSelector) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    ftl::FakeGuard guard(kMainThreadContext);
+
+    // 1. Inject Physical 1 (120Hz) and force it as pacesetter
+    const auto physicalId120 = PhysicalDisplayId::fromPort(10);
+    const auto mode120Id = DisplayModeId(0);
+    auto mode120 = DisplayMode::Builder(physicalId120, hal::HWConfigId(0))
+                           .setId(mode120Id)
+                           .setResolution(ui::Size(1920, 1080))
+                           .setVsyncPeriod((120_Hz).getPeriodNsecs())
+                           .build();
+    auto physicalSelector120 = std::make_shared<
+            scheduler::RefreshRateSelector>(makeModes(mode120), mode120Id,
+                                            scheduler::RefreshRateSelector::Config{});
+
+    FakeDisplayInjectorArgs args120;
+    args120.displayId = physicalId120;
+    args120.port = 10;
+    args120.hwcDisplayId = hal::HWDisplayId(10);
+    args120.isPrimary = true;
+
+    auto physicalDevice120 = mFakeDisplayInjector.injectInternalDisplay(
+            [&](FakeDisplayDeviceInjector& injector) {
+                injector.setRefreshRateSelector(physicalSelector120);
+            },
+            args120);
+
+    mFlinger.mutableScheduler().forcePacesetterDisplay(physicalId120);
+    ASSERT_EQ(120, mFlinger.scheduler()->getPacesetterRefreshRate().getIntValue());
+
+    // 2. Register a follower Virtual Display requesting 60Hz
+    const sp<BBinder> displayToken = sp<BBinder>::make();
+    const sp<compositionengine::mock::DisplaySurface> displaySurface =
+            sp<compositionengine::mock::DisplaySurface>::make();
+    const auto [consumer, surface] =
+            BufferItemConsumer::create(AHARDWAREBUFFER_USAGE_CPU_READ_RARELY);
+
+    auto ceDisplayArgs = compositionengine::DisplayCreationArgsBuilder()
+                                 .setId(DisplayIdGetter<GpuVirtualDisplayIdType>::get())
+                                 .setPixels(ui::Size(1024, 768))
+                                 .setIsSecure(false)
+                                 .setPowerAdvisor(&mPowerAdvisor)
+                                 .build();
+    auto compositionDisplay =
+            compositionengine::impl::createDisplay(mFlinger.getCompositionEngine(), ceDisplayArgs);
+
+    EXPECT_CALL(*mComposer, getDisplayConfigs(_, _)).Times(0);
+    EXPECT_CALL(*mComposer, getDisplayAttribute(_, _, _, _)).Times(0);
+    EXPECT_CALL(*mComposer, getActiveConfig(_, _)).Times(0);
+
+    auto state = DisplayDeviceState::createVirtual(123);
+    state.requestedRefreshRate = 60_Hz;
+    state.width = 1024;
+    state.height = 768;
+
+    auto device = mFlinger.setupNewDisplayDeviceInternal(displayToken, compositionDisplay, state,
+                                                         displaySurface, surface);
+    ASSERT_NE(nullptr, device);
+    mFlinger.mutableDisplays().try_emplace(displayToken, device);
+    mFlinger.mutableScheduler().Scheduler::registerDisplay(device->getDisplayIdVariant(),
+                                                           std::nullopt,
+                                                           device->holdRefreshRateSelector(),
+                                                           device->getRequestedRefreshRate());
+
+    // VD selector is initialized. Since 60Hz is a divisor of 120Hz, it has exactly 1 mode (60Hz).
+    auto selector = device->holdRefreshRateSelector();
+    ASSERT_NE(nullptr, selector);
+    const auto initModes = selector->displayModes();
+    ASSERT_EQ(1u, initModes.size());
+    const auto initModeOpt = initModes.get(DisplayModeId(0));
+    ASSERT_TRUE(initModeOpt.has_value());
+    EXPECT_EQ(60, initModeOpt->get()->getPeakFps().getIntValue());
+
+    // 3. Inject Physical 2 (90Hz)
+    const auto physicalId90 = PhysicalDisplayId::fromPort(11);
+    const auto mode90Id = DisplayModeId(0);
+    auto mode90 = DisplayMode::Builder(physicalId90, hal::HWConfigId(0))
+                          .setId(mode90Id)
+                          .setResolution(ui::Size(1920, 1080))
+                          .setVsyncPeriod((90_Hz).getPeriodNsecs())
+                          .build();
+    auto physicalSelector90 = std::make_shared<
+            scheduler::RefreshRateSelector>(makeModes(mode90), mode90Id,
+                                            scheduler::RefreshRateSelector::Config{});
+
+    FakeDisplayInjectorArgs args90;
+    args90.displayId = physicalId90;
+    args90.port = 11;
+    args90.hwcDisplayId = hal::HWDisplayId(11);
+    args90.isPrimary = false; // Secondary physical display
+
+    auto physicalDevice90 = mFakeDisplayInjector.injectInternalDisplay(
+            [&](FakeDisplayDeviceInjector& injector) {
+                injector.setRefreshRateSelector(physicalSelector90);
+            },
+            args90);
+
+    // 4. Transition the primary pacesetter to Physical 2 (90Hz) and trigger
+    // onNewPacesetterDisplay()
+    mFlinger.mutableScheduler().forcePacesetterDisplay(physicalId90);
+    ASSERT_EQ(90, mFlinger.scheduler()->getPacesetterRefreshRate().getIntValue());
+    mFlinger.onNewPacesetterDisplay();
+
+    // 5. Verify that the Virtual Display's selector was dynamically updated by the Scheduler!
+    // It must now hold exactly 1 mode matching the divisor-throttled rate of the
+    // new physical pacesetter (90 / 2 = 45Hz).
+    auto updatedSelector = device->holdRefreshRateSelector();
+    ASSERT_NE(nullptr, updatedSelector);
+    const auto& modes = updatedSelector->displayModes();
+    ASSERT_EQ(1u, modes.size());
+    const auto mode0Opt = modes.get(DisplayModeId(0));
+    ASSERT_TRUE(mode0Opt.has_value());
+    EXPECT_EQ(45, mode0Opt->get()->getPeakFps().getIntValue());
+}
+
+TEST_F(SetupNewDisplayDeviceInternalTest, virtualDisplaySelectorNullWhenFlagDisabled) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, false);
+    ftl::FakeGuard guard(kMainThreadContext);
+
+    const sp<BBinder> displayToken = sp<BBinder>::make();
+    const sp<compositionengine::mock::DisplaySurface> displaySurface =
+            sp<compositionengine::mock::DisplaySurface>::make();
+    const auto [consumer, surface] =
+            BufferItemConsumer::create(AHARDWAREBUFFER_USAGE_CPU_READ_RARELY);
+
+    auto ceDisplayArgs = compositionengine::DisplayCreationArgsBuilder()
+                                 .setId(DisplayIdGetter<GpuVirtualDisplayIdType>::get())
+                                 .setPixels(ui::Size(1024, 768))
+                                 .setIsSecure(false)
+                                 .setPowerAdvisor(&mPowerAdvisor)
+                                 .build();
+    auto compositionDisplay =
+            compositionengine::impl::createDisplay(mFlinger.getCompositionEngine(), ceDisplayArgs);
+
+    auto state = DisplayDeviceState::createVirtual(123);
+    state.requestedRefreshRate = 60_Hz;
+    state.width = 1024;
+    state.height = 768;
+
+    auto device = mFlinger.setupNewDisplayDeviceInternal(displayToken, compositionDisplay, state,
+                                                         displaySurface, surface);
+    ASSERT_NE(nullptr, device);
+    EXPECT_EQ(nullptr, device->holdRefreshRateSelector());
 }
 
 } // namespace

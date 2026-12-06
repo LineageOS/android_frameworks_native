@@ -18,17 +18,12 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <fts.h>
 #include <poll.h>
 #include <stdlib.h>
-#include <sys/capability.h>
-#include <sys/pidfd.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/vfs.h>
-#include <sys/wait.h>
 #include <sys/xattr.h>
-#include <unistd.h>
 #include <uuid/uuid.h>
 
 #include <android-base/file.h>
@@ -43,7 +38,6 @@
 #include <private/android_filesystem_config.h>
 #include <private/android_projectid_config.h>
 
-#include "dexopt_return_codes.h"
 #include "globals.h"  // extern variables.
 #include "QuotaUtils.h"
 #include "SysTrace.h"
@@ -52,10 +46,19 @@
 #define LOG_TAG "installd"
 #endif
 
+/**
+ * Redefining TMPFS_MAGIC.
+ * Redefined here instead of solely relying on <linux/magic.h> to ensure
+ * compilation safety when backporting this security fix to older Android
+ * branches, which may have different kernel headers.
+ */
+#ifndef TMPFS_MAGIC
+#define TMPFS_MAGIC 0x01021994
+#endif
+
 #define DEBUG_XATTRS 0
 
 using android::base::Dirname;
-using android::base::EndsWith;
 using android::base::Fdopendir;
 using android::base::Split;
 using android::base::StartsWith;
@@ -74,12 +77,38 @@ static constexpr auto deletedSuffix = "==deleted=="sv;
  * parent or child directory traversal.
  */
 bool is_valid_filename(const std::string& name) {
-    if (name.empty() || (name == ".") || (name == "..")
-            || (name.find('/') != std::string::npos)) {
+    if (name.empty() || (name == ".") || (name == "..") || (name.find('/') != std::string::npos) ||
+        (name.find('\0') != std::string::npos)) {
         return false;
     } else {
         return true;
     }
+}
+
+/**
+ * Checks if the given path resides on a tmpfs filesystem.
+ *
+ * This is used as a safety check before recursively deleting directories in
+ * areas that are expected to be tmpfs mount points (like /data_mirror).
+ * If the path is still mounted to a persistent filesystem (like ext4 or f2fs)
+ * due to a failed unmount, this check will return false, preventing accidental
+ * data destruction on the persistent volume.
+ */
+bool is_tmpfs(const std::string& path) {
+    unique_fd fd(TEMP_FAILURE_RETRY(
+            open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
+    if (fd.get() < 0) {
+        // If we can't open it, it might not exist or we don't have permission.
+        // In either case, we cannot safely assume it is tmpfs.
+        PLOG(ERROR) << "Failed to open " << path << " for tmpfs check";
+        return false;
+    }
+    struct statfs st;
+    if (fstatfs(fd.get(), &st) != 0) {
+        PLOG(ERROR) << "Failed to fstatfs " << path;
+        return false;
+    }
+    return (st.f_type == TMPFS_MAGIC);
 }
 
 static void check_package_name(const char* package_name) {
@@ -240,6 +269,7 @@ std::string create_data_misc_sdk_sandbox_package_path(const char* volume_uuid, b
 std::string create_data_misc_sdk_sandbox_sdk_path(const char* volume_uuid, bool isCeData,
                                                   userid_t user, const char* package_name,
                                                   const char* sub_dir_name) {
+    CHECK(is_valid_filename(sub_dir_name));
     return StringPrintf("%s/%s",
                         create_data_misc_sdk_sandbox_package_path(volume_uuid, isCeData, user,
                                                                   package_name)
@@ -337,72 +367,6 @@ std::string create_system_user_ce_package_path(userid_t userId, const char* pack
     return StringPrintf("%s/%s", create_system_user_ce_path(userId).c_str(), package_name);
 }
 
-// Keep profile paths in sync with ActivityThread and LoadedApk.
-const std::string PROFILE_EXT = ".prof";
-const std::string CURRENT_PROFILE_EXT = ".cur";
-const std::string SNAPSHOT_PROFILE_EXT = ".snapshot";
-
-// Gets the parent directory and the file name for the given secondary dex path.
-// Returns true on success, false on failure (if the dex_path does not have the expected
-// structure).
-static bool get_secondary_dex_location(const std::string& dex_path,
-        std::string* out_dir_name, std::string* out_file_name) {
-   size_t dirIndex = dex_path.rfind('/');
-   if (dirIndex == std::string::npos) {
-        return false;
-   }
-   if (dirIndex == dex_path.size() - 1) {
-        return false;
-   }
-   *out_dir_name = dex_path.substr(0, dirIndex);
-   *out_file_name = dex_path.substr(dirIndex + 1);
-
-   return true;
-}
-
-std::string create_current_profile_path(userid_t user, const std::string& package_name,
-        const std::string& location, bool is_secondary_dex) {
-    if (is_secondary_dex) {
-        // Secondary dex current profiles are stored next to the dex files under the oat folder.
-        std::string dex_dir;
-        std::string dex_name;
-        CHECK(get_secondary_dex_location(location, &dex_dir, &dex_name))
-                << "Unexpected dir structure for secondary dex " << location;
-        return StringPrintf("%s/oat/%s%s%s",
-                dex_dir.c_str(), dex_name.c_str(), CURRENT_PROFILE_EXT.c_str(),
-                PROFILE_EXT.c_str());
-    } else {
-        // Profiles for primary apks are under /data/misc/profiles/cur.
-        std::string profile_dir = create_primary_current_profile_package_dir_path(
-                user, package_name);
-        return StringPrintf("%s/%s", profile_dir.c_str(), location.c_str());
-    }
-}
-
-std::string create_reference_profile_path(const std::string& package_name,
-        const std::string& location, bool is_secondary_dex) {
-    if (is_secondary_dex) {
-        // Secondary dex reference profiles are stored next to the dex files under the oat folder.
-        std::string dex_dir;
-        std::string dex_name;
-        CHECK(get_secondary_dex_location(location, &dex_dir, &dex_name))
-                << "Unexpected dir structure for secondary dex " << location;
-        return StringPrintf("%s/oat/%s%s",
-                dex_dir.c_str(), dex_name.c_str(), PROFILE_EXT.c_str());
-    } else {
-        // Reference profiles for primary apks are stored in /data/misc/profile/ref.
-        std::string profile_dir = create_primary_reference_profile_package_dir_path(package_name);
-        return StringPrintf("%s/%s", profile_dir.c_str(), location.c_str());
-    }
-}
-
-std::string create_snapshot_profile_path(const std::string& package,
-        const std::string& profile_name) {
-    std::string ref_profile = create_reference_profile_path(package, profile_name,
-            /*is_secondary_dex*/ false);
-    return ref_profile + SNAPSHOT_PROFILE_EXT;
-}
-
 std::vector<userid_t> get_known_users(const char* volume_uuid) {
     std::vector<userid_t> users;
 
@@ -493,53 +457,207 @@ int set_quota_project_id(const std::string& path, long project_id, bool set_inhe
     return 0;
 }
 
-int calculate_tree_size(const std::string& path, int64_t* size,
-        int32_t include_gid, int32_t exclude_gid, bool exclude_apps) {
-    FTS *fts;
-    FTSENT *p;
+namespace {
+
+/**
+ * Action to be taken by the directory walker after visiting an entry.
+ */
+enum class WalkAction {
+    /// Continue normal traversal.
+    CONTINUE,
+    /// If the entry is a directory, do not recurse into it.
+    SKIP_CHILDREN,
+    /// Abort the entire traversal immediately.
+    ABORT
+};
+
+/**
+ * Represents a visited directory entry during traversal.
+ */
+struct WalkEntry {
+    /// File descriptor of the parent directory containing this entry.
+    int parent_fd;
+    /// Relative name of the entry within the parent directory.
+    const char* name;
+    /// Cached stat information of the entry, obtained via fstatat(..., AT_SYMLINK_NOFOLLOW).
+    const struct stat& stat;
+};
+
+/**
+ * Recursively traverses a directory tree starting from a safely opened directory file descriptor.
+ *
+ * This helper mitigates TOCTOU (Time-of-Check to Time-of-Use) symlink attacks by operating
+ * entirely on file descriptors (`openat`, `fstatat`, `fdopendir`) instead of path strings.
+ * It never follows symlinks during traversal.
+ *
+ * It also enforces the XDEV boundary, preventing descent into different filesystems.
+ *
+ * @param dfd File descriptor of the directory to traverse. The function takes ownership
+ *            of this file descriptor and will close it (via Fdopendir/closedir).
+ * @param callback A callable object (lambda or functor) invoked for each entry.
+ *                 It must match the signature: `WalkAction(const WalkEntry& entry, int subfd)`
+ *                 Where `subfd` is a safely opened file descriptor to the entry if it is a
+ *                 directory (or -1 otherwise). The callback does NOT own `subfd` and must
+ *                 not close it.
+ * @param base_dev The device ID (st_dev) of the root directory. Traversal will not descend
+ *                 into any subdirectory residing on a different device (XDEV check).
+ * @return true if the entire traversal completed successfully, or false if an error occurred.
+ */
+template <typename F>
+bool traverse_dir_recursive(int dfd, const F& callback, dev_t base_dev) {
+    // Wrap the raw file descriptor in unique_fd to ensure it is automatically
+    // closed when we exit this scope.
+    android::base::unique_fd dir_fd(dfd);
+
+    // Fdopendir takes ownership of dir_fd. If it fails, Fdopendir closes
+    // the file descriptor. If it succeeds, closedir(d) will close it.
+    DIR* d = Fdopendir(std::move(dir_fd));
+    if (d == nullptr) {
+        PLOG(ERROR) << "Failed to fdopendir";
+        return false;
+    }
+
+    struct dirent* de;
+    bool success = true;
+    while ((de = readdir(d))) {
+        const char* name = de->d_name;
+        if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))) {
+            continue;
+        }
+
+        // AT_SYMLINK_NOFOLLOW ensures we query the symlink itself, not its target.
+        struct stat st;
+        if (fstatat(dirfd(d), name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+            PLOG(WARNING) << "Failed to stat " << name;
+            continue;
+        }
+
+        WalkEntry entry{dirfd(d), name, st};
+
+        if (S_ISDIR(st.st_mode)) {
+            // O_NOFOLLOW prevents following symlinks if the directory was swapped
+            // with a symlink after our fstatat check.
+            int subfd = openat(dirfd(d), name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (subfd < 0) {
+                PLOG(WARNING) << "Failed to openat " << name;
+                continue;
+            }
+
+            // XDEV check: Do not descend into a different filesystem (mount point).
+            if (st.st_dev != base_dev) {
+                close(subfd);
+                continue;
+            }
+
+            WalkAction action = callback(entry, subfd);
+            if (action == WalkAction::ABORT) {
+                close(subfd);
+                success = false;
+                break;
+            } else if (action == WalkAction::SKIP_CHILDREN) {
+                close(subfd);
+                continue;
+            }
+
+            // traverse_dir_recursive takes ownership of subfd and will close it.
+            if (!traverse_dir_recursive(subfd, callback, base_dev)) {
+                success = false;
+            }
+        } else {
+            WalkAction action = callback(entry, -1);
+            if (action == WalkAction::ABORT) {
+                success = false;
+                break;
+            }
+        }
+    }
+    closedir(d); // Closes the underlying directory file descriptor safely.
+    return success;
+}
+
+} // namespace
+
+// Recursively calculates the size of a directory tree or a single file.
+int calculate_tree_size(const std::string& path, int64_t* size, int32_t include_gid,
+                        int32_t exclude_gid, bool exclude_apps) {
     int64_t matchedSize = 0;
-    char *argv[] = { (char*) path.c_str(), nullptr };
-    if (!(fts = fts_open(argv, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nullptr))) {
+
+    // Helper lambda to determine if an entry should be excluded from measurement
+    // based on application UID/GID ranges.
+    auto should_exclude = [&](int32_t uid, int32_t gid) {
+        int32_t user_uid = multiuser_get_app_id(uid);
+        int32_t user_gid = multiuser_get_app_id(gid);
+        return exclude_apps &&
+                ((user_uid >= AID_APP_START && user_uid <= AID_APP_END) ||
+                 (user_gid >= AID_CACHE_GID_START && user_gid <= AID_CACHE_GID_END) ||
+                 (user_gid >= AID_SHARED_GID_START && user_gid <= AID_SHARED_GID_END));
+    };
+
+    // Helper lambda to determine if an entry's GID matches our inclusion/exclusion filters.
+    auto should_count = [&](int32_t gid) {
+        if (include_gid != -1 && gid != include_gid) return false;
+        if (exclude_gid != -1 && gid == exclude_gid) return false;
+        return true;
+    };
+
+    // Open the root path. O_NOFOLLOW prevents following if the root itself is a symlink.
+    android::base::unique_fd fd(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    if (fd.get() < 0) {
+        if (errno == ELOOP) {
+            // Root is a symlink. We cannot open it with O_NOFOLLOW, but we can safely
+            // lstat it directly since we only measure it and do not traverse it.
+            struct stat s;
+            if (lstat(path.c_str(), &s) == 0) {
+                if (should_exclude(s.st_uid, s.st_gid)) return 0;
+                if (should_count(s.st_gid)) matchedSize += (s.st_blocks * 512);
+                *size += matchedSize;
+                return 0;
+            }
+        }
         if (errno != ENOENT) {
-            PLOG(ERROR) << "Failed to fts_open " << path;
+            PLOG(ERROR) << "Failed to open " << path;
         }
         return -1;
     }
-    while ((p = fts_read(fts)) != nullptr) {
-        switch (p->fts_info) {
-        case FTS_D:
-        case FTS_DEFAULT:
-        case FTS_F:
-        case FTS_SL:
-        case FTS_SLNONE:
-            int32_t uid = p->fts_statp->st_uid;
-            int32_t gid = p->fts_statp->st_gid;
-            int32_t user_uid = multiuser_get_app_id(uid);
-            int32_t user_gid = multiuser_get_app_id(gid);
-            if (exclude_apps && ((user_uid >= AID_APP_START && user_uid <= AID_APP_END)
-                    || (user_gid >= AID_CACHE_GID_START && user_gid <= AID_CACHE_GID_END)
-                    || (user_gid >= AID_SHARED_GID_START && user_gid <= AID_SHARED_GID_END))) {
-                // Don't traverse inside or measure
-                fts_set(fts, p, FTS_SKIP);
-                break;
+
+    struct stat s;
+    if (fstat(fd.get(), &s) != 0) {
+        PLOG(ERROR) << "Failed to fstat " << path;
+        return -1;
+    }
+
+    // Process the root entry itself.
+    if (should_exclude(s.st_uid, s.st_gid)) {
+        return 0;
+    }
+    if (should_count(s.st_gid)) {
+        matchedSize += (s.st_blocks * 512);
+    }
+
+    // If the root is a directory, recursively walk and measure its contents.
+    if (S_ISDIR(s.st_mode)) {
+        auto callback = [&](const WalkEntry& entry, int) {
+            if (should_exclude(entry.stat.st_uid, entry.stat.st_gid)) {
+                // If excluded, skip traversing its children and do not measure it.
+                return WalkAction::SKIP_CHILDREN;
             }
-            if (include_gid != -1 && gid != include_gid) {
-                break;
+            if (should_count(entry.stat.st_gid)) {
+                matchedSize += (entry.stat.st_blocks * 512);
             }
-            if (exclude_gid != -1 && gid == exclude_gid) {
-                break;
-            }
-            matchedSize += (p->fts_statp->st_blocks * 512);
-            break;
+            return WalkAction::CONTINUE;
+        };
+
+        // Pass the root device ID to enforce the XDEV same-filesystem boundary.
+        if (!traverse_dir_recursive(fd.release(), callback, s.st_dev)) {
+            return -1;
         }
     }
-    fts_close(fts);
 #if MEASURE_DEBUG
     if ((include_gid == -1) && (exclude_gid == -1)) {
         LOG(DEBUG) << "Measured " << path << " size " << matchedSize;
     } else {
         LOG(DEBUG) << "Measured " << path << " size " << matchedSize << "; include " << include_gid
-                << " exclude " << exclude_gid;
+                   << " exclude " << exclude_gid;
     }
 #endif
     *size += matchedSize;
@@ -683,28 +801,59 @@ int delete_dir_contents_and_dir(const std::string& pathname, bool ignore_if_miss
     return delete_dir_contents(pathname.c_str(), 1, nullptr, ignore_if_missing);
 }
 
-int delete_dir_contents(const char *pathname,
-                        int also_delete_dir,
+/**
+ * @brief Deletes the contents of a directory, and optionally the directory itself.
+ *
+ * This function safely opens the specified directory, iterates through its
+ * contents, and deletes them. It uses `open()` with `O_NOFOLLOW` and `O_DIRECTORY`
+ * to prevent Time-of-Check to Time-of-Use (TOCTOU) symlink traversal attacks,
+ * ensuring the target is a genuine directory at the exact moment it is accessed.
+ *
+ * @param pathname The absolute path to the directory to be cleared.
+ * @param also_delete_dir If non-zero, attempts to delete the directory itself
+ *                        (via `rmdir`) after successfully emptying its contents.
+ * @param exclusion_predicate A pointer to a callback function evaluated against
+ *                            each item in the directory. If the predicate returns
+ *                            a non-zero value for an item, that item is skipped.
+ *                            Pass `nullptr` to delete everything.
+ * @param ignore_if_missing If `true`, the function returns `0` (success)
+ *                          silently if the target directory does not exist.
+ *
+ * @return `0` on success. On failure, returns a negative `errno` value
+ *         (e.g., `-EACCES` for permission denied, `-ENOTDIR` if the target
+ *         is not a directory or is a symlink).
+ */
+int delete_dir_contents(const char* pathname, int also_delete_dir,
                         int (*exclusion_predicate)(const char*, const int),
-                        bool ignore_if_missing)
-{
-    auto trace_name = StringPrintf("delete_dir_contents path=%s",
-                                   pathname ? pathname : "null");
+                        bool ignore_if_missing) {
+    auto trace_name = StringPrintf("delete_dir_contents path=%s", pathname ? pathname : "null");
     ScopedTrace tracer(trace_name.c_str());
 
     int res = 0;
-    DIR *d;
+    DIR* d;
 
-    d = opendir(pathname);
+    // Protect against time-of-check to time-of-use by not following symlinks and enforcing
+    // directories.
+    int fd = open(pathname, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    d = (fd >= 0) ? fdopendir(fd) : nullptr;
+
     if (d == nullptr) {
-        if (ignore_if_missing && (errno == ENOENT)) {
+        // Immediately save errno before making any other system calls that might modify it.
+        int saved_errno = errno;
+
+        if (fd >= 0) {
+            close(fd); // Since fdopendir failed, close the original fd to avoid leaking it.
+        }
+
+        if (ignore_if_missing && (saved_errno == ENOENT)) {
             return 0;
         }
-        ALOGE("Couldn't opendir %s: %s\n", pathname, strerror(errno));
-        return -errno;
+        ALOGE("Couldn't opendir %s: %s\n", pathname, strerror(saved_errno));
+        return -saved_errno;
     }
     res = _delete_dir_contents(d, exclusion_predicate);
-    closedir(d);
+    closedir(d); // This also closes the consumed fd from the original open().
+
     if (also_delete_dir) {
         if (rmdir(pathname)) {
             ALOGE("Couldn't rmdir %s: %s\n", pathname, strerror(errno));
@@ -1010,9 +1159,30 @@ int write_path_inode(const std::string& parent, const char* name, const char* in
 }
 
 /**
- * Read the inode of a specific child file from the given xattr on the
- * parent directory. Returns a currently valid path for that child, which
- * might have an encrypted name.
+ * @brief Resolves the path of a specific child directory by reading its inode
+ *        from the parent directory's extended attributes (xattrs).
+ *
+ * This is primarily used to quickly locate directories like "cache" or "code_cache"
+ * whose actual filesystem names might be scrambled by File-Based Encryption (FBE).
+ * By storing the original inode in an xattr on the parent, the system can scan
+ * the parent directory and find the matching child regardless of its encrypted name.
+ *
+ * @note **Security Mitigation:** This function includes protections against
+ * inode-reuse symlink attacks. While iterating through the parent directory,
+ * it explicitly ignores symbolic links (`DT_LNK`). This ensures that if the
+ * original cache directory is deleted and an attacker immediately replaces it
+ * with a malicious symlink that happens to be assigned the same recycled inode
+ * by the filesystem, this function will safely ignore it and use the fallback.
+ *
+ * @param parent The absolute path of the parent directory.
+ * @param name The plaintext name of the target child directory (e.g., "cache").
+ *             This is used to construct a fallback path if inode resolution fails.
+ * @param inode_xattr The specific extended attribute key containing the target
+ *                    inode (e.g., kXattrInodeCache).
+ *
+ * @return std::string The successfully resolved path matching the inode. If the
+ *         inode cannot be read, the directory cannot be opened, or the inode
+ *         is not found, it returns a constructed fallback path ("parent/name").
  */
 std::string read_path_inode(const std::string& parent, const char* name, const char* inode_xattr) {
     ino_t inode = 0;
@@ -1035,12 +1205,20 @@ std::string read_path_inode(const std::string& parent, const char* name, const c
 
         struct dirent* ent;
         while ((ent = readdir(dir))) {
+            // Always skip the current and parent directories
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+
+            // Defense in depth: we are looking for a directory, so skip symlinks.
+            // This prevents false positives if the filesystem reuses a freed inode
+            // for a newly created malicious symlink.
+            if (ent->d_type == DT_LNK) continue;
+
             if (ent->d_ino == inode) {
                 auto resolved = StringPrintf("%s/%s", parent.c_str(), ent->d_name);
 #if DEBUG_XATTRS
                 if (resolved != fallback) {
                     LOG(DEBUG) << "Resolved path " << resolved << " for inode " << inode
-                            << " instead of " << fallback;
+                               << " instead of " << fallback;
                 }
 #endif
                 closedir(dir);
@@ -1058,6 +1236,36 @@ std::string read_path_inode(const std::string& parent, const char* name, const c
 void remove_path_xattr(const std::string& path, const char* inode_xattr) {
     if (removexattr(path.c_str(), inode_xattr) && errno != ENODATA) {
         PLOG(ERROR) << "Failed to remove xattr " << inode_xattr << " at " << path;
+    }
+}
+
+bool getRestoreconInProgress(const std::string& path) {
+    bool inProgress = false;
+    // getxattr returns signed ssize_t; cast sizeof to ssize_t to prevent -Wsign-compare warnings.
+    ssize_t size =
+            getxattr(path.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress));
+    if (size != static_cast<ssize_t>(sizeof(inProgress))) {
+        if (size < 0 && errno != ENODATA) {
+            PLOG(ERROR) << "Failed to check in-progress restorecon for " << path;
+        } else if (size >= 0) {
+            LOG(ERROR) << "Unexpected size for in-progress restorecon flag on " << path;
+        }
+        return false;
+    }
+    return inProgress;
+}
+
+RestoreconInProgress::RestoreconInProgress(const std::string& path) : mPath(path) {
+    bool inProgress = true;
+    if (setxattr(mPath.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress), 0) !=
+        0) {
+        PLOG(ERROR) << "Failed to set in-progress restorecon for " << path;
+    }
+}
+
+RestoreconInProgress::~RestoreconInProgress() {
+    if (removexattr(mPath.c_str(), kXattrRestoreconInProgress) < 0 && errno != ENODATA) {
+        PLOG(ERROR) << "Failed to clear in-progress restorecon for " << mPath;
     }
 }
 
@@ -1108,57 +1316,6 @@ static int validate_path(const std::string& dir, const std::string& path, int ma
 }
 
 /**
- * Checks whether a path points to a system app (.apk file). Returns 0
- * if it is a system app or -1 if it is not.
- */
-int validate_system_app_path(const char* path) {
-    std::string path_ = path;
-    for (const auto& dir : android_system_dirs) {
-        if (validate_path(dir, path, 1) == 0) {
-            return 0;
-        }
-    }
-    return -1;
-}
-
-bool validate_secondary_dex_path(const std::string& pkgname, const std::string& dex_path,
-        const char* volume_uuid, int uid, int storage_flag) {
-    CHECK(storage_flag == FLAG_STORAGE_CE || storage_flag == FLAG_STORAGE_DE);
-
-    // Empty paths are not allowed.
-    if (dex_path.empty()) { return false; }
-    // First character should always be '/'. No relative paths.
-    if (dex_path[0] != '/') { return false; }
-    // The last character should not be '/'.
-    if (dex_path[dex_path.size() - 1] == '/') { return false; }
-    // There should be no '.' after the directory marker.
-    if (dex_path.find("/.") != std::string::npos) { return false; }
-    // The path should be at most PKG_PATH_MAX long.
-    if (dex_path.size() > PKG_PATH_MAX) { return false; }
-
-    // The dex_path should be under the app data directory.
-    std::string app_private_dir = storage_flag == FLAG_STORAGE_CE
-            ? create_data_user_ce_package_path(
-                    volume_uuid, multiuser_get_user_id(uid), pkgname.c_str())
-            : create_data_user_de_package_path(
-                    volume_uuid, multiuser_get_user_id(uid), pkgname.c_str());
-
-    if (strncmp(dex_path.c_str(), app_private_dir.c_str(), app_private_dir.size()) != 0) {
-        // The check above might fail if the dex file is accessed via the /data/user/0 symlink.
-        // If that's the case, attempt to validate against the user data link.
-        std::string app_private_dir_symlink = create_data_user_ce_package_path_as_user_link(
-                volume_uuid, multiuser_get_user_id(uid), pkgname.c_str());
-        if (strncmp(dex_path.c_str(), app_private_dir_symlink.c_str(),
-                app_private_dir_symlink.size()) != 0) {
-            return false;
-        }
-    }
-
-    // If we got here we have a valid path.
-    return true;
-}
-
-/**
  * Check whether path points to a valid path for an APK file. The path must
  * begin with a whitelisted prefix path and must be no deeper than |maxSubdirs| within
  * that path. Returns -1 when an invalid path is encountered and 0 when a valid path
@@ -1183,6 +1340,11 @@ static int validate_apk_path_internal(const std::string& path, int maxSubdirs) {
             modified.replace(0, end + 1, android_data_dir);
             return validate_apk_path_internal(modified, maxSubdirs);
         }
+    } else if (property_get_bool("ro.debuggable", false) &&
+               validate_path("/data/local/tmp/", path, maxSubdirs + 2) == 0) {
+        // Permit APK paths under /data/local/tmp/ on debuggable builds to support unit tests
+        // and local testing environments.
+        return 0;
     }
     return -1;
 }
@@ -1209,54 +1371,10 @@ int ensure_config_user_dirs(userid_t userid) {
     return fs_prepare_dir(path.c_str(), 0750, uid, gid);
 }
 
-static int wait_child(pid_t pid) {
-    int status;
-    pid_t got_pid = TEMP_FAILURE_RETRY(waitpid(pid, &status, /*options=*/0));
-
-    if (got_pid != pid) {
-        PLOG(ERROR) << "waitpid failed: wanted " << pid << ", got " << got_pid;
-        return W_EXITCODE(/*exit_code=*/255, /*signal_number=*/0);
-    }
-
-    return status;
-}
-
-int wait_child_with_timeout(pid_t pid, int timeout_ms) {
-    int pidfd = pidfd_open(pid, /*flags=*/0);
-    if (pidfd < 0) {
-        PLOG(ERROR) << "pidfd_open failed for pid " << pid
-                    << ", waiting for child process without timeout";
-        return wait_child(pid);
-    }
-
-    struct pollfd pfd;
-    pfd.fd = pidfd;
-    pfd.events = POLLIN;
-    int poll_ret = TEMP_FAILURE_RETRY(poll(&pfd, /*nfds=*/1, timeout_ms));
-
-    close(pidfd);
-
-    if (poll_ret < 0) {
-        PLOG(ERROR) << "poll failed for pid " << pid;
-        kill(pid, SIGKILL);
-        return wait_child(pid);
-    }
-    if (poll_ret == 0) {
-        LOG(WARNING) << "Child process " << pid << " timed out after " << timeout_ms
-                     << "ms. Killing it";
-        kill(pid, SIGKILL);
-        return wait_child(pid);
-    }
-    return wait_child(pid);
-}
-
-/**
- * Prepare an app cache directory, which offers to fix-up the GID and
- * directory mode flags during a platform upgrade.
- * The app cache directory path will be 'parent'/'name'.
- */
+// Prepares an app cache directory, creating it if missing or fixing its
+// ownership (GID) and permissions (mode) if they mismatch (e.g., during a platform upgrade).
 int prepare_app_cache_dir(const std::string& parent, const char* name, mode_t target_mode,
-        uid_t uid, gid_t gid) {
+                          uid_t uid, gid_t gid) {
     auto path = StringPrintf("%s/%s", parent.c_str(), name);
     struct stat st;
     if (stat(path.c_str(), &st) != 0) {
@@ -1291,34 +1409,61 @@ int prepare_app_cache_dir(const std::string& parent, const char* name, mode_t ta
 
     // Directory is owned correctly, but GID or mode mismatch means it's
     // probably a platform upgrade so we need to fix them
-    FTS *fts;
-    FTSENT *p;
-    char *argv[] = { (char*) path.c_str(), nullptr };
-    if (!(fts = fts_open(argv, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nullptr))) {
-        PLOG(ERROR) << "Failed to fts_open " << path;
+    // Open the cache directory safely. O_NOFOLLOW prevents following symlinks.
+    // O_DIRECTORY ensures we fail immediately if the path is not a directory.
+    android::base::unique_fd fd(
+            open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (fd.get() < 0) {
+        PLOG(ERROR) << "Failed to open " << path;
         return -1;
     }
-    while ((p = fts_read(fts)) != nullptr) {
-        switch (p->fts_info) {
-        case FTS_DP:
-            if (chmod(p->fts_path, target_mode) != 0) {
-                PLOG(WARNING) << "Failed to chmod " << p->fts_path;
-            }
-            [[fallthrough]]; // to also set GID
-        case FTS_F:
-            if (chown(p->fts_path, -1, gid) != 0) {
-                PLOG(WARNING) << "Failed to chown " << p->fts_path;
-            }
-            break;
-        case FTS_SL:
-        case FTS_SLNONE:
-            if (lchown(p->fts_path, -1, gid) != 0) {
-                PLOG(WARNING) << "Failed to chown " << p->fts_path;
-            }
-            break;
-        }
+
+    struct stat st_fd;
+    if (fstat(fd.get(), &st_fd) != 0) {
+        PLOG(ERROR) << "Failed to fstat " << path;
+        return -1;
     }
-    fts_close(fts);
+
+    // Mismatched UID is fatal and cannot be safely recovered.
+    if (st_fd.st_uid != uid) {
+        LOG(ERROR) << "Mismatched UID at " << path << ": found " << st_fd.st_uid << " but expected "
+                   << uid;
+        return -1;
+    }
+
+    // Fix up the base directory's permissions and ownership first.
+    if (fchmod(fd.get(), target_mode) != 0) {
+        PLOG(WARNING) << "Failed to fchmod " << path;
+    }
+    if (fchown(fd.get(), -1, gid) != 0) {
+        PLOG(WARNING) << "Failed to fchown " << path;
+    }
+
+    // Walk and fix up all contents recursively.
+    auto callback = [&](const WalkEntry& entry, int subfd) {
+        if (S_ISDIR(entry.stat.st_mode)) {
+            // For subdirectories, apply chmod and chown to the safely opened file descriptor.
+            if (fchmod(subfd, target_mode) != 0) {
+                PLOG(WARNING) << "Failed to fchmod " << entry.name;
+            }
+            if (fchown(subfd, -1, gid) != 0) {
+                PLOG(WARNING) << "Failed to fchown " << entry.name;
+            }
+        } else {
+            // For non-directories (files, symlinks), use fchownat with AT_SYMLINK_NOFOLLOW
+            // to ensure we change the ownership of the entry itself (e.g., the symlink),
+            // and never follow it to a target outside the directory tree.
+            if (fchownat(entry.parent_fd, entry.name, -1, gid, AT_SYMLINK_NOFOLLOW) != 0) {
+                PLOG(WARNING) << "Failed to fchownat " << entry.name;
+            }
+        }
+        return WalkAction::CONTINUE;
+    };
+
+    // Pass the root device ID to enforce the XDEV same-filesystem boundary.
+    if (!traverse_dir_recursive(fd.release(), callback, st_fd.st_dev)) {
+        return -1;
+    }
     return 0;
 }
 
@@ -1367,119 +1512,6 @@ int64_t get_occupied_app_cache_space_external(const std::string& uuid, int32_t u
         long projectId = uid - AID_APP_START + PROJECT_ID_EXT_CACHE_START;
         return GetOccupiedSpaceForProjectId(uuid, projectId);
     }
-}
-
-// Collect all non empty profiles from the given directory and puts then into profile_paths.
-// The profiles are identified based on PROFILE_EXT extension.
-// If a subdirectory or profile file cannot be opened the method logs a warning and moves on.
-// It returns true if there were no errors at all, and false otherwise.
-static bool collect_profiles(DIR* d,
-                             const std::string& current_path,
-                             std::vector<std::string>* profiles_paths) {
-    int32_t dir_fd = dirfd(d);
-    if (dir_fd < 0) {
-        return false;
-    }
-
-    bool result = true;
-    struct dirent* dir_entry;
-    while ((dir_entry = readdir(d))) {
-        std::string name = dir_entry->d_name;
-        std::string local_path = current_path + "/" + name;
-
-        if (dir_entry->d_type == DT_REG) {
-            // Check if this is a non empty profile file.
-            if (EndsWith(name, PROFILE_EXT)) {
-                struct stat st;
-                if (stat(local_path.c_str(), &st) != 0) {
-                    PLOG(WARNING) << "Cannot stat local path " << local_path;
-                    result = false;
-                    continue;
-                } else if (st.st_size > 0) {
-                    profiles_paths->push_back(local_path);
-                }
-            }
-        } else if (dir_entry->d_type == DT_DIR) {
-            // always skip "." and ".."
-            if (name == "." || name == "..") {
-                continue;
-            }
-
-            unique_fd subdir_fd(openat(dir_fd, name.c_str(),
-                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
-            if (subdir_fd < 0) {
-                PLOG(WARNING) << "Could not open dir path " << local_path;
-                result = false;
-                continue;
-            }
-
-            DIR* subdir = Fdopendir(std::move(subdir_fd));
-            if (subdir == nullptr) {
-                PLOG(WARNING) << "Could not open dir path " << local_path;
-                result = false;
-                continue;
-            }
-            bool new_result = collect_profiles(subdir, local_path, profiles_paths);
-            result = result && new_result;
-            if (closedir(subdir) != 0) {
-                PLOG(WARNING) << "Could not close dir path " << local_path;
-            }
-        }
-    }
-
-    return result;
-}
-
-bool collect_profiles(std::vector<std::string>* profiles_paths) {
-    DIR* d = opendir(android_profiles_dir.c_str());
-    if (d == nullptr) {
-        return false;
-    } else {
-        return collect_profiles(d, android_profiles_dir, profiles_paths);
-    }
-}
-
-void drop_capabilities(uid_t uid) {
-    if (setgid(uid) != 0) {
-        PLOG(ERROR) << "setgid(" << uid << ") failed in installd during dexopt";
-        exit(DexoptReturnCodes::kSetGid);
-    }
-    if (setuid(uid) != 0) {
-        PLOG(ERROR) << "setuid(" << uid << ") failed in installd during dexopt";
-        exit(DexoptReturnCodes::kSetUid);
-    }
-    // drop capabilities
-    struct __user_cap_header_struct capheader;
-    struct __user_cap_data_struct capdata[2];
-    memset(&capheader, 0, sizeof(capheader));
-    memset(&capdata, 0, sizeof(capdata));
-    capheader.version = _LINUX_CAPABILITY_VERSION_3;
-    if (capset(&capheader, &capdata[0]) < 0) {
-        PLOG(ERROR) << "capset failed";
-        exit(DexoptReturnCodes::kCapSet);
-    }
-}
-
-bool remove_file_at_fd(int fd, /*out*/ std::string* path) {
-    char path_buffer[PATH_MAX + 1];
-    std::string proc_path = android::base::StringPrintf("/proc/self/fd/%d", fd);
-    ssize_t len = readlink(proc_path.c_str(), path_buffer, PATH_MAX);
-    if (len < 0) {
-        PLOG(WARNING) << "Could not remove file at fd " << fd << ": Failed to get file path";
-        return false;
-    }
-    path_buffer[len] = '\0';
-    if (path != nullptr) {
-        *path = path_buffer;
-    }
-    if (unlink(path_buffer) != 0) {
-        if (errno == ENOENT) {
-            return true;
-        }
-        PLOG(WARNING) << "Could not remove file at path " << path_buffer;
-        return false;
-    }
-    return true;
 }
 
 bool is_path_normalized(std::string_view path) {

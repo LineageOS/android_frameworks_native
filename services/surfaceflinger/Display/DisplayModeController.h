@@ -28,6 +28,7 @@
 #include <ui/DisplayId.h>
 #include <ui/DisplayMap.h>
 
+#include "Display/DebugDisplayModeConstraints.h"
 #include "Display/DisplayModeRequest.h"
 #include "Display/DisplaySnapshotRef.h"
 #include "DisplayHardware/DisplayMode.h"
@@ -43,6 +44,8 @@ namespace android::display {
 
 // Selects the DisplayMode of each physical display, in accordance with DisplayManager policy and
 // certain heuristic signals.
+class DebugModeConstraintVerifier;
+
 class DisplayModeController {
 public:
     using ActiveModeListener = ftl::Function<void(PhysicalDisplayId, Fps vsyncRate, Fps renderFps)>;
@@ -90,6 +93,10 @@ public:
     // a given synchronization token.
     std::vector<PhysicalDisplayId> getDisplayIdForRequest(sp<IBinder>) const EXCLUDES(mDisplayLock);
 
+    // Indicates whether a pending desiredMode request matches the expected resolution.
+    bool desiredModeMatches(PhysicalDisplayId displayId, ui::Size expectedResolution)
+            EXCLUDES(mDisplayLock);
+
     // Consumes the display's desired mode if one exists. If it does not match the active resolution
     // (i.e. the DisplayModeRequest is a resolution switch), then it must match `expectedResolution`
     // for it to be consumed.
@@ -97,7 +104,6 @@ public:
                                                    bool shouldSyncResolutionSwitch = true)
             EXCLUDES(mDisplayLock);
 
-    // TODO: Remove once `modeset_state_machine` flag is cleaned up.
     void clearDesiredMode(PhysicalDisplayId) EXCLUDES(mDisplayLock);
     // TODO: Remove once `synced_resolution_switch` flag is cleaned up.
     void clearPendingMode(PhysicalDisplayId) REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
@@ -107,7 +113,14 @@ public:
     bool isModeSetPending(PhysicalDisplayId) const REQUIRES(kMainThreadContext)
             EXCLUDES(mDisplayLock);
 
-    scheduler::FrameRateMode getActiveMode(PhysicalDisplayId) const EXCLUDES(mDisplayLock);
+    // Sets the debug mode constraints to reject specific display modes.
+    // This is used for testing purposes to simulate display constraints.
+    // Passing std::nullopt clears constraints.
+    void setDebugModeConstraints(
+            std::optional<std::vector<DebugDisplayModeConstraint>> constraints);
+
+    ftl::Optional<scheduler::FrameRateMode> getActiveMode(PhysicalDisplayId) const
+            EXCLUDES(mDisplayLock);
 
     ModeChangeResult initiateModeChange(PhysicalDisplayId, DisplayModeRequest&&,
                                         const hal::VsyncPeriodChangeConstraints&,
@@ -116,10 +129,6 @@ public:
 
     ModeChangeResult initiateModeChange(
             ui::PhysicalDisplayMap<PhysicalDisplayId, DisplayModeRequest>&&)
-            REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
-
-    // TODO: Remove once `modeset_state_machine` flag is cleaned up.
-    void finalizeModeChange(PhysicalDisplayId, DisplayModeId, Fps vsyncRate, Fps renderFps)
             REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
 
     struct NoModeChange {
@@ -156,6 +165,8 @@ public:
 
     void setSecure(PhysicalDisplayId displayId, bool secure) REQUIRES(kMainThreadContext)
             EXCLUDES(mDisplayLock);
+
+    bool supportsHdcp() const;
 
     void startHdcpNegotiation(PhysicalDisplayId displayId) REQUIRES(kMainThreadContext);
 
@@ -194,9 +205,6 @@ private:
 
         DisplayModeRequestOpt pendingModeOpt GUARDED_BY(kMainThreadContext);
 
-        // TODO: Remove once `modeset_state_machine` flag is cleaned up.
-        bool isModeSetPending GUARDED_BY(kMainThreadContext) = false;
-
         bool isKernelIdleTimerEnabled GUARDED_BY(kMainThreadContext) = false;
 
         HdcpState hdcpState = HdcpState::Desired;
@@ -218,6 +226,9 @@ private:
 
     mutable std::mutex mDisplayLock;
     ui::PhysicalDisplayMap<PhysicalDisplayId, DisplayPtr> mDisplays GUARDED_BY(mDisplayLock);
+
+    std::shared_ptr<DebugModeConstraintVerifier> mDebugModeConstraintVerifier
+            GUARDED_BY(mDisplayLock);
 };
 
 } // namespace android::display

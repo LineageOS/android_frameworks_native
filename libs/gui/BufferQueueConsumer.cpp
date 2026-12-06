@@ -284,6 +284,8 @@ status_t BufferQueueConsumer::acquireBuffer(BufferItem* outBuffer,
             *outBuffer = *front;
         }
 
+        outBuffer->mCountOfDroppedBuffers = numDroppedBuffers;
+
         ATRACE_BUFFER_INDEX(slot);
 
         BQ_LOGV("acquireBuffer: acquiring { slot=%d/%" PRIu64 " buffer=%p }",
@@ -459,11 +461,9 @@ status_t BufferQueueConsumer::attachBuffer(int* outSlot,
             return NO_MEMORY;
         }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_CONSUMER_ATTACH_CALLBACK)
         if (mCore->mBufferAttachedCbEnabled) {
             listener = mCore->mConnectedProducerListener;
         }
-#endif
 
         mCore->mActiveBuffers.insert(found);
         *outSlot = found;
@@ -496,11 +496,9 @@ status_t BufferQueueConsumer::attachBuffer(int* outSlot,
         VALIDATE_CONSISTENCY();
     }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_CONSUMER_ATTACH_CALLBACK)
     if (listener != nullptr) {
         listener->onBufferAttached();
     }
-#endif
 
     return NO_ERROR;
 }
@@ -753,12 +751,23 @@ status_t BufferQueueConsumer::allowUnlimitedSlots(bool allowUnlimitedSlots) {
 status_t BufferQueueConsumer::setMaxBufferCount(int bufferCount) {
     ATRACE_CALL();
 
-    if (bufferCount < 1 || bufferCount > BufferQueueDefs::NUM_BUFFER_SLOTS) {
+    if (bufferCount < 1) {
         BQ_LOGE("setMaxBufferCount: invalid count %d", bufferCount);
         return BAD_VALUE;
     }
-
     std::lock_guard<std::mutex> lock(mCore->mMutex);
+    BQ_LOGV("%s: from %d to %d", __func__, mCore->mMaxBufferCount, bufferCount);
+
+    if (bufferCount > BufferQueueDefs::NUM_BUFFER_SLOTS && !mCore->mAllowExtendedSlotCount) {
+        BQ_LOGE("setMaxBufferCount: invalid count %d for legacy array", bufferCount);
+        return BAD_VALUE;
+    }
+
+    // Arbitrary soft-limit for "unlimited" to circumvent malicious/errant OOMs
+    if (bufferCount > BufferQueueDefs::MAX_EXTENDED_BUFFER_SLOTS) {
+        BQ_LOGE("setMaxBufferCount: invalid count %d to prevent OOM", bufferCount);
+        return BAD_VALUE;
+    }
 
     if (mCore->mConnectedApi != BufferQueueCore::NO_CONNECTED_API) {
         BQ_LOGE("setMaxBufferCount: producer is already connected");
@@ -771,6 +780,7 @@ status_t BufferQueueConsumer::setMaxBufferCount(int bufferCount) {
                 mCore->mMaxAcquiredBufferCount);
         return BAD_VALUE;
     }
+    mCore->increaseSlotCountLocked(bufferCount);
 
     int delta = mCore->getMaxBufferCountLocked(mCore->mAsyncMode,
             mCore->mDequeueBufferCannotBlock, bufferCount) -
@@ -941,6 +951,7 @@ status_t BufferQueueConsumer::getOccupancyHistory(bool forceFlush,
 status_t BufferQueueConsumer::discardFreeBuffers() {
     sp<IProducerListener> listener;
     std::vector<int32_t> freeBuffers;
+    std::vector<uint64_t> freeBufferIds;
 
     { // Mutex scope
         std::lock_guard<std::mutex> lock(mCore->mMutex);
@@ -950,6 +961,12 @@ status_t BufferQueueConsumer::discardFreeBuffers() {
         }
 
         for (int s : mCore->mFreeBuffers) {
+            if (mSlots[s].mGraphicBuffer != nullptr) {
+                freeBufferIds.push_back(mSlots[s].mGraphicBuffer->getId());
+            } else {
+                BQ_LOGW("discardFreeBuffers: slot %d has no graphic buffer.", s);
+            }
+
             mCore->mFreeSlots.insert(s);
             mCore->clearBufferSlotLocked(s);
         }
@@ -960,7 +977,7 @@ status_t BufferQueueConsumer::discardFreeBuffers() {
 
     // Call the listener outside the lock with the copied data
     if (listener != nullptr) {
-        listener->onBuffersDiscarded(freeBuffers);
+        listener->onBuffersDiscarded(freeBuffers, freeBufferIds);
     }
 
     return NO_ERROR;

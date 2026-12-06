@@ -511,26 +511,24 @@ void DisplayDevice::animateHdrSdrRatioOverlay() {
     mHdrSdrRatioOverlay->animate();
 }
 
-void DisplayDevice::adjustRefreshRate(Fps pacesetterDisplayRefreshRate) {
+Fps DisplayDevice::adjustRefreshRate(Fps pacesetterDisplayRefreshRate) const {
     using fps_approx_ops::operator<=;
     if (mRequestedRefreshRate <= 0_Hz) {
-        return;
+        return 0_Hz;
     }
 
     using fps_approx_ops::operator>;
     if (mRequestedRefreshRate > pacesetterDisplayRefreshRate) {
-        mAdjustedRefreshRate = pacesetterDisplayRefreshRate;
-        return;
+        return pacesetterDisplayRefreshRate;
     }
 
     unsigned divisor = static_cast<unsigned>(
             std::floor(pacesetterDisplayRefreshRate.getValue() / mRequestedRefreshRate.getValue()));
     if (divisor == 0) {
-        mAdjustedRefreshRate = 0_Hz;
-        return;
+        return 0_Hz;
     }
 
-    mAdjustedRefreshRate = pacesetterDisplayRefreshRate / divisor;
+    return pacesetterDisplayRefreshRate / divisor;
 }
 
 DisplayDeviceState DisplayDeviceState::createPhysical(PhysicalDisplayId id,

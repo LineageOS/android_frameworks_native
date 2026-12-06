@@ -19,8 +19,6 @@
 #include <functional>
 #include <optional>
 
-#include <ftl/details/type_traits.h>
-
 namespace android::ftl {
 
 template <typename>
@@ -47,7 +45,7 @@ using transform_result_t = typename transform_result<F, T>::type;
 
 template <typename F, typename T>
 struct and_then_result {
-  using type = remove_cvref_t<std::invoke_result_t<F, T>>;
+  using type = std::remove_cvref_t<std::invoke_result_t<F, T>>;
   static_assert(is_optional<type>{}, "and_then function must return an optional");
 };
 
@@ -56,7 +54,7 @@ using and_then_result_t = typename and_then_result<F, T>::type;
 
 template <typename F, typename T>
 struct or_else_result {
-  using type = remove_cvref_t<std::invoke_result_t<F>>;
+  using type = std::remove_cvref_t<std::invoke_result_t<F>>;
   static_assert(std::is_same_v<type, std::optional<T>> || std::is_same_v<type, Optional<T>>,
                 "or_else function must return an optional T");
 };

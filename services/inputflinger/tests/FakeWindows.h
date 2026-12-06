@@ -27,6 +27,17 @@
 
 namespace android {
 
+inline gui::WindowInfosUpdate createWindowInfosUpdate(
+        std::vector<gui::WindowInfo> windowInfos, std::vector<gui::DisplayInfo> displayInfos = {},
+        int64_t vsyncId = 0, int64_t timestamp = 0) {
+    gui::WindowInfosUpdate update;
+    update.windowInfos = std::move(windowInfos);
+    update.displayInfos = std::move(displayInfos);
+    update.vsyncId = vsyncId;
+    update.timestamp = timestamp;
+    return update;
+}
+
 /**
  * If we expect to receive the event, the timeout can be made very long. When the test are running
  * correctly, we will actually never wait until the end of the timeout because the wait will end
@@ -92,9 +103,12 @@ public:
 
     void consumeKeyEvent(const ::testing::Matcher<KeyEvent>& matcher);
 
-    void consumeFocusEvent(bool hasFocus, bool inTouchMode);
+    void consumeFocusEvent(bool hasFocus,
+                           std::optional<android::os::FocusDirection> direction = std::nullopt);
     void consumeCaptureEvent(bool hasCapture);
+
     void consumeDragEvent(bool isExiting, float x, float y);
+    void consumeDragEvent(const ::testing::Matcher<DragEvent>& matcher);
     void consumeTouchModeEvent(bool inTouchMode);
 
     void assertNoEvents(std::chrono::milliseconds timeout);
@@ -357,7 +371,14 @@ public:
     inline void consumeFocusEvent(bool hasFocus, bool inTouchMode = true) {
         ASSERT_NE(mInputReceiver, nullptr)
                 << "Cannot consume events from a window with no receiver";
-        mInputReceiver->consumeFocusEvent(hasFocus, inTouchMode);
+        mInputReceiver->consumeFocusEvent(hasFocus, std::nullopt);
+    }
+
+    inline void consumeFocusEventWithDirection(
+            bool hasFocus, std::optional<android::os::FocusDirection> direction) {
+        ASSERT_NE(mInputReceiver, nullptr)
+                << "Cannot consume events from a window with no receiver";
+        mInputReceiver->consumeFocusEvent(hasFocus, direction);
     }
 
     inline void consumeCaptureEvent(bool hasCapture) {
@@ -371,6 +392,11 @@ public:
 
     inline void consumeDragEvent(bool isExiting, float x, float y) {
         mInputReceiver->consumeDragEvent(isExiting, x, y);
+    }
+
+    inline void consumeDragEvent(const ::testing::Matcher<DragEvent>& matcher) {
+        ASSERT_NE(mInputReceiver, nullptr);
+        mInputReceiver->consumeDragEvent(matcher);
     }
 
     inline void consumeTouchModeEvent(bool inTouchMode) {

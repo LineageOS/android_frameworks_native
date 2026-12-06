@@ -29,7 +29,7 @@
 #include <thread>
 
 #if !defined(VENDORSERVICEMANAGER) && !defined(__ANDROID_RECOVERY__)
-#include "perfetto/public/protos/trace/android/android_track_event.pzc.h"
+#include "android/tracing/frameworks_native_track_event.pzc.h"
 #include "perfetto/public/te_category_macros.h"
 #include "perfetto/public/te_macros.h"
 #endif // !defined(VENDORSERVICEMANAGER) && !defined(__ANDROID_RECOVERY__)
@@ -59,10 +59,11 @@ PERFETTO_TE_CATEGORIES_DEFINE(PERFETTO_SM_CATEGORIES);
     PERFETTO_TE_SCOPED(servicemanager, PERFETTO_TE_SLICE_BEGIN(__func__) __VA_OPT__(, ) __VA_ARGS__)
 
 constexpr uint32_t kProtoServiceName =
-        perfetto_protos_AndroidTrackEvent_binder_service_name_field_number;
+        com_android_internal_AndroidFrameworksNativeTrackEvent_binder_service_name_field_number;
 constexpr uint32_t kProtoInterfaceName =
-        perfetto_protos_AndroidTrackEvent_binder_interface_name_field_number;
-constexpr uint32_t kProtoApexName = perfetto_protos_AndroidTrackEvent_apex_name_field_number;
+        com_android_internal_AndroidFrameworksNativeTrackEvent_binder_interface_name_field_number;
+constexpr uint32_t kProtoApexName =
+        com_android_internal_AndroidFrameworksNativeTrackEvent_apex_name_field_number;
 
 #endif // !(defined(VENDORSERVICEMANAGER) || defined(__ANDROID_RECOVERY__))
 
@@ -260,21 +261,10 @@ static std::vector<std::string> getVintfUpdatableNames(const std::string& apexNa
 
 static std::optional<std::string> getVintfAccessorName(const std::string& name) {
     AidlName aname;
+    // validate the format of the name before calling into libvintf to improve
+    // performance for common cases that we know aren't in the VINTF manifest
     if (!AidlName::fill(name, &aname, false)) return std::nullopt;
-
-    std::optional<std::string> accessor;
-    forEachManifest([&](const ManifestWithDescription& mwd) {
-        mwd.manifest->forEachInstance([&](const auto& manifestInstance) {
-            if (manifestInstance.format() != vintf::HalFormat::AIDL) return true;
-            if (manifestInstance.package() != aname.package) return true;
-            if (manifestInstance.interface() != aname.iface) return true;
-            if (manifestInstance.instance() != aname.instance) return true;
-            accessor = manifestInstance.accessor();
-            return false; // break (libvintf uses opposite convention)
-        });
-        return false; // continue
-    });
-    return accessor;
+    return vintf::VintfObject::GetAidlAccessorName(name);
 }
 
 static std::optional<ConnectionInfo> getVintfConnectionInfo(const std::string& name) {

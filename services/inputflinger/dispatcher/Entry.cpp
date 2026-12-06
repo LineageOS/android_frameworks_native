@@ -25,6 +25,7 @@
 #include <cutils/atomic.h>
 #include <ftl/enum.h>
 #include <input/Input.h>
+#include <input/PrintTools.h>
 #include <inttypes.h>
 
 using android::base::StringPrintf;
@@ -61,7 +62,7 @@ VerifiedMotionEvent verifiedMotionEventFromMotionEntry(const MotionEntry& entry,
 
 // --- EventEntry ---
 
-EventEntry::EventEntry(int32_t id, Type type, nsecs_t eventTime, uint32_t policyFlags)
+EventEntry::EventEntry(int32_t id, Type type, nsecs_t eventTime, ftl::Flags<PolicyFlag> policyFlags)
       : id(id),
         type(type),
         eventTime(eventTime),
@@ -72,24 +73,27 @@ EventEntry::EventEntry(int32_t id, Type type, nsecs_t eventTime, uint32_t policy
 // --- DeviceResetEntry ---
 
 DeviceResetEntry::DeviceResetEntry(int32_t id, nsecs_t eventTime, DeviceId deviceId)
-      : EventEntry(id, Type::DEVICE_RESET, eventTime, 0), deviceId(deviceId) {}
+      : EventEntry(id, Type::DEVICE_RESET, eventTime, {}), deviceId(deviceId) {}
 
 std::string DeviceResetEntry::getDescription() const {
-    return StringPrintf("DeviceResetEvent(deviceId=%d), policyFlags=0x%08x", deviceId, policyFlags);
+    return StringPrintf("DeviceResetEvent(deviceId=%d), policyFlags=%s", deviceId,
+                        policyFlags.string().c_str());
 }
 
 // --- FocusEntry ---
 
 // Focus notifications always go to apps, so set the flag POLICY_FLAG_PASS_TO_USER for all entries
 FocusEntry::FocusEntry(int32_t id, nsecs_t eventTime, sp<IBinder> connectionToken, bool hasFocus,
-                       const std::string& reason)
-      : EventEntry(id, Type::FOCUS, eventTime, POLICY_FLAG_PASS_TO_USER),
+                       const std::string& reason, android::os::FocusDirection direction)
+      : EventEntry(id, Type::FOCUS, eventTime, PolicyFlag::PASS_TO_USER),
         connectionToken(connectionToken),
         hasFocus(hasFocus),
-        reason(reason) {}
+        reason(reason),
+        direction(direction) {}
 
 std::string FocusEntry::getDescription() const {
-    return StringPrintf("FocusEvent(hasFocus=%s)", hasFocus ? "true" : "false");
+    return "FocusEvent(hasFocus=" + constToString(hasFocus) +
+            ", direction=" + android::os::toString(direction) + ")";
 }
 
 // --- PointerCaptureChangedEntry ---
@@ -98,24 +102,25 @@ std::string FocusEntry::getDescription() const {
 // for all entries.
 PointerCaptureChangedEntry::PointerCaptureChangedEntry(int32_t id, nsecs_t eventTime,
                                                        const PointerCaptureRequest& request)
-      : EventEntry(id, Type::POINTER_CAPTURE_CHANGED, eventTime, POLICY_FLAG_PASS_TO_USER),
+      : EventEntry(id, Type::POINTER_CAPTURE_CHANGED, eventTime, PolicyFlag::PASS_TO_USER),
         pointerCaptureRequest(request) {}
 
 std::string PointerCaptureChangedEntry::getDescription() const {
-    return StringPrintf("PointerCaptureChangedEvent(mode=%s)",
-                        ftl::enum_string(pointerCaptureRequest.mode).c_str());
+    return "PointerCaptureChangedEvent(mode=" + ftl::enum_string(pointerCaptureRequest.mode) + ")";
 }
 
 // --- DragEntry ---
 
 // Drag notifications always go to apps, so set the flag POLICY_FLAG_PASS_TO_USER for all entries
 DragEntry::DragEntry(int32_t id, nsecs_t eventTime, sp<IBinder> connectionToken, bool isExiting,
-                     float x, float y)
-      : EventEntry(id, Type::DRAG, eventTime, POLICY_FLAG_PASS_TO_USER),
+                     float x, float y, uint32_t source, int32_t metaState)
+      : EventEntry(id, Type::DRAG, eventTime, PolicyFlag::PASS_TO_USER),
         connectionToken(connectionToken),
         isExiting(isExiting),
         x(x),
-        y(y) {}
+        y(y),
+        source(source),
+        metaState(metaState) {}
 
 std::string DragEntry::getDescription() const {
     return StringPrintf("DragEntry(isExiting=%s, x=%f, y=%f)", isExiting ? "true" : "false", x, y);
@@ -125,8 +130,9 @@ std::string DragEntry::getDescription() const {
 
 KeyEntry::KeyEntry(int32_t id, std::shared_ptr<InjectionState> injectionState, nsecs_t eventTime,
                    DeviceId deviceId, uint32_t source, ui::LogicalDisplayId displayId,
-                   uint32_t policyFlags, int32_t action, int32_t flags, int32_t keyCode,
-                   int32_t scanCode, int32_t metaState, int32_t repeatCount, nsecs_t downTime)
+                   ftl::Flags<PolicyFlag> policyFlags, int32_t action, int32_t flags,
+                   int32_t keyCode, int32_t scanCode, int32_t metaState, int32_t repeatCount,
+                   nsecs_t downTime)
       : EventEntry(id, Type::KEY, eventTime, policyFlags),
         deviceId(deviceId),
         source(source),
@@ -151,11 +157,11 @@ std::string KeyEntry::getDescription() const {
     return StringPrintf("KeyEvent(deviceId=%d, eventTime=%" PRIu64 "ns, source=%s, displayId=%s, "
                         "action=%s, "
                         "flags=0x%08x, keyCode=%s(%d), scanCode=%d, metaState=0x%08x, "
-                        "repeatCount=%d), policyFlags=0x%08x",
+                        "repeatCount=%d), policyFlags=%s",
                         deviceId, eventTime, inputEventSourceToString(source).c_str(),
                         displayId.toString().c_str(), KeyEvent::actionToString(action), flags,
                         KeyEvent::getLabelOrCode(keyCode).c_str(), keyCode, scanCode, metaState,
-                        repeatCount, policyFlags);
+                        repeatCount, policyFlags.string().c_str());
 }
 
 std::ostream& operator<<(std::ostream& out, const KeyEntry& keyEntry) {
@@ -167,23 +173,24 @@ std::ostream& operator<<(std::ostream& out, const KeyEntry& keyEntry) {
 
 TouchModeEntry::TouchModeEntry(int32_t id, nsecs_t eventTime, bool inTouchMode,
                                ui::LogicalDisplayId displayId)
-      : EventEntry(id, Type::TOUCH_MODE_CHANGED, eventTime, POLICY_FLAG_PASS_TO_USER),
+      : EventEntry(id, Type::TOUCH_MODE_CHANGED, eventTime, PolicyFlag::PASS_TO_USER),
         inTouchMode(inTouchMode),
         displayId(displayId) {}
 
 std::string TouchModeEntry::getDescription() const {
-    return StringPrintf("TouchModeEvent(inTouchMode=%s)", inTouchMode ? "true" : "false");
+    return "TouchModeEvent(inTouchMode=" + constToString(inTouchMode) + ")";
 }
 
 // --- MotionEntry ---
 
 MotionEntry::MotionEntry(int32_t id, std::shared_ptr<InjectionState> injectionState,
                          nsecs_t eventTime, DeviceId deviceId, uint32_t source,
-                         ui::LogicalDisplayId displayId, uint32_t policyFlags, int32_t action,
-                         int32_t actionButton, ftl::Flags<MotionFlag> flags, int32_t metaState,
-                         int32_t buttonState, MotionClassification classification, float xPrecision,
-                         float yPrecision, float xCursorPosition, float yCursorPosition,
-                         nsecs_t downTime, const std::vector<PointerProperties>& pointerProperties,
+                         ui::LogicalDisplayId displayId, ftl::Flags<PolicyFlag> policyFlags,
+                         int32_t action, int32_t actionButton, ftl::Flags<MotionFlag> flags,
+                         int32_t metaState, int32_t buttonState,
+                         MotionClassification classification, float xPrecision, float yPrecision,
+                         float xCursorPosition, float yCursorPosition, nsecs_t downTime,
+                         const std::vector<PointerProperties>& pointerProperties,
                          const std::vector<PointerCoords>& pointerCoords)
       : EventEntry(id, Type::MOTION, eventTime, policyFlags),
         deviceId(deviceId),
@@ -228,7 +235,7 @@ std::string MotionEntry::getDescription() const {
         msg += StringPrintf("%d: (%.1f, %.1f)", pointerProperties[i].id, pointerCoords[i].getX(),
                             pointerCoords[i].getY());
     }
-    msg += StringPrintf("]), policyFlags=0x%08x", policyFlags);
+    msg += "]), policyFlags=" + policyFlags.string();
     return msg;
 }
 
@@ -240,7 +247,7 @@ std::ostream& operator<<(std::ostream& out, const MotionEntry& motionEntry) {
 // --- SensorEntry ---
 
 SensorEntry::SensorEntry(int32_t id, nsecs_t eventTime, DeviceId deviceId, uint32_t source,
-                         uint32_t policyFlags, nsecs_t hwTimestamp,
+                         ftl::Flags<PolicyFlag> policyFlags, nsecs_t hwTimestamp,
                          InputDeviceSensorType sensorType, InputDeviceSensorAccuracy accuracy,
                          bool accuracyChanged, std::vector<float> values)
       : EventEntry(id, Type::SENSOR, eventTime, policyFlags),
@@ -268,7 +275,7 @@ std::string SensorEntry::getDescription() const {
             msg += StringPrintf("(%.3f)", values[i]);
         }
     }
-    msg += StringPrintf(", policyFlags=0x%08x", policyFlags);
+    msg += ", policyFlags=" + policyFlags.string();
     return msg;
 }
 

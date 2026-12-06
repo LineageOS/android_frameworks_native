@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <math.h>
 #include <stdio.h>
 
 #include <utils/Log.h>
@@ -465,13 +466,17 @@ void Fusion::predict(const vec3_t& w, float dT) {
     const mat33_t I33dT(dT);
     const mat33_t wx(crossMatrix(we, 0));
     const mat33_t wx2(wx*wx);
-    const float lwedT = length(we)*dT;
+    const float lwe = length(we);
+    const float lwedT = lwe*dT;
     const float hlwedT = 0.5f*lwedT;
-    const float ilwe = 1.f/length(we);
-    const float k0 = (1-cosf(lwedT))*(ilwe*ilwe);
-    const float k1 = sinf(lwedT);
-    const float k2 = cosf(hlwedT);
-    const vec3_t psi(sinf(hlwedT)*ilwe*we);
+    const float ilwe = 1.f/lwe;
+    float s, c;
+    sincosf(hlwedT, &s, &c);
+    const float s_ilwe = s*ilwe;
+    const float k0 = 2.f*(s_ilwe*s_ilwe);
+    const float k1 = 2.f*s*c;
+    const float k2 = c;
+    const vec3_t psi(s_ilwe*we);
     const mat33_t O33(crossMatrix(-psi, k2));
     mat44_t O;
     O[0].xyz = O33[0];  O[0].w = -psi.x;

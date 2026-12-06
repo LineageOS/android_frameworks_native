@@ -133,13 +133,8 @@ std::shared_ptr<gui::DisplayLuts> createLutsFromAgtm(
     if (outputState.sdrWhitePointNits > 0) {
         targetHdrSdrRatio = outputState.displayBrightnessNits / outputState.sdrWhitePointNits;
     }
-    float scaleFactor = 1.0f;
-    int32_t transfer = dataspace & HAL_DATASPACE_TRANSFER_MASK;
-    if (transfer == HAL_DATASPACE_TRANSFER_ST2084) {
-        scaleFactor = 10000.0f / 203.0f;
-    } else if (transfer == HAL_DATASPACE_TRANSFER_HLG) {
-        scaleFactor = 1000.0f / 203.0f;
-    }
+    const float scaleFactor = 1.0f / getSdrRelativeScaleFactor(dataspace);
+    const int32_t transfer = dataspace & HAL_DATASPACE_TRANSFER_MASK;
 
     auto metadata = skhdr::Metadata::MakeEmpty();
     metadata.setAdaptiveGlobalToneMap(agtm);
@@ -167,7 +162,7 @@ std::shared_ptr<gui::DisplayLuts> createLutsFromAgtm(
                 for (int32_t y = 0; y < size; y++) {
                     float g = (static_cast<float>(y) / (size - 1)) * scaleFactor;
                     for (int32_t z = 0; z < size; z++) {
-                        float b = (static_cast<float>(x) / (size - 1)) * scaleFactor;
+                        float b = (static_cast<float>(z) / (size - 1)) * scaleFactor;
                         linearPixels[pixelIndex * 4] = r;
                         linearPixels[pixelIndex * 4 + 1] = g;
                         linearPixels[pixelIndex * 4 + 2] = b;
@@ -282,7 +277,7 @@ Rect OutputLayer::calculateInitialCrop() const {
             : reduce(layerState.geomLayerBounds, layerState.transparentRegionHint);
 
     const Rect& viewport = getOutput().getState().layerStackSpace.getContent();
-    const ui::Transform& layerTransform = layerState.geomLayerTransform;
+    const ui::Transform& layerTransform = layerState.geomLayerTransform.get();
     const ui::Transform& inverseLayerTransform = layerState.geomInverseLayerTransform;
     // Transform to screen space.
     activeCropFloat = layerTransform.transform(activeCropFloat);
@@ -386,7 +381,7 @@ Rect OutputLayer::calculateOutputDisplayFrame() const {
     // Convert from layer space to layerStackSpace
     // apply the layer's transform, followed by the display's global transform
     // here we're guaranteed that the layer's transform preserves rects
-    const ui::Transform& layerTransform = layerState.geomLayerTransform;
+    const ui::Transform& layerTransform = layerState.geomLayerTransform.get();
     Region activeTransparentRegion = (FlagManager::getInstance().disable_transparent_region_hint())
             ? layerTransform.transform(Region())
             : layerTransform.transform(layerState.transparentRegionHint);
@@ -447,7 +442,7 @@ uint32_t OutputLayer::calculateOutputRelativeBufferTransform(
      * 3) layer orientation (screen orientation)
      * (NOTE: the matrices are multiplied in reverse order)
      */
-    const ui::Transform& layerTransform = layerState.geomLayerTransform;
+    const ui::Transform& layerTransform = layerState.geomLayerTransform.get();
     const ui::Transform displayTransform{outputState.transform};
     const ui::Transform bufferTransform{layerState.geomBufferTransform};
     ui::Transform transform(displayTransform * layerTransform * bufferTransform);
@@ -575,8 +570,12 @@ void OutputLayer::updateCompositionState(
     // prefer querying this from gralloc instead to catch 2094-10 metadata
     const bool hasHdrMetadata = layerFEState->hdrMetadata.validTypes != 0;
 
+    ftl::Flags<HdrMetadataOptions> hdrOptions;
+    if (hasHdrMetadata) hdrOptions |= HdrMetadataOptions::HasHdrMetadata;
+    if (layerFEState->agtm.has_value()) hdrOptions |= HdrMetadataOptions::HasSmpte2094_50;
+
     auto hdrRenderType = getHdrRenderType(outputState.dataspace, pixelFormat,
-                                          layerFEState->desiredHdrSdrRatio, hasHdrMetadata);
+                                          layerFEState->desiredHdrSdrRatio, hdrOptions);
 
     // Determine the output dependent dataspace for this layer. If it is
     // colorspace agnostic, it just uses the dataspace chosen for the output to
@@ -585,7 +584,7 @@ void OutputLayer::updateCompositionState(
     // luminance shift. TODO(b/292162273): we should check if that's true though.
     state.dataspace = layerFEState->isColorspaceAgnostic && hdrRenderType == HdrRenderType::SDR
             ? outputState.dataspace
-            : layerFEState->dataspace;
+            : layerFEState->dataspace.get();
 
     // Override the dataspace transfer from 170M to sRGB if the device configuration requests this.
     // We do this here instead of in buffer info so that dumpsys can still report layers that are
@@ -600,7 +599,7 @@ void OutputLayer::updateCompositionState(
 
     // re-get HdrRenderType after the dataspace gets changed.
     hdrRenderType = getHdrRenderType(state.dataspace, pixelFormat, layerFEState->desiredHdrSdrRatio,
-                                     hasHdrMetadata);
+                                     hdrOptions);
 
     // For hdr content, treat the white point as the display brightness - HDR content should not be
     // boosted or dimmed.
@@ -614,8 +613,13 @@ void OutputLayer::updateCompositionState(
                 getOutput().getState().sdrWhitePointNits;
         float idealizedMaxHeadroom = deviceHeadroom;
 
-        idealizedMaxHeadroom =
-                std::min(idealizedMaxHeadroom, getIdealizedMaxHeadroom(state.dataspace));
+        float agtmMaxHeadroom = -1.f;
+        if (layerFEState->agtm) {
+            agtmMaxHeadroom = renderengine::getMaxHeadroom(layerFEState->agtm);
+        }
+
+        idealizedMaxHeadroom = std::min(idealizedMaxHeadroom,
+                                        getIdealizedMaxHeadroom(state.dataspace, agtmMaxHeadroom));
 
         state.dimmingRatio = std::min(idealizedMaxHeadroom / deviceHeadroom, 1.0f);
         state.whitePointNits = getOutput().getState().displayBrightnessNits * state.dimmingRatio;
@@ -930,7 +934,7 @@ void OutputLayer::writeOutputDependentPerFrameStateToHWC(HWC2::Layer* hwcLayer) 
 void OutputLayer::writeOutputIndependentPerFrameStateToHWC(
         HWC2::Layer* hwcLayer, const LayerFECompositionState& outputIndependentState,
         Composition compositionType, bool skipLayer) {
-    switch (auto error = hwcLayer->setColorTransform(outputIndependentState.colorTransform)) {
+    switch (auto error = hwcLayer->setColorTransform(outputIndependentState.colorTransform.get())) {
         case hal::Error::NONE:
             break;
         case hal::Error::UNSUPPORTED:
@@ -944,12 +948,12 @@ void OutputLayer::writeOutputIndependentPerFrameStateToHWC(
     const Region& surfaceDamage = getState().overrideInfo.buffer
             ? getState().overrideInfo.damageRegion
             : (getState().hwc->stateOverridden ? Region::INVALID_REGION
-                                               : outputIndependentState.surfaceDamage);
+                                               : outputIndependentState.surfaceDamage.get());
 
     if (auto error = hwcLayer->setSurfaceDamage(surfaceDamage); error != hal::Error::NONE) {
         ALOGE("[%s] Failed to set surface damage: %s (%d)", getLayerFE().getDebugName(),
               to_string(error).c_str(), static_cast<int32_t>(error));
-        outputIndependentState.surfaceDamage.dump(LOG_TAG);
+        outputIndependentState.surfaceDamage.get().dump(LOG_TAG);
     }
 
     // Content-specific per-frame state
@@ -975,10 +979,9 @@ void OutputLayer::writeOutputIndependentPerFrameStateToHWC(
 
 void OutputLayer::writeSolidColorStateToHWC(HWC2::Layer* hwcLayer,
                                             const LayerFECompositionState& outputIndependentState) {
-    aidl::android::hardware::graphics::composer3::Color color = {outputIndependentState.color.r,
-                                                                 outputIndependentState.color.g,
-                                                                 outputIndependentState.color.b,
-                                                                 1.0f};
+    aidl::android::hardware::graphics::composer3::Color color =
+            {outputIndependentState.color.get().r, outputIndependentState.color.get().g,
+             outputIndependentState.color.get().b, 1.0f};
 
     if (auto error = hwcLayer->setColor(color); error != hal::Error::NONE) {
         ALOGE("[%s] Failed to set color: %s (%d)", getLayerFE().getDebugName(),

@@ -148,7 +148,8 @@ public:
 struct IEventThreadCallback {
     virtual ~IEventThreadCallback() = default;
 
-    virtual bool throttleVsync(TimePoint, uid_t) = 0;
+    virtual bool throttleVsync(TimePoint, uid_t,
+                               const std::shared_ptr<scheduler::VsyncSchedule>& = nullptr) = 0;
     virtual Period getVsyncPeriod(uid_t) = 0;
 
     enum class ResyncCaller {

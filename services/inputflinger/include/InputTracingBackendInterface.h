@@ -22,7 +22,10 @@
 #include <ui/Transform.h>
 
 #include <array>
-#include <set>
+#include <flat_set>
+#include <functional>
+#include <map>
+#include <memory>
 #include <variant>
 #include <vector>
 
@@ -52,7 +55,7 @@ enum class EventType {
 struct TracedKeyEvent {
     int32_t id;
     nsecs_t eventTime;
-    uint32_t policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags;
     DeviceId deviceId;
     uint32_t source;
     ui::LogicalDisplayId displayId = ui::LogicalDisplayId::INVALID;
@@ -72,7 +75,7 @@ struct TracedKeyEvent {
 struct TracedMotionEvent {
     int32_t id;
     nsecs_t eventTime;
-    uint32_t policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags;
     DeviceId deviceId;
     uint32_t source;
     ui::LogicalDisplayId displayId = ui::LogicalDisplayId::INVALID;
@@ -100,7 +103,7 @@ struct TracedEventMetadata {
     // True if the event is targeting at least one secure window.
     bool isSecure;
     // The list of possible UIDs that this event could be targeting.
-    std::set<gui::Uid> targets;
+    std::flat_set<gui::Uid> targets;
     // True if the there was an active input method connection while this event was processed.
     bool isImeConnectionActive;
     // The timestamp for when the dispatching decisions were made for the event by the system.
@@ -165,6 +168,37 @@ public:
     /** Trace an evdev device being removed from the system. */
     virtual void traceEvdevDeviceRemoval(RawDeviceId deviceId,
                                          const TracedEventMetadata& metadata) = 0;
+
+    /** Trace a snapshot of all evdev devices currently connected. */
+    virtual void traceEvdevDevicesSnapshot(
+            std::unique_ptr<const std::vector<TracedEvdevDevice>> devices,
+            const TracedEventMetadata& metadata) = 0;
+
+    /** Callback type for when the backend's incremental state is cleared. */
+    using IncrementalStateClearedCallback = std::function<void()>;
+
+    /**
+     * Register a callback to be called whenever the backend's incremental state is cleared.
+     *
+     * When this happens, any data that's needed to correctly interpret subsequent traced events
+     * (such as descriptions of evdev devices, which are important context for raw events) should be
+     * retraced.
+     *
+     * The callbacks are run on a Perfetto background thread while holding an internal lock in the
+     * backend. To avoid deadlocks:
+     * - The callback must not call registerIncrementalStateClearedCallback or
+     *   deregisterIncrementalStateClearedCallback.
+     * - The callback must not acquire any locks that are held by callers of
+     *   deregisterIncrementalStateClearedCallback.
+     *
+     * @param owner A pointer to the object owning the callback, used to identify it for
+     * deregistration.
+     */
+    virtual void registerIncrementalStateClearedCallback(
+            void* owner, IncrementalStateClearedCallback callback) = 0;
+
+    /** Deregister a previously registered callback. */
+    virtual void deregisterIncrementalStateClearedCallback(void* owner) = 0;
 };
 
 } // namespace android::input_trace

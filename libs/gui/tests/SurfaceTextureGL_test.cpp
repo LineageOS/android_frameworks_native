@@ -17,7 +17,9 @@
 #define LOG_TAG "SurfaceTextureGL_test"
 //#define LOG_NDEBUG 0
 
+#include <android-base/stringprintf.h>
 #include <gmock/gmock.h>
+#include <chrono>
 
 #include "SurfaceTextureGL.h"
 
@@ -61,6 +63,8 @@ TEST_F(SurfaceTextureGLTest, TexturingFromCpuFilledYV12BufferNpot) {
 
     glViewport(0, 0, texWidth, texHeight);
     drawTexture();
+
+    dumpPixels("SurfaceTextureGLTest_TexturingFromCpuFilledYV12BufferNpot", texWidth, texHeight);
 
     EXPECT_TRUE(checkPixel( 0,  0, 255, 127, 255, 255, 3));
     EXPECT_TRUE(checkPixel(63,  0,   0, 133,   0, 255, 3));
@@ -111,6 +115,8 @@ TEST_F(SurfaceTextureGLTest, TexturingFromCpuFilledYV12BufferPow2) {
 
     glViewport(0, 0, texWidth, texHeight);
     drawTexture();
+
+    dumpPixels("SurfaceTextureGLTest_TexturingFromCpuFilledYV12BufferPow2", texWidth, texHeight);
 
     EXPECT_TRUE(checkPixel( 0,  0,   0, 133,   0, 255));
     EXPECT_TRUE(checkPixel(63,  0, 255, 127, 255, 255));
@@ -176,6 +182,9 @@ TEST_F(SurfaceTextureGLTest, TexturingFromCpuFilledYV12BufferWithCrop) {
 
         glViewport(0, 0, 64, 64);
         drawTexture();
+
+        dumpPixels("SurfaceTextureGLTest_TexturingFromCpuFilledYV12BufferWithCrop", texWidth,
+                   texHeight);
 
         EXPECT_TRUE(checkPixel( 0,  0,  82, 255,  35, 255));
         EXPECT_TRUE(checkPixel(63,  0,  82, 255,  35, 255));
@@ -362,6 +371,8 @@ TEST_F(SurfaceTextureGLTest, TexturingFromCpuFilledRGBABufferNpot) {
     glViewport(0, 0, texWidth, texHeight);
     drawTexture();
 
+    dumpPixels("SurfaceTextureGLTest_TexturingFromCpuFilledRGBABufferNpot", texWidth, texHeight);
+
     EXPECT_TRUE(checkPixel( 0,  0,  35,  35,  35,  35));
     EXPECT_TRUE(checkPixel(63,  0, 231, 231, 231, 231));
     EXPECT_TRUE(checkPixel(63, 65, 231, 231, 231, 231));
@@ -407,6 +418,8 @@ TEST_F(SurfaceTextureGLTest, TexturingFromCpuFilledRGBABufferPow2) {
 
     glViewport(0, 0, texWidth, texHeight);
     drawTexture();
+
+    dumpPixels("SurfaceTextureGLTest_TexturingFromCpuFilledRGBABufferPow2", texWidth, texHeight);
 
     EXPECT_TRUE(checkPixel( 0,  0, 231, 231, 231, 231));
     EXPECT_TRUE(checkPixel(63,  0,  35,  35,  35,  35));

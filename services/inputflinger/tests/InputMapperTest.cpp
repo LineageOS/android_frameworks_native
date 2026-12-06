@@ -18,6 +18,7 @@
 
 #include <android-base/result-gmock.h>
 #include <android-base/result.h>
+#include <com_android_input_flags.h>
 #include <gtest/gtest.h>
 #include <ui/Rotation.h>
 #include <utils/Timers.h>
@@ -26,6 +27,8 @@
 #include "NotifyArgs.h"
 
 namespace android {
+
+namespace input_flags = com::android::input::flags;
 
 using android::base::testing::Ok;
 using testing::_;
@@ -94,6 +97,8 @@ void InputMapperUnitTest::setSwitchState(int32_t state, std::set<int32_t> switch
     for (const auto& switchCode : switchCodes) {
         EXPECT_CALL(mMockEventHub, getSwitchState(EVENTHUB_ID, switchCode))
                 .WillRepeatedly(testing::Return(static_cast<int>(state)));
+        EXPECT_CALL(mMockInputReaderContext, getSwitchState(switchCode))
+                .WillRepeatedly(testing::Return(static_cast<int>(state)));
     }
 }
 
@@ -139,7 +144,9 @@ void VerifyingInputMapperUnitTest::reconfigureMapper(nsecs_t when,
 
 void VerifyingInputMapperUnitTest::resetMapper(nsecs_t when) {
     processArgs(mMapper->reset(when));
-    mVerifier.resetDevice(DEVICE_ID);
+    if (!input_flags::stop_sending_device_reset()) {
+        mVerifier.resetDevice(DEVICE_ID);
+    }
 }
 
 void VerifyingInputMapperUnitTest::processArgs(const std::list<NotifyArgs>& args) {
@@ -151,7 +158,9 @@ void VerifyingInputMapperUnitTest::processMotionArgs(const std::list<NotifyArgs>
     for (const NotifyArgs& notifyArg : args) {
         if (std::holds_alternative<NotifyDeviceResetArgs>(notifyArg)) {
             const NotifyDeviceResetArgs& arg = std::get<NotifyDeviceResetArgs>(notifyArg);
-            mVerifier.resetDevice(arg.deviceId);
+            if (!input_flags::stop_sending_device_reset()) {
+                mVerifier.resetDevice(arg.deviceId);
+            }
         } else if (std::holds_alternative<NotifyMotionArgs>(notifyArg)) {
             const NotifyMotionArgs& arg = std::get<NotifyMotionArgs>(notifyArg);
             // We use an EXPECT rather than an ASSERT here, because if an ASSERT fails, we abort the

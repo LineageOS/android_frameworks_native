@@ -52,6 +52,11 @@ public:
     // The lowest Render Frame Rate that will ever be selected
     static constexpr Fps kMinSupportedFrameRate = 20_Hz;
 
+    // Calculates a divisor-aligned rate based on a pacesetter rate and a requested rate.
+    // Subtracts a small epsilon to prevent float precision deviations in Fps conversions
+    // from rounding up the divisor.
+    static Fps getDivisorAlignedRate(Fps pacesetterRate, Fps requestedRate);
+
     // Start range for FrameRateCategory Normal and High.
     static constexpr Fps kFrameRateCategoryRateHigh = 90_Hz;
     static constexpr Fps kFrameRateCategoryRateNormal = 60_Hz;
@@ -68,32 +73,34 @@ public:
         // Whether or not we switch mode groups to get the best frame rate.
         bool allowGroupSwitching = kAllowGroupSwitchingDefault;
         // The primary refresh rate ranges. @see DisplayModeSpecs.aidl for details.
-        // TODO(b/257072060): use the render range when selecting SF render rate
-        //  or the app override frame rate
         FpsRanges primaryRanges;
         // The app request refresh rate ranges. @see DisplayModeSpecs.aidl for details.
         FpsRanges appRequestRanges;
         // The idle timer configuration, if provided.
         std::optional<gui::DisplayModeSpecs::IdleScreenRefreshRateConfig> idleScreenConfigOpt;
+        std::optional<gui::DisplayModeSpecs::WorkDuration> workDuration;
 
         Policy() = default;
 
         Policy(DisplayModeId defaultMode, FpsRange range,
                bool allowGroupSwitching = kAllowGroupSwitchingDefault,
                const std::optional<gui::DisplayModeSpecs::IdleScreenRefreshRateConfig>&
-                       idleScreenConfigOpt = std::nullopt)
+                       idleScreenConfigOpt = std::nullopt,
+               std::optional<gui::DisplayModeSpecs::WorkDuration> workDuration = std::nullopt)
               : Policy(defaultMode, FpsRanges{range, range}, FpsRanges{range, range},
-                       allowGroupSwitching, idleScreenConfigOpt) {}
+                       allowGroupSwitching, idleScreenConfigOpt, std::move(workDuration)) {}
 
         Policy(DisplayModeId defaultMode, FpsRanges primaryRanges, FpsRanges appRequestRanges,
                bool allowGroupSwitching = kAllowGroupSwitchingDefault,
                const std::optional<gui::DisplayModeSpecs::IdleScreenRefreshRateConfig>&
-                       idleScreenConfigOpt = std::nullopt)
+                       idleScreenConfigOpt = std::nullopt,
+               std::optional<gui::DisplayModeSpecs::WorkDuration> workDuration = std::nullopt)
               : defaultMode(defaultMode),
                 allowGroupSwitching(allowGroupSwitching),
                 primaryRanges(primaryRanges),
                 appRequestRanges(appRequestRanges),
-                idleScreenConfigOpt(idleScreenConfigOpt) {}
+                idleScreenConfigOpt(idleScreenConfigOpt),
+                workDuration(std::move(workDuration)) {}
 
         bool operator==(const Policy& other) const {
             using namespace fps_approx_ops;
@@ -111,7 +118,8 @@ public:
             using namespace fps_approx_ops;
             return defaultMode == updated.defaultMode && primaryRanges == updated.primaryRanges &&
                     appRequestRanges == updated.appRequestRanges &&
-                    allowGroupSwitching == updated.allowGroupSwitching;
+                    allowGroupSwitching == updated.allowGroupSwitching &&
+                    workDuration == updated.workDuration;
         }
 
         std::string toString() const;
@@ -136,6 +144,8 @@ public:
     using PolicyVariant = std::variant<DisplayManagerPolicy, OverridePolicy, NoOverridePolicy>;
 
     SetPolicyResult setPolicy(const PolicyVariant&) EXCLUDES(mLock) REQUIRES(kMainThreadContext);
+    SetPolicyResult testPolicy(const DisplayManagerPolicy&) EXCLUDES(mLock)
+            REQUIRES(kMainThreadContext);
 
     void onModeChangeInitiated() REQUIRES(kMainThreadContext) { mNumModeSwitchesInPolicy++; }
 
@@ -290,6 +300,12 @@ public:
 
     // See mActiveModeOpt for thread safety.
     FrameRateMode getActiveMode() const EXCLUDES(mLock);
+
+    // Replaces the supported display modes and resets the active mode ID.
+    // Used to dynamically update modes for synthetic displays (like virtual displays)
+    // without going through the full HWC/DisplayManager lifecycle.
+    void updateDisplayModes(DisplayModes, DisplayModeId activeModeId) EXCLUDES(mLock)
+            REQUIRES(kMainThreadContext);
 
     // Returns a known frame rate that is the closest to frameRate
     Fps findClosestKnownFrameRate(Fps frameRate) const;
@@ -502,9 +518,6 @@ private:
                                                            nsecs_t layerPeriod) const
             REQUIRES(mLock);
 
-    void updateDisplayModes(DisplayModes, DisplayModeId activeModeId) EXCLUDES(mLock)
-            REQUIRES(kMainThreadContext);
-
     void createIdleTimer(std::chrono::milliseconds timeout);
 
     std::optional<IdleTimerCallbacks::Callbacks> getIdleTimerCallbacks() const
@@ -519,7 +532,7 @@ private:
 
     std::vector<FrameRateMode> createFrameRateModes(
             const Policy&, std::function<bool(const DisplayMode&)>&& filterModes, const FpsRange&,
-            bool onlyDivisorsForSameGroup = false) const REQUIRES(mLock);
+            bool onlyDivisorsForSameGroup = false, bool isPrimary = false) const REQUIRES(mLock);
 
     using PreferredFpsForMode = ftl::SmallMap<DisplayModeId, Fps, 8>;
     PreferredFpsForMode getPreferredFpsForMode(std::optional<int> anchorGroupOpt,

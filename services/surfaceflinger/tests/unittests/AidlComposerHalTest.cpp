@@ -289,12 +289,14 @@ TEST_F(AidlComposerHalTest, getHdrConversionCapabilities_ReturnsUnsupported) {
             .WillOnce(Return(ndk::ScopedAStatus::fromServiceSpecificError(
                     static_cast<int32_t>(Error::UNSUPPORTED))));
 
-    std::vector<common::HdrConversionCapability> capabilities;
+    // Pre-populate with stale capability data to verify that the vector is cleared on error.
+    std::vector<common::HdrConversionCapability> capabilities = {common::HdrConversionCapability{}};
 
     // Verifies that getHdrConversionCapabilities correctly handles the UNSUPPORTED error
-    // returned by the HAL via handleStatus.
+    // returned by the HAL via handleStatus and clears the caller's output vector.
     auto error = mAidlComposer->getHdrConversionCapabilities(&capabilities);
     EXPECT_EQ(error, Error::UNSUPPORTED);
+    EXPECT_TRUE(capabilities.empty());
 }
 
 TEST_F(AidlComposerHalTest, getMaxLayerPictureProfiles_ReturnsUnsupported) {

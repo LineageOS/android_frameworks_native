@@ -310,6 +310,21 @@ void ConsumerBase::onBuffersReleasedLocked(BufferFreedCallback bufferFreedCallba
 void ConsumerBase::onSidebandStreamChanged() {
 }
 
+void ConsumerBase::onDisconnect() {
+    CB_LOGV("onDisconnect");
+
+    sp<FrameAvailableListener> listener;
+    { // scope for the lock
+        Mutex::Autolock lock(mFrameAvailableMutex);
+        listener = mFrameAvailableListener.promote();
+    }
+
+    if (listener != nullptr) {
+        CB_LOGV("actually calling onDisconnect");
+        listener->onDisconnect();
+    }
+}
+
 void ConsumerBase::onSlotCountChanged(int slotCount) {
     CB_LOGV("onSlotCountChanged: %d", slotCount);
     Mutex::Autolock lock(mMutex);
@@ -450,13 +465,34 @@ status_t ConsumerBase::setMaxBufferCount(int bufferCount) {
         return NO_INIT;
     }
 
-    if (status_t err = mConsumer->allowUnlimitedSlots(false); err != NO_ERROR) {
-        CB_LOGE("ConsumerBase: error marking as not allowed to have unlimited slots: %s (%d)",
-                strerror(-err), err);
+    if (com::android::graphics::libgui::flags::bigger_imagereader() &&
+        bufferCount > BufferQueueDefs::NUM_BUFFER_SLOTS) {
+        if (status_t err = mConsumer->allowUnlimitedSlots(true); err != NO_ERROR) {
+            CB_LOGE("ConsumerBase: error marking as allowed to have unlimited slots: %s (%d)",
+                    strerror(-err), err);
+            return err;
+        }
+    } else {
+        if (status_t err = mConsumer->allowUnlimitedSlots(false); err != NO_ERROR) {
+            CB_LOGE("ConsumerBase: error marking as not allowed to have unlimited slots: %s (%d)",
+                    strerror(-err), err);
+            return err;
+        }
+    }
+
+    status_t err = mConsumer->setMaxBufferCount(bufferCount);
+    if (err != NO_ERROR) {
+        CB_LOGE("setMaxBufferCount: failed to setMaxBufferCount to %d!", bufferCount);
         return err;
     }
 
-    return mConsumer->setMaxBufferCount(bufferCount);
+    // We only resize mSlots larger; shrinking is avoided to prevent destroying
+    // active GraphicBuffer handles in acquired or in-flight slots.
+    if (bufferCount > static_cast<int>(mSlots.size())) {
+        mSlots.resize(bufferCount);
+    }
+
+    return NO_ERROR;
 }
 
 status_t ConsumerBase::setMaxAcquiredBufferCount(int maxAcquiredBuffers) {

@@ -75,6 +75,7 @@ public:
         void onSetFrameRate(float frameRate, int8_t compatibility,
                             int8_t changeFrameRateStrategy) override;
         void onSlotCountChanged(int slotCount) override;
+        sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const override;
 
     private:
         // mConsumerListener is a weak reference to the IConsumerListener.  This is

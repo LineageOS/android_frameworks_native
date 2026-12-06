@@ -219,7 +219,9 @@ TEST_F(CredentialsTest, SetDesiredDisplayConfigsTest) {
     gui::DisplayModeSpecs setSpecs;
     std::function<status_t()> condition = [=]() {
         sp<IBinder> applyToken = sp<BBinder>::make();
-        return SurfaceComposerClient::setDesiredDisplayModeSpecs(applyToken, {specs});
+        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult modeUpdateResult;
+        return SurfaceComposerClient::setDesiredDisplayModeSpecs(applyToken, {specs},
+                                                                 &modeUpdateResult);
     };
     ASSERT_NO_FATAL_FAILURE(checkWithPrivileges<status_t>(condition, NO_ERROR, PERMISSION_DENIED));
 }

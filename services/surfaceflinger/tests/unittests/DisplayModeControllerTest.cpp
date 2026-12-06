@@ -27,6 +27,7 @@
 #include "mock/DisplayHardware/MockDisplayMode.h"
 #include "mock/MockFrameRateMode.h"
 
+#include <binder/Binder.h>
 #include <com_android_graphics_surfaceflinger_flags.h>
 #include <common/test/FlagUtils.h>
 #include <ftl/fake_guard.h>
@@ -142,7 +143,7 @@ protected:
                 .seamlessRequired = false,
         };
 
-        const hal::HWConfigId hwcModeId = request.mode.modePtr->getHwcId();
+        const hal::HWConfigId hwcModeId = request.mode.modePtr->getHwcId().value();
 
         if (modeSetHal != ModeSetHal::DisplayCommand) {
             if (!subsequent) {
@@ -235,22 +236,7 @@ TEST_F(DisplayModeControllerTest, setDesiredMode) {
     EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode120, mDmc.getDesiredMode(mDisplayId));
 }
 
-TEST_F(DisplayModeControllerTest, clearDesiredMode) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, false);
-
-    // Called because setDesiredMode resets the render rate to the active refresh rate.
-    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
-
-    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
-              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode90)));
-    EXPECT_TRUE(mDmc.getDesiredMode(mDisplayId));
-
-    mDmc.clearDesiredMode(mDisplayId);
-    EXPECT_FALSE(mDmc.getDesiredMode(mDisplayId));
-}
-
 TEST_F(DisplayModeControllerTest, takeDesiredModeIfMatches) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::synced_resolution_switch, true);
 
     // Called because setDesiredMode resets the render rate to the active refresh rate.
@@ -274,58 +260,7 @@ TEST_F(DisplayModeControllerTest, takeDesiredModeIfMatches) {
     EXPECT_EQ(kDesiredMode90_4K, mDmc.takeDesiredModeIfMatches(mDisplayId, mock::kResolution4K));
 }
 
-TEST_F(DisplayModeControllerTest, initiateModeChangeLegacy) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, false);
-
-    // Called because setDesiredMode resets the render rate to the active refresh rate.
-    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
-
-    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
-              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode90)));
-
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getDesiredMode(mDisplayId));
-    auto modeRequest = kDesiredMode90;
-
-    hal::VsyncPeriodChangeTimeline timeline;
-    const auto constraints = expectModeSet(modeRequest, timeline);
-
-    EXPECT_EQ(DisplayModeController::ModeChangeResult::Changed,
-              mDmc.initiateModeChange(mDisplayId, std::move(modeRequest), constraints, timeline));
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getPendingMode(mDisplayId));
-
-    mDmc.clearDesiredMode(mDisplayId);
-    EXPECT_FALSE(mDmc.getDesiredMode(mDisplayId));
-}
-
-TEST_F(DisplayModeControllerTest, rejectModeChangeLegacy) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, false);
-
-    // Called because setDesiredMode resets the render rate to the active refresh rate.
-    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
-
-    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
-              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode90)));
-
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getDesiredMode(mDisplayId));
-    auto modeRequest = kDesiredMode90;
-
-    hal::VsyncPeriodChangeTimeline timeline;
-    const auto constraints = expectModeSet(modeRequest, timeline, false,
-                                           ModeSetHal::SetActiveConfig, hal::Error::CONFIG_FAILED);
-
-    EXPECT_EQ(DisplayModeController::ModeChangeResult::Rejected,
-              mDmc.initiateModeChange(mDisplayId, std::move(modeRequest), constraints, timeline));
-
-    EXPECT_FALSE(mDmc.isModeSetPending(mDisplayId));
-
-    // Caller is responsible for clearing on failure.
-    mDmc.clearDesiredMode(mDisplayId);
-    EXPECT_FALSE(mDmc.getDesiredMode(mDisplayId));
-}
-
 TEST_F(DisplayModeControllerTest, initiateModeChange) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
-
     // Called because setDesiredMode resets the render rate to the active refresh rate.
     EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
 
@@ -347,8 +282,6 @@ TEST_F(DisplayModeControllerTest, initiateModeChange) REQUIRES(kMainThreadContex
 }
 
 TEST_F(DisplayModeControllerTest, rejectModeChange) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
-
     // Called because setDesiredMode resets the render rate to the active refresh rate.
     EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
 
@@ -373,7 +306,6 @@ TEST_F(DisplayModeControllerTest, rejectModeChange) REQUIRES(kMainThreadContext)
 }
 
 TEST_F(DisplayModeControllerTest, initiateModeChangeDisplayCommand) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::display_command_modeset, true);
 
     // Called because setDesiredMode resets the render rate to the active refresh rate.
@@ -399,7 +331,6 @@ TEST_F(DisplayModeControllerTest, initiateModeChangeDisplayCommand) REQUIRES(kMa
 
 TEST_F(DisplayModeControllerTest, initiateModeChangeMultiDisplayCommand)
 REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::display_command_modeset, true);
     SET_FLAG_FOR_TEST(flags::modeset_multi_display, true);
 
@@ -416,7 +347,7 @@ REQUIRES(kMainThreadContext) {
     auto modeRequest = *desiredModeOpt;
 
     std::vector<std::pair<hal::HWDisplayId, hal::HWConfigId>> displayModes(
-            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId()}});
+            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId().value()}});
 
     EXPECT_CALL(*mComposerHal, setDisplayModes(displayModes, false))
             .WillOnce(Return(hal::Error::NONE));
@@ -428,7 +359,6 @@ REQUIRES(kMainThreadContext) {
 
 TEST_F(DisplayModeControllerTest, initiateMultiModeChangeMultiDisplayCommand)
 REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::display_command_modeset, true);
     SET_FLAG_FOR_TEST(flags::modeset_multi_display, true);
 
@@ -455,8 +385,8 @@ REQUIRES(kMainThreadContext) {
     auto secondaryModeRequest = *secondaryDesiredModeOpt;
 
     std::vector<std::pair<hal::HWDisplayId, hal::HWConfigId>> displayModes(
-            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId()},
-             {kSecondaryHwcDisplayId, secondaryModeRequest.mode.modePtr->getHwcId()}});
+            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId().value()},
+             {kSecondaryHwcDisplayId, secondaryModeRequest.mode.modePtr->getHwcId().value()}});
 
     EXPECT_CALL(*mComposerHal, setDisplayModes(displayModes, false))
             .WillOnce(Return(hal::Error::NONE));
@@ -473,7 +403,6 @@ REQUIRES(kMainThreadContext) {
 }
 
 TEST_F(DisplayModeControllerTest, rejectMultiModeChange) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::display_command_modeset, true);
     SET_FLAG_FOR_TEST(flags::modeset_multi_display, true);
 
@@ -500,8 +429,8 @@ TEST_F(DisplayModeControllerTest, rejectMultiModeChange) REQUIRES(kMainThreadCon
     auto secondaryModeRequest = *secondaryDesiredModeOpt;
 
     std::vector<std::pair<hal::HWDisplayId, hal::HWConfigId>> displayModes(
-            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId()},
-             {kSecondaryHwcDisplayId, secondaryModeRequest.mode.modePtr->getHwcId()}});
+            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId().value()},
+             {kSecondaryHwcDisplayId, secondaryModeRequest.mode.modePtr->getHwcId().value()}});
 
     EXPECT_CALL(*mComposerHal, setDisplayModes(displayModes, false))
             .WillOnce(Return(hal::Error::CONFIG_FAILED));
@@ -519,7 +448,6 @@ TEST_F(DisplayModeControllerTest, rejectMultiModeChange) REQUIRES(kMainThreadCon
 }
 
 TEST_F(DisplayModeControllerTest, rejectModeChangeDisplayCommand) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::display_command_modeset, true);
 
     // Called because setDesiredMode resets the render rate to the active refresh rate.
@@ -553,46 +481,7 @@ TEST_F(DisplayModeControllerTest, initiateRenderRateSwitch) {
     EXPECT_FALSE(mDmc.getDesiredMode(mDisplayId));
 }
 
-TEST_F(DisplayModeControllerTest, initiateDisplayModeSwitchLegacy)
-FTL_FAKE_GUARD(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, false);
-
-    // Called because setDesiredMode resets the render rate to the active refresh rate.
-    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
-
-    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
-              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode90)));
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getDesiredMode(mDisplayId));
-    auto modeRequest = kDesiredMode90;
-
-    hal::VsyncPeriodChangeTimeline timeline;
-    auto constraints = expectModeSet(modeRequest, timeline);
-
-    EXPECT_EQ(DisplayModeController::ModeChangeResult::Changed,
-              mDmc.initiateModeChange(mDisplayId, std::move(modeRequest), constraints, timeline));
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getPendingMode(mDisplayId));
-
-    EXPECT_EQ(Action::MergeDisplayModeSwitch,
-              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode120)));
-
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getPendingMode(mDisplayId));
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode120, mDmc.getDesiredMode(mDisplayId));
-    modeRequest = kDesiredMode120;
-
-    constexpr bool kSubsequent = true;
-    constraints = expectModeSet(modeRequest, timeline, kSubsequent);
-
-    EXPECT_EQ(DisplayModeController::ModeChangeResult::Changed,
-              mDmc.initiateModeChange(mDisplayId, std::move(modeRequest), constraints, timeline));
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode120, mDmc.getPendingMode(mDisplayId));
-
-    mDmc.clearDesiredMode(mDisplayId);
-    EXPECT_FALSE(mDmc.getDesiredMode(mDisplayId));
-}
-
 TEST_F(DisplayModeControllerTest, initiateDisplayModeSwitch) FTL_FAKE_GUARD(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, false);
-
     // Called because setDesiredMode resets the render rate to the active refresh rate.
     EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
 
@@ -649,6 +538,103 @@ TEST_F(DisplayModeControllerTest, initiateDisplayModeSwitch) FTL_FAKE_GUARD(kMai
     changePtr = std::get_if<DisplayModeController::RefreshRateChange>(&modeChange);
     ASSERT_TRUE(changePtr);
     EXPECT_DISPLAY_MODE_REQUEST(kDesiredMode120, changePtr->activeMode);
+}
+
+TEST_F(DisplayModeControllerTest, setDesiredModeMergesSyncToken) {
+    sp<BBinder> token1 = sp<BBinder>::make();
+    sp<BBinder> token2 = sp<BBinder>::make();
+
+    DisplayModeRequest request1 = kDesiredMode90;
+    request1.displaySynchronizationToken = token1;
+
+    DisplayModeRequest request2 = kDesiredMode120;
+    request2.displaySynchronizationToken = token2;
+
+    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
+
+    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
+              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(request1)));
+
+    auto desiredModeOpt = mDmc.getDesiredMode(mDisplayId);
+    ASSERT_TRUE(desiredModeOpt);
+    EXPECT_EQ(token1, desiredModeOpt->displaySynchronizationToken);
+
+    EXPECT_EQ(Action::MergeDisplayModeSwitch,
+              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(request2)));
+
+    desiredModeOpt = mDmc.getDesiredMode(mDisplayId);
+    ASSERT_TRUE(desiredModeOpt);
+    // token1 should be preserved because it was present in the first request
+    EXPECT_EQ(token1, desiredModeOpt->displaySynchronizationToken);
+}
+
+TEST_F(DisplayModeControllerTest, setDesiredModeMergesSyncTokenFromNewRequest) {
+    sp<BBinder> token2 = sp<BBinder>::make();
+
+    DisplayModeRequest request1 = kDesiredMode90;
+    request1.displaySynchronizationToken = nullptr;
+
+    DisplayModeRequest request2 = kDesiredMode120;
+    request2.displaySynchronizationToken = token2;
+
+    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
+
+    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
+              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(request1)));
+
+    EXPECT_EQ(Action::MergeDisplayModeSwitch,
+              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(request2)));
+
+    auto desiredModeOpt = mDmc.getDesiredMode(mDisplayId);
+    ASSERT_TRUE(desiredModeOpt);
+    EXPECT_EQ(token2, desiredModeOpt->displaySynchronizationToken);
+}
+
+TEST_F(DisplayModeControllerTest, getDisplayIdForRequest) {
+    sp<BBinder> token = sp<BBinder>::make();
+
+    DisplayModeRequest request = kDesiredMode90;
+    request.displaySynchronizationToken = token;
+
+    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
+
+    mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(request));
+
+    auto displayIds = mDmc.getDisplayIdForRequest(token);
+    EXPECT_EQ(1u, displayIds.size());
+    EXPECT_EQ(mDisplayId, displayIds[0]);
+
+    // Null token should return empty
+    EXPECT_TRUE(mDmc.getDisplayIdForRequest(nullptr).empty());
+
+    // Unknown token should return empty
+    sp<BBinder> unknownToken = sp<BBinder>::make();
+    EXPECT_TRUE(mDmc.getDisplayIdForRequest(unknownToken).empty());
+}
+
+TEST_F(DisplayModeControllerTest, desiredModeMatches) {
+    // No desired mode initially
+    EXPECT_FALSE(mDmc.desiredModeMatches(mDisplayId, mock::kResolution1080p));
+
+    // Set desired mode to 90Hz (1080p)
+    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(2);
+
+    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
+              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode90)));
+
+    // Active mode is 60Hz (1080p). The resolution matches the active mode.
+    // Therefore, it should return true regardless of the expected resolution.
+    EXPECT_TRUE(mDmc.desiredModeMatches(mDisplayId, mock::kResolution1080p));
+    EXPECT_TRUE(mDmc.desiredModeMatches(mDisplayId, mock::kResolution4K));
+
+    // Change desired mode to 4K.
+    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
+              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode90_4K)));
+
+    // Active mode is 1080p, desired is 4K. activeResolutionMatch is false.
+    // shouldForceDesiredMode is true only if expectedResolution == 4K.
+    EXPECT_FALSE(mDmc.desiredModeMatches(mDisplayId, mock::kResolution1080p));
+    EXPECT_TRUE(mDmc.desiredModeMatches(mDisplayId, mock::kResolution4K));
 }
 
 } // namespace

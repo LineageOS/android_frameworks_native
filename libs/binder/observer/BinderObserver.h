@@ -22,6 +22,8 @@
 #include "BinderStatsSpscQueue.h"
 #include "BinderStatsUtils.h"
 
+#include <binder/Parcel.h>
+
 namespace android {
 
 /**
@@ -51,6 +53,7 @@ public:
         int64_t cpuUsageStartTimeNanos;
         String16 interfaceDescriptor;
         String16 aidlMethodName;
+        size_t parcelSize;
         uint32_t code;
         uid_t callingUid;
         BinderObserverConfig::TrackingInfo trackingInfo;
@@ -62,9 +65,10 @@ public:
     void deregisterThread(std::shared_ptr<BinderStatsSpscQueue>& queue);
     // Disabled inlining to correctly understand the performance impact of BinderObserver.
     __attribute__((noinline))
-    CallInfo onBeginTransaction(BBinder* binder, uint32_t code, uid_t callingUid);
-    __attribute__((noinline))
-    void onEndTransaction(std::shared_ptr<BinderStatsSpscQueue>& queue, const CallInfo& callInfo);
+    CallInfo onBeginTransaction(BBinder* binder, uint32_t code, uid_t callingUid,
+                                const Parcel& data);
+    __attribute__((noinline)) void onEndTransaction(std::shared_ptr<BinderStatsSpscQueue>& queue,
+                                                    const CallInfo& callInfo);
 
 private:
     // Add stats to the local queue, flush if queue is full.

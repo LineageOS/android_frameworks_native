@@ -924,6 +924,12 @@ inline bool Iterate(Visitor* visitor, VkJsonExtDepthClampControl* structs) {
 }
 
 template <typename Visitor>
+inline bool Iterate(Visitor* visitor, VkJsonExtDepthClampZeroOne* structs) {
+  return visitor->Visit("depthClampZeroOneFeaturesEXT",
+                        &structs->depth_clamp_zero_one_features_ext);
+}
+
+template <typename Visitor>
 inline bool Iterate(Visitor* visitor, VkJsonExtDepthClipControl* structs) {
   return visitor->Visit("depthClipControlFeaturesEXT",
                         &structs->depth_clip_control_features_ext);
@@ -1289,6 +1295,13 @@ inline bool Iterate(Visitor* visitor, VkJsonExtPipelineRobustness* structs) {
                         &structs->pipeline_robustness_features_ext) &&
          visitor->Visit("pipelineRobustnessPropertiesEXT",
                         &structs->pipeline_robustness_properties_ext);
+}
+
+template <typename Visitor>
+inline bool Iterate(Visitor* visitor,
+                    VkJsonExtPresentModeFifoLatestReady* structs) {
+  return visitor->Visit("presentModeFifoLatestReadyFeaturesEXT",
+                        &structs->present_mode_fifo_latest_ready_features_ext);
 }
 
 template <typename Visitor>
@@ -2281,6 +2294,13 @@ template <typename Visitor>
 inline bool Iterate(Visitor* visitor, VkJsonNVExternalMemoryRdma* structs) {
   return visitor->Visit("externalMemoryRDMAFeaturesNV",
                         &structs->external_memory_rdma_features_nv);
+}
+
+template <typename Visitor>
+inline bool Iterate(Visitor* visitor,
+                    VkJsonNVFragmentShaderBarycentric* structs) {
+  return visitor->Visit("fragmentShaderBarycentricFeaturesNV",
+                        &structs->fragment_shader_barycentric_features_nv);
 }
 
 template <typename Visitor>
@@ -7960,6 +7980,10 @@ inline bool Iterate(Visitor* visitor, VkJsonDevice* device) {
         ret &= visitor->Visit("VK_EXT_depth_clamp_control",
                               &device->ext_depth_clamp_control);
       }
+      if (device->ext_depth_clamp_zero_one.reported) {
+        ret &= visitor->Visit("VK_EXT_depth_clamp_zero_one",
+                              &device->ext_depth_clamp_zero_one);
+      }
       if (device->ext_depth_clip_control.reported) {
         ret &= visitor->Visit("VK_EXT_depth_clip_control",
                               &device->ext_depth_clip_control);
@@ -8165,6 +8189,10 @@ inline bool Iterate(Visitor* visitor, VkJsonDevice* device) {
       if (device->ext_pipeline_robustness.reported) {
         ret &= visitor->Visit("VK_EXT_pipeline_robustness",
                               &device->ext_pipeline_robustness);
+      }
+      if (device->ext_present_mode_fifo_latest_ready.reported) {
+        ret &= visitor->Visit("VK_EXT_present_mode_fifo_latest_ready",
+                              &device->ext_present_mode_fifo_latest_ready);
       }
       if (device->ext_present_timing.reported) {
         ret &= visitor->Visit("VK_EXT_present_timing",
@@ -8711,6 +8739,10 @@ inline bool Iterate(Visitor* visitor, VkJsonDevice* device) {
       if (device->nv_external_memory_rdma.reported) {
         ret &= visitor->Visit("VK_NV_external_memory_rdma",
                               &device->nv_external_memory_rdma);
+      }
+      if (device->nv_fragment_shader_barycentric.reported) {
+        ret &= visitor->Visit("VK_NV_fragment_shader_barycentric",
+                              &device->nv_fragment_shader_barycentric);
       }
       if (device->nv_fragment_shading_rate_enums.reported) {
         ret &= visitor->Visit("VK_NV_fragment_shading_rate_enums",

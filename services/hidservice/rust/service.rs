@@ -18,10 +18,19 @@
 
 use android_hardware_hid::aidl::android::hardware::hid::IHidManager::BnHidManager;
 use android_hardware_input_flags::hid_api;
-use binder::BinderFeatures;
-use hidservice::hid_manager::HidManager;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
+use binder::BinderFeatures;
+use binder_tokio::TokioRuntime;
+use tokio::runtime::Handle;
+
+use futures::StreamExt;
+use hidservice::focus_tracker::FocusTracker;
+use hidservice::hid_manager::HidManager;
+use hidservice::permission::RealPermissionChecker;
+use std::sync::Arc;
+use ueventd::device_node::watcher::Watcher;
+const BINDER_THREAD_POOL_MAX_THREADS: u32 = 15;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -38,9 +47,30 @@ async fn main() -> Result<()> {
         bail!("Native HID service is disabled");
     }
 
+    let (mut watcher, stream) = Watcher::new().await.expect("failed to watch /dev");
+
+    // TODO(b/509487798): implement thread joining and graceful shutdown.
+    tokio::spawn(async move {
+        watcher.run_event_loop().await;
+    });
+
+    // Configure Binder thread pool to prevent deadlocks during async callbacks.
+    binder::ProcessState::set_thread_pool_max_thread_count(BINDER_THREAD_POOL_MAX_THREADS);
+    binder::ProcessState::start_thread_pool();
+
     binder::register_lazy_service(
         "hid",
-        BnHidManager::new_binder(HidManager {}, BinderFeatures::default()).as_binder(),
+        BnHidManager::new_async_binder(
+            HidManager::new(
+                Arc::new(RealPermissionChecker::new()?),
+                stream.boxed(),
+                Arc::new(FocusTracker::new()),
+            )
+            .await,
+            TokioRuntime(Handle::current()),
+            BinderFeatures::default(),
+        )
+        .as_binder(),
     )?;
 
     tokio::task::block_in_place(binder::ProcessState::join_thread_pool);

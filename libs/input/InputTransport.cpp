@@ -6,6 +6,8 @@
 #define LOG_TAG "InputTransport"
 #define ATRACE_TAG ATRACE_TAG_INPUT
 
+#include <expected>
+
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -297,6 +299,7 @@ void InputMessage::getSanitizedCopy(InputMessage* msg) const {
         case InputMessage::Type::FOCUS: {
             msg->body.focus.eventId = body.focus.eventId;
             msg->body.focus.hasFocus = body.focus.hasFocus;
+            msg->body.focus.direction = body.focus.direction;
             break;
         }
         case InputMessage::Type::CAPTURE: {
@@ -309,6 +312,8 @@ void InputMessage::getSanitizedCopy(InputMessage* msg) const {
             msg->body.drag.x = body.drag.x;
             msg->body.drag.y = body.drag.y;
             msg->body.drag.isExiting = body.drag.isExiting;
+            msg->body.drag.source = body.drag.source;
+            msg->body.drag.metaState = body.drag.metaState;
             break;
         }
         case InputMessage::Type::TIMELINE: {
@@ -400,21 +405,31 @@ status_t InputChannel::sendMessage(const InputMessage* msg) {
 
     if (nWrite < 0) {
         int error = errno;
-        ALOGD_IF(DEBUG_CHANNEL_MESSAGES, "channel '%s' ~ error sending message of type %s, %s",
-                 name.c_str(), ftl::enum_string(msg->header.type).c_str(), strerror(error));
         if (error == EAGAIN || error == EWOULDBLOCK) {
+            LOG_IF(INFO, DEBUG_CHANNEL_MESSAGES)
+                    << "channel '" << name << "' ~ error sending message of type "
+                    << ftl::enum_string(msg->header.type) << ": " << strerror(error) << "(" << error
+                    << ")";
             return WOULD_BLOCK;
         }
         if (error == EPIPE || error == ENOTCONN || error == ECONNREFUSED || error == ECONNRESET) {
+            // Peer closed connection. This should happen at most once per channel.
+            LOG(INFO) << "channel '" << name << "' ~ Peer closed connection, got "
+                      << strerror(error) << "(" << error << ")"
+                      << "while sending message of type " << ftl::enum_string(msg->header.type);
             return DEAD_OBJECT;
         }
+
+        LOG(ERROR) << "channel '" << name << "' ~ unexpected error sending message of type "
+                   << ftl::enum_string(msg->header.type) << ": " << strerror(error)
+                   << " (errno=" << error << ")";
         return -error;
     }
 
     if (size_t(nWrite) != msgLength) {
-        ALOGD_IF(DEBUG_CHANNEL_MESSAGES,
-                 "channel '%s' ~ error sending message type %s, send was incomplete", name.c_str(),
-                 ftl::enum_string(msg->header.type).c_str());
+        LOG(WARNING) << "channel '" << name << "' ~ error sending message type "
+                     << ftl::enum_string(msg->header.type)
+                     << ", send was incomplete. nWrite=" << nWrite << ", msgLength=" << msgLength;
         return DEAD_OBJECT;
     }
 
@@ -424,7 +439,7 @@ status_t InputChannel::sendMessage(const InputMessage* msg) {
     return OK;
 }
 
-android::base::Result<InputMessage> InputChannel::receiveMessage() {
+std::expected<InputMessage, status_t> InputChannel::receiveMessage() {
     ssize_t nRead;
     InputMessage msg;
     do {
@@ -436,36 +451,41 @@ android::base::Result<InputMessage> InputChannel::receiveMessage() {
         ALOGD_IF(DEBUG_CHANNEL_MESSAGES, "channel '%s' ~ receive message failed, errno=%d",
                  name.c_str(), errno);
         if (error == EAGAIN || error == EWOULDBLOCK) {
-            return android::base::Error(WOULD_BLOCK);
+            return std::unexpected(WOULD_BLOCK);
         }
         if (error == EPIPE) {
-            return android::base::ResultError("Got EPIPE", DEAD_OBJECT);
+            ALOGW("receiveMessage failed: Got EPIPE");
+            return std::unexpected(DEAD_OBJECT);
         }
         if (error == ENOTCONN) {
-            return android::base::ResultError("Got ENOTCONN", DEAD_OBJECT);
+            ALOGW("receiveMessage failed: Got ENOTCONN");
+            return std::unexpected(DEAD_OBJECT);
         }
         if (error == ECONNREFUSED) {
-            return android::base::ResultError("Got ECONNREFUSED", DEAD_OBJECT);
+            ALOGW("receiveMessage failed: Got ECONNREFUSED");
+            return std::unexpected(DEAD_OBJECT);
         }
         if (error == ECONNRESET) {
+            ALOGW("receiveMessage failed: Got ECONNRESET");
             // This means that the client has closed the channel while there was
             // still some data in the buffer. In most cases, subsequent reads
             // would result in more data. However, that is not guaranteed, so we
             // should not return WOULD_BLOCK here to try again.
-            return android::base::ResultError("Got ECONNRESET", DEAD_OBJECT);
+            return std::unexpected(DEAD_OBJECT);
         }
-        return android::base::Error(-error);
+        ALOGW("receiveMessage failed: %s", strerror(error));
+        return std::unexpected(-error);
     }
 
     if (nRead == 0) { // check for EOF
         LOG_IF(INFO, DEBUG_CHANNEL_MESSAGES)
                 << "channel '" << name << "' ~ receive message failed because peer was closed";
-        return android::base::ResultError("::recv returned 0", DEAD_OBJECT);
+        return std::unexpected(DEAD_OBJECT);
     }
 
     if (!msg.isValid(nRead)) {
         ALOGE("channel '%s' ~ received invalid message of size %zd", name.c_str(), nRead);
-        return android::base::Error(BAD_VALUE);
+        return std::unexpected(BAD_VALUE);
     }
 
     ALOGD_IF(DEBUG_CHANNEL_MESSAGES, "channel '%s' ~ received message of type %s", name.c_str(),
@@ -588,7 +608,7 @@ status_t InputPublisher::publishKeyEvent(uint32_t seq, int32_t eventId, DeviceId
 status_t InputPublisher::publishMotionEvent(
         uint32_t seq, int32_t eventId, DeviceId deviceId, int32_t source,
         ui::LogicalDisplayId displayId, std::array<uint8_t, 32> hmac, int32_t action,
-        int32_t actionButton, int32_t flags, int32_t metaState, int32_t buttonState,
+        int32_t actionButton, ftl::Flags<MotionFlag> flags, int32_t metaState, int32_t buttonState,
         MotionClassification classification, const ui::Transform& transform, float xPrecision,
         float yPrecision, float xCursorPosition, float yCursorPosition,
         const ui::Transform& rawTransform, nsecs_t downTime, nsecs_t eventTime,
@@ -603,15 +623,15 @@ status_t InputPublisher::publishMotionEvent(
         transform.dump(transformString, "transform", "        ");
         ALOGD("channel '%s' publisher ~ %s: seq=%u, id=%d, deviceId=%d, source=%s, "
               "displayId=%s, "
-              "action=%s, actionButton=0x%08x, flags=0x%x, "
+              "action=%s, actionButton=0x%08x, flags=%s, "
               "metaState=0x%x, buttonState=0x%x, classification=%s, "
               "xPrecision=%f, yPrecision=%f, downTime=%" PRId64 "ns, eventTime=%" PRId64 "ns, "
               "pointerCount=%" PRIu32 "\n%s",
               mChannel->getName().c_str(), __func__, seq, eventId, deviceId,
               inputEventSourceToString(source).c_str(), displayId.toString().c_str(),
-              MotionEvent::actionToString(action).c_str(), actionButton, flags, metaState,
-              buttonState, motionClassificationToString(classification), xPrecision, yPrecision,
-              downTime, eventTime, pointerCount, transformString.c_str());
+              MotionEvent::actionToString(action).c_str(), actionButton, flags.string().c_str(),
+              metaState, buttonState, motionClassificationToString(classification), xPrecision,
+              yPrecision, downTime, eventTime, pointerCount, transformString.c_str());
     }
 
     if (!seq) {
@@ -635,7 +655,7 @@ status_t InputPublisher::publishMotionEvent(
     msg.body.motion.hmac = std::move(hmac);
     msg.body.motion.action = action;
     msg.body.motion.actionButton = actionButton;
-    msg.body.motion.flags = flags;
+    msg.body.motion.flags = flags.get();
     msg.body.motion.edgeFlags = AMOTION_EVENT_EDGE_FLAG_NONE;
     msg.body.motion.metaState = metaState;
     msg.body.motion.buttonState = buttonState;
@@ -670,7 +690,7 @@ status_t InputPublisher::publishMotionEvent(
                 mInputVerifier.processMovement(deviceId, eventTime, source, action, actionButton,
                                                pointerCount, pointerProperties, pointerCoords,
                                                flags, buttonState, downTime);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             LOG(ERROR) << "Bad stream: " << result.error();
             return BAD_VALUE;
         }
@@ -678,18 +698,23 @@ status_t InputPublisher::publishMotionEvent(
     return status;
 }
 
-status_t InputPublisher::publishFocusEvent(uint32_t seq, int32_t eventId, bool hasFocus) {
+status_t InputPublisher::publishFocusEvent(uint32_t seq, int32_t eventId, bool hasFocus,
+                                           android::os::FocusDirection direction) {
+    const int32_t directionInt = static_cast<int32_t>(direction);
     ATRACE_NAME_IF(ATRACE_ENABLED(),
-                   StringPrintf("publishFocusEvent(inputChannel=%s, hasFocus=%s)",
-                                mChannel->getName().c_str(), toString(hasFocus)));
-    ALOGD_IF(debugTransportPublisher(), "channel '%s' publisher ~ %s: seq=%u, id=%d, hasFocus=%s",
-             mChannel->getName().c_str(), __func__, seq, eventId, toString(hasFocus));
+                   StringPrintf("publishFocusEvent(inputChannel=%s, hasFocus=%s, direction=%" PRId32
+                                ")",
+                                mChannel->getName().c_str(), toString(hasFocus), directionInt));
+    ALOGD_IF(debugTransportPublisher(),
+             "channel '%s' publisher ~ %s: seq=%u, id=%d, hasFocus=%s, direction=%" PRId32,
+             mChannel->getName().c_str(), __func__, seq, eventId, toString(hasFocus), directionInt);
 
     InputMessage msg;
     msg.header.type = InputMessage::Type::FOCUS;
     msg.header.seq = seq;
     msg.body.focus.eventId = eventId;
     msg.body.focus.hasFocus = hasFocus;
+    msg.body.focus.direction = directionInt;
     return mChannel->sendMessage(&msg);
 }
 
@@ -711,13 +736,17 @@ status_t InputPublisher::publishCaptureEvent(uint32_t seq, int32_t eventId,
 }
 
 status_t InputPublisher::publishDragEvent(uint32_t seq, int32_t eventId, float x, float y,
-                                          bool isExiting) {
+                                          bool isExiting, uint32_t source, int32_t metaState) {
     ATRACE_NAME_IF(ATRACE_ENABLED(),
-                   StringPrintf("publishDragEvent(inputChannel=%s, x=%f, y=%f, isExiting=%s)",
-                                mChannel->getName().c_str(), x, y, toString(isExiting)));
+                   StringPrintf("publishDragEvent(inputChannel=%s, x=%f, y=%f, isExiting=%s, "
+                                "source=%d, metaState=%d)",
+                                mChannel->getName().c_str(), x, y, toString(isExiting), source,
+                                metaState));
     ALOGD_IF(debugTransportPublisher(),
-             "channel '%s' publisher ~ %s: seq=%u, id=%d, x=%f, y=%f, isExiting=%s",
-             mChannel->getName().c_str(), __func__, seq, eventId, x, y, toString(isExiting));
+             "channel '%s' publisher ~ %s: seq=%u, id=%d, x=%f, y=%f, isExiting=%s, source=%d, "
+             "metaState=%d",
+             mChannel->getName().c_str(), __func__, seq, eventId, x, y, toString(isExiting), source,
+             metaState);
 
     InputMessage msg;
     msg.header.type = InputMessage::Type::DRAG;
@@ -726,6 +755,8 @@ status_t InputPublisher::publishDragEvent(uint32_t seq, int32_t eventId, float x
     msg.body.drag.isExiting = isExiting;
     msg.body.drag.x = x;
     msg.body.drag.y = y;
+    msg.body.drag.source = source;
+    msg.body.drag.metaState = metaState;
     return mChannel->sendMessage(&msg);
 }
 
@@ -745,14 +776,15 @@ status_t InputPublisher::publishTouchModeEvent(uint32_t seq, int32_t eventId, bo
     return mChannel->sendMessage(&msg);
 }
 
-android::base::Result<InputPublisher::ConsumerResponse> InputPublisher::receiveConsumerResponse() {
-    android::base::Result<InputMessage> result = mChannel->receiveMessage();
-    if (!result.ok()) {
-        if (debugTransportPublisher() && result.error().code() != WOULD_BLOCK) {
+std::expected<InputPublisher::ConsumerResponse, status_t>
+InputPublisher::receiveConsumerResponse() {
+    std::expected<InputMessage, status_t> result = mChannel->receiveMessage();
+    if (!result.has_value()) {
+        if (debugTransportPublisher() && result.error() != WOULD_BLOCK) {
             LOG(INFO) << "channel '" << mChannel->getName() << "' publisher ~ " << __func__ << ": "
-                      << result.error().message();
+                      << statusToString(result.error());
         }
-        return result.error();
+        return std::unexpected(result.error());
     }
 
     const InputMessage& msg = *result;
@@ -779,7 +811,7 @@ android::base::Result<InputPublisher::ConsumerResponse> InputPublisher::receiveC
 
     ALOGE("channel '%s' publisher ~ Received unexpected %s message from consumer",
           mChannel->getName().c_str(), ftl::enum_string(msg.header.type).c_str());
-    return android::base::Error(UNKNOWN_ERROR);
+    return std::unexpected(UNKNOWN_ERROR);
 }
 
 std::ostream& operator<<(std::ostream& out, const InputMessage& msg) {

@@ -138,6 +138,21 @@ public:
      * \param [in] frameRate  The frame rate to check for
      */
     virtual bool isVSyncInPhase(nsecs_t timePoint, Fps frameRate) = 0;
+    /*
+     * Checks if a vsync timestamp is in phase for a specific UID based on active frame rate
+     * overrides.
+     *
+     * \param [in] expectedVsyncTime A vsync timestamp
+     * \param [in] uid               The application UID
+     */
+    virtual bool isVsyncValid(TimePoint expectedVsyncTime, uid_t uid) = 0;
+
+    /*
+     * Updates the frame rate override mappings for applications.
+     *
+     * \param [in] frameRateOverrides Vector of UID to frame rate override mappings
+     */
+    virtual void setFrameRateOverrides(std::vector<FrameRateOverride> frameRateOverrides) = 0;
 
     /*
      * Sets the active mode of the display which includes the vsync period and other VRR attributes.

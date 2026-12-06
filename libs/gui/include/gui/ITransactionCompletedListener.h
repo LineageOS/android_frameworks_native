@@ -27,7 +27,7 @@
 #include <utils/Timers.h>
 
 #include <cstdint>
-#include <unordered_map>
+#include <span>
 #include <unordered_set>
 #include <variant>
 
@@ -74,14 +74,6 @@ public:
 
         return "bufferId:" + std::to_string(bufferId) +
                 " framenumber:" + std::to_string(framenumber);
-    }
-};
-
-struct ReleaseBufferCallbackIdHash {
-    std::size_t operator()(const ReleaseCallbackId& callbackId) const {
-        size_t h1 = std::hash<uint64_t>{}(callbackId.bufferId);
-        size_t h2 = std::hash<uint64_t>{}(callbackId.framenumber);
-        return h1 ^ (h2 << 1);
     }
 };
 
@@ -202,6 +194,9 @@ public:
                       const std::unordered_set<CallbackId, CallbackIdHash>& callbacks)
           : transactionCompletedListener(listener),
             callbackIds(callbacks.begin(), callbacks.end()) {}
+
+    ListenerCallbacks(const sp<IBinder>& listener, std::span<const CallbackId> ids)
+          : transactionCompletedListener(listener), callbackIds(ids.begin(), ids.end()) {}
 
     ListenerCallbacks(const sp<IBinder>& listener, const std::vector<CallbackId>& ids)
           : transactionCompletedListener(listener), callbackIds(ids) {}

@@ -38,12 +38,17 @@ NotifyInputDevicesChangedArgs::NotifyInputDevicesChangedArgs(int32_t id,
                                                              std::vector<InputDeviceInfo> infos)
       : id(id), inputDeviceInfos(std::move(infos)) {}
 
+// --- NotifyWindowInfosArgs ---
+
+NotifyWindowInfosArgs::NotifyWindowInfosArgs(int32_t id, gui::WindowInfosUpdate update)
+      : id(id), update(std::move(update)) {}
+
 // --- NotifyKeyArgs ---
 
 NotifyKeyArgs::NotifyKeyArgs(int32_t id, nsecs_t eventTime, nsecs_t readTime, DeviceId deviceId,
-                             uint32_t source, ui::LogicalDisplayId displayId, uint32_t policyFlags,
-                             int32_t action, int32_t flags, int32_t keyCode, int32_t scanCode,
-                             int32_t metaState, nsecs_t downTime)
+                             uint32_t source, ui::LogicalDisplayId displayId,
+                             ftl::Flags<PolicyFlag> policyFlags, int32_t action, int32_t flags,
+                             int32_t keyCode, int32_t scanCode, int32_t metaState, nsecs_t downTime)
       : id(id),
         eventTime(eventTime),
         deviceId(deviceId),
@@ -62,12 +67,12 @@ NotifyKeyArgs::NotifyKeyArgs(int32_t id, nsecs_t eventTime, nsecs_t readTime, De
 
 NotifyMotionArgs::NotifyMotionArgs(
         int32_t id, nsecs_t eventTime, nsecs_t readTime, DeviceId deviceId, uint32_t source,
-        ui::LogicalDisplayId displayId, uint32_t policyFlags, int32_t action, int32_t actionButton,
-        int32_t flags, int32_t metaState, int32_t buttonState, MotionClassification classification,
-        uint32_t pointerCount, const PointerProperties* pointerProperties,
-        const PointerCoords* pointerCoords, float xPrecision, float yPrecision,
-        float xCursorPosition, float yCursorPosition, nsecs_t downTime,
-        const std::vector<TouchVideoFrame>& videoFrames)
+        ui::LogicalDisplayId displayId, ftl::Flags<PolicyFlag> policyFlags, int32_t action,
+        int32_t actionButton, ftl::Flags<MotionFlag> flags, int32_t metaState, int32_t buttonState,
+        MotionClassification classification, uint32_t pointerCount,
+        const PointerProperties* pointerProperties, const PointerCoords* pointerCoords,
+        float xPrecision, float yPrecision, float xCursorPosition, float yCursorPosition,
+        nsecs_t downTime, const std::vector<TouchVideoFrame>& videoFrames)
       : id(id),
         eventTime(eventTime),
         deviceId(deviceId),
@@ -123,7 +128,7 @@ std::string NotifyMotionArgs::dump() const {
                              pointerCoords[i].getAxisValue(AMOTION_EVENT_AXIS_PRESSURE));
         const ToolType toolType = pointerProperties[i].toolType;
         if (toolType != ToolType::FINGER) {
-            coords += StringPrintf(" toolType=%s", ftl::enum_string(toolType).c_str());
+            coords += " toolType=" + ftl::enum_string(toolType);
         }
         const float major = pointerCoords[i].getAxisValue(AMOTION_EVENT_AXIS_TOUCH_MAJOR);
         const float minor = pointerCoords[i].getAxisValue(AMOTION_EVENT_AXIS_TOUCH_MINOR);
@@ -136,16 +141,17 @@ std::string NotifyMotionArgs::dump() const {
     }
     return StringPrintf("NotifyMotionArgs(id=%" PRId32 ", eventTime=%" PRId64 "ns, "
                         "deviceId=%" PRId32 ", source=%s, action=%s, pointerCount=%zu, "
-                        "pointers=%s, flags=0x%08x)",
+                        "pointers=%s, flags=%s)",
                         id, eventTime, deviceId, inputEventSourceToString(source).c_str(),
                         MotionEvent::actionToString(action).c_str(), getPointerCount(),
-                        coords.c_str(), flags);
+                        coords.c_str(), flags.string().c_str());
 }
 
 // --- NotifySwitchArgs ---
 
-NotifySwitchArgs::NotifySwitchArgs(int32_t id, nsecs_t eventTime, uint32_t policyFlags,
-                                   uint32_t switchValues, uint32_t switchMask)
+NotifySwitchArgs::NotifySwitchArgs(int32_t id, nsecs_t eventTime,
+                                   ftl::Flags<PolicyFlag> policyFlags, uint32_t switchValues,
+                                   uint32_t switchMask)
       : id(id),
         eventTime(eventTime),
         policyFlags(policyFlags),
@@ -174,6 +180,12 @@ NotifyVibratorStateArgs::NotifyVibratorStateArgs(int32_t id, nsecs_t eventTime, 
                                                  bool isOn)
       : id(id), eventTime(eventTime), deviceId(deviceId), isOn(isOn) {}
 
+// --- NotifyDisplayTopologyArgs ---
+
+NotifyDisplayTopologyArgs::NotifyDisplayTopologyArgs(int32_t id, nsecs_t eventTime,
+                                                     DisplayTopologyGraph topologyGraph)
+      : id(id), eventTime(eventTime), topologyGraph(std::move(topologyGraph)) {}
+
 // --- NotifyDeviceResetArgs ---
 
 NotifyDeviceResetArgs::NotifyDeviceResetArgs(int32_t id, nsecs_t eventTime, DeviceId deviceId)
@@ -197,6 +209,10 @@ const std::string toString(const NotifyArgs& args) {
             [&](const NotifyInputDevicesChangedArgs&) -> std::string {
                 return "NotifyInputDevicesChangedArgs";
             },
+            [&](const NotifyWindowInfosArgs& windowInfosArgs) -> std::string {
+                return StringPrintf("NotifyWindowInfosArgs(id=0x%" PRIx32 ", vsyncId=%" PRId64 ")",
+                                    windowInfosArgs.id, windowInfosArgs.update.vsyncId);
+            },
             [&](const NotifyKeyArgs&) -> std::string { return "NotifyKeyArgs"; },
             [&](const NotifyMotionArgs& motionArgs) { return motionArgs.dump(); },
             [&](const NotifySensorArgs&) -> std::string { return "NotifySensorArgs"; },
@@ -210,6 +226,9 @@ const std::string toString(const NotifyArgs& args) {
             },
             [&](const NotifyVibratorStateArgs&) -> std::string {
                 return "NotifyVibratorStateArgs";
+            },
+            [&](const NotifyDisplayTopologyArgs&) -> std::string {
+                return "NotifyDisplayTopologyArgs";
             },
     };
     return std::visit(toStringVisitor, args);

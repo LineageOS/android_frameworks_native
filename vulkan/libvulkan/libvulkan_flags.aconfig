@@ -9,23 +9,6 @@ flag {
 }
 
 flag {
-  name: "oem_and_platform_layers"
-  namespace: "gpu"
-  description: "Enable support for OEM and Platform Layers"
-  bug: "333952056"
-}
-
-flag {
-  name: "swapchain_r8g8b8_format"
-  namespace: "gpu"
-  description: "Whether the Vulkan loader can support R8G8B8 format"
-  bug: "467785059"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-}
-
-flag {
   name: "swapchain_mutable_format_ext"
   namespace: "core_graphics"
   description: "Enable the VK_KHR_swapchain_mutable_format vulkan extension"
@@ -80,4 +63,11 @@ flag {
   namespace: "gpu"
   description: "Expose the KHR_swapchain_maintenance1 and KHR_surface_maintenance1 extensions"
   bug: "475589943"
+}
+
+flag {
+  name: "next_gen_vulkan_layers"
+  namespace: "gpu"
+  description: "Enable the next-generation Vulkan layer support"
+  bug: "537025887"
 }

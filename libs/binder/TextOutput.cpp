@@ -38,14 +38,14 @@ TextOutput::~TextOutput() {
 
 // ---------------------------------------------------------------------------
 
-static void textOutputPrinter(void* cookie, const char* txt)
-{
-    ((std::ostream*)cookie)->write(txt, strlen(txt));
+static void appendString(void* cookie, const char* txt) {
+    ((std::string*)cookie)->append(txt);
 }
 
-std::ostream& operator<<(std::ostream& to, const TypeCode& val) {
-    printTypeCode(val.typeCode(), textOutputPrinter, (void*)&to);
-    return to;
+std::string TypeCode::toString() const {
+    std::string res;
+    printTypeCode(mCode, appendString, &res);
+    return res;
 }
 
 HexDump::HexDump(const void *buf, size_t size, size_t bytesPerLine)
@@ -61,11 +61,11 @@ HexDump::HexDump(const void *buf, size_t size, size_t bytesPerLine)
     else mAlignment = 1;
 }
 
-std::ostream& operator<<(std::ostream& to, const HexDump& val) {
-    printHexData(0, val.buffer(), val.size(), val.bytesPerLine(),
-        val.singleLineCutoff(), val.alignment(), val.carrayStyle(),
-        textOutputPrinter, (void*)&to);
-    return to;
+std::string HexDump::toString() const {
+    std::string res;
+    printHexData(0, mBuffer, mSize, mBytesPerLine, mSingleLineCutoff, mAlignment, mCArrayStyle,
+                 appendString, &res);
+    return res;
 }
 
 } // namespace android

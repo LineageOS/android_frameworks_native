@@ -22,8 +22,6 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 
-#include <sstream>
-
 #include <log/log.h>
 
 #include "FdUtils.h"
@@ -65,17 +63,16 @@ CommandResult::~CommandResult() {
     }
 }
 
-std::ostream& operator<<(std::ostream& os, const CommandResult& res) {
-    if (res.exitCode) os << "code=" << *res.exitCode;
-    if (res.signal) os << "signal=" << *res.signal;
-    if (res.pid) os << ", pid=" << *res.pid;
-    return os << ", stdout=" << res.stdoutStr << ", stderr=" << res.stderrStr;
-}
-
 std::string CommandResult::toString() const {
-    std::stringstream ss;
-    ss << (*this);
-    return ss.str();
+    std::string result;
+    if (exitCode) result += "code=" + std::to_string(*exitCode);
+    if (signal) result += "signal=" + std::to_string(*signal);
+    if (pid) result += ", pid=" + std::to_string(*pid);
+
+    result += ", stdout=" + stdoutStr;
+    result += ", stderr=" + stderrStr;
+
+    return result;
 }
 
 std::optional<CommandResult> execute(std::vector<std::string> argStringVec,

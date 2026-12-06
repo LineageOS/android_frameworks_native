@@ -15,7 +15,7 @@
  */
 
 use crate::binder::{AsNative, FromIBinder, Interface, Stability, Strong};
-use crate::error::{status_result, status_t, Result, Status, StatusCode};
+use crate::error::{Result, Status, StatusCode, status_result, status_t};
 use crate::parcel::BorrowedParcel;
 use crate::proxy::SpIBinder;
 use crate::sys;
@@ -273,11 +273,7 @@ pub trait DeserializeOption: Deserialize {
     /// Deserialize an Option of this type from the given parcel.
     fn deserialize_option(parcel: &BorrowedParcel<'_>) -> Result<Option<Self>> {
         let null: i32 = parcel.read()?;
-        if null == NULL_PARCELABLE_FLAG {
-            Ok(None)
-        } else {
-            parcel.read().map(Some)
-        }
+        if null == NULL_PARCELABLE_FLAG { Ok(None) } else { parcel.read().map(Some) }
     }
 
     /// Deserialize an Option of this type from the given parcel onto the
@@ -332,7 +328,10 @@ unsafe extern "C" fn allocate_vec<T: Deserialize>(data: *mut c_void, len: i32) -
 
     // Assert at compile time that `T` and `T::UninitType` have the same size and alignment.
     let _ = T::ASSERT_UNINIT_SIZE_AND_ALIGNMENT;
-    let mut new_vec: Vec<T::UninitType> = Vec::with_capacity(len as usize);
+    let mut new_vec: Vec<T::UninitType> = Vec::new();
+    if new_vec.try_reserve_exact(len as usize).is_err() {
+        return false;
+    }
     new_vec.resize_with(len as usize, T::uninit);
 
     // Safety: The caller guarantees that vec is a valid mutable pointer to the appropriate type.

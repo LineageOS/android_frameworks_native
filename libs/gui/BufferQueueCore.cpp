@@ -341,6 +341,26 @@ void BufferQueueCore::freeAllBuffersLocked() {
     VALIDATE_CONSISTENCY();
 }
 
+void BufferQueueCore::increaseSlotCountLocked(int slotCount) {
+    if (slotCount > BufferQueueDefs::MAX_EXTENDED_BUFFER_SLOTS) {
+        BQ_LOGE("increaseSlotCountLocked: count %d exceeds absolute bounding threshold", slotCount);
+        return;
+    }
+
+    if (slotCount <= 0) {
+        BQ_LOGE("increaseSlotCountLocked: count %d should be greater than 0", slotCount);
+        return;
+    }
+
+    if (slotCount > static_cast<int>(mSlots.size())) {
+        int originalSlotSize = mSlots.size();
+        mSlots.resize(slotCount);
+        for (int i = originalSlotSize; i < slotCount; ++i) {
+            mUnusedSlots.push_front(i);
+        }
+    }
+}
+
 bool BufferQueueCore::adjustAvailableSlotsLocked(int delta) {
     if (delta >= 0) {
         // If we're going to fail, do so before modifying anything

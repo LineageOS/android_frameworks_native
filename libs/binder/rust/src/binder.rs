@@ -16,7 +16,7 @@
 
 //! Trait definitions for binder objects
 
-use crate::error::{status_t, Result, StatusCode};
+use crate::error::{Result, StatusCode, status_t};
 use crate::parcel::{BorrowedParcel, Parcel};
 use crate::proxy::{DeathRecipient, SpIBinder, WpIBinder};
 use crate::sys;
@@ -27,15 +27,17 @@ use alloc::string::String;
 use core::borrow::Borrow;
 use core::cmp::Ordering;
 use core::convert::TryFrom;
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{CStr, c_char, c_void};
 use core::fmt;
 use core::marker::PhantomData;
 use core::ops::Deref;
 use core::ptr;
-use downcast_rs::{impl_downcast, DowncastSync};
+use downcast_rs::{DowncastSync, impl_downcast};
 
+#[cfg(all(feature = "std", not(android_ndk)))]
+use std::io::Read;
 #[cfg(feature = "std")]
-use std::io::{Read, Write};
+use std::io::Write;
 #[cfg(feature = "std")]
 use std::os::fd::AsRawFd;
 
@@ -302,6 +304,7 @@ pub trait IBinderInternal: IBinder {
 
     ///  Allow the binder to inherit realtime scheduling policies from its caller.
     ///  This must be called before the object is sent to another process. Not thread safe.
+    #[cfg(not(android_ndk))]
     fn set_inherit_rt(&mut self, enable: bool);
 
     /// Dump this object to the given file handle
@@ -699,7 +702,7 @@ macro_rules! binder_fn_get_class {
         binder_fn_get_class!($crate::binder_impl::InterfaceClass::new::<$class>());
     };
 
-    ($constructor:expr) => {
+    ($constructor:expr_2021) => {
         fn get_class() -> $crate::binder_impl::InterfaceClass {
             static CLASS_INIT: $crate::binder_impl::Once = $crate::binder_impl::Once::new();
             static mut CLASS: Option<$crate::binder_impl::InterfaceClass> = None;
@@ -873,6 +876,7 @@ pub struct BinderFeatures {
     pub set_requesting_sid: bool,
     ///  Allow the binder to inherit realtime scheduling policies from its caller.
     ///  This must be called before the object is sent to another process. Not thread safe.
+    #[cfg(not(android_ndk))]
     pub set_inherit_rt: bool,
     // Ensure that clients include a ..BinderFeatures::default() to preserve backwards compatibility
     // when new fields are added. #[non_exhaustive] doesn't work because it prevents struct
@@ -1012,11 +1016,11 @@ macro_rules! on_shell_command_impl {
 #[macro_export]
 macro_rules! declare_binder_interface {
     {
-        $interface:path[$descriptor:expr] {
+        $interface:path[$descriptor:expr_2021] {
             native: $native:ident($on_transact:path),
             proxy: $proxy:ident,
             $(async: $async_interface:ident $(($try_into_local_async:ident))?,)?
-             $(functionNames: [$($fn:expr),* $(,)?],)?
+             $(functionNames: [$($fn:expr_2021),* $(,)?],)?
         }
     } => {
         $crate::declare_binder_interface! {
@@ -1031,12 +1035,12 @@ macro_rules! declare_binder_interface {
     };
 
     {
-        $interface:path[$descriptor:expr] {
+        $interface:path[$descriptor:expr_2021] {
             native: $native:ident($on_transact:path),
             proxy: $proxy:ident,
             $(async: $async_interface:ident $(($try_into_local_async:ident))?,)?
-            stability: $stability:expr,
-             $(functionNames: [$($fn:expr),* $(,)?],)?
+            stability: $stability:expr_2021,
+             $(functionNames: [$($fn:expr_2021),* $(,)?],)?
         }
     } => {
         $crate::declare_binder_interface! {
@@ -1051,13 +1055,13 @@ macro_rules! declare_binder_interface {
     };
 
     {
-        $interface:path[$descriptor:expr] {
+        $interface:path[$descriptor:expr_2021] {
             native: $native:ident($on_transact:path),
             proxy: $proxy:ident {
-                $($fname:ident: $fty:ty = $finit:expr),*
+                $($fname:ident: $fty:ty = $finit:expr_2021),*
             },
             $(async: $async_interface:ident $(($try_into_local_async:ident))?,)?
-             $(functionNames: [$($fn:expr),* $(,)?],)?
+             $(functionNames: [$($fn:expr_2021),* $(,)?],)?
         }
     } => {
         $crate::declare_binder_interface! {
@@ -1074,14 +1078,14 @@ macro_rules! declare_binder_interface {
     };
 
     {
-        $interface:path[$descriptor:expr] {
+        $interface:path[$descriptor:expr_2021] {
             native: $native:ident($on_transact:path),
             proxy: $proxy:ident {
-                $($fname:ident: $fty:ty = $finit:expr),*
+                $($fname:ident: $fty:ty = $finit:expr_2021),*
             },
             $(async: $async_interface:ident $(($try_into_local_async:ident))?,)?
-            stability: $stability:expr,
-             $(functionNames: [$($fn:expr),* $(,)?],)?
+            stability: $stability:expr_2021,
+             $(functionNames: [$($fn:expr_2021),* $(,)?],)?
         }
     } => {
         $crate::declare_binder_interface! {
@@ -1100,19 +1104,19 @@ macro_rules! declare_binder_interface {
     };
 
     {
-        $interface:path[$descriptor:expr] {
-            @doc[$native_doc:expr]
+        $interface:path[$descriptor:expr_2021] {
+            @doc[$native_doc:expr_2021]
             native: $native:ident($on_transact:path),
 
-            @doc[$proxy_doc:expr]
+            @doc[$proxy_doc:expr_2021]
             proxy: $proxy:ident {
-                $($fname:ident: $fty:ty = $finit:expr),*
+                $($fname:ident: $fty:ty = $finit:expr_2021),*
             },
 
             $(async: $async_interface:ident $(($try_into_local_async:ident))?,)?
 
-            stability: $stability:expr,
-            $(functionNames: [$($fn:expr),* $(,)?],)?
+            stability: $stability:expr_2021,
+            $(functionNames: [$($fn:expr_2021),* $(,)?],)?
         }
     } => {
         #[doc = $proxy_doc]
@@ -1154,7 +1158,9 @@ macro_rules! declare_binder_interface {
 
                 #[cfg(not(any(android_vndk, android_ndk)))]
                 $crate::binder_impl::IBinderInternal::set_requesting_sid(&mut binder, features.set_requesting_sid);
-                $crate::binder_impl::IBinderInternal::set_inherit_rt(&mut binder, features.set_inherit_rt);
+
+                #[cfg(not(android_ndk))]
+		$crate::binder_impl::IBinderInternal::set_inherit_rt(&mut binder, features.set_inherit_rt);
                 $crate::Strong::new(alloc::boxed::Box::new(binder))
             }
 
@@ -1397,8 +1403,8 @@ macro_rules! declare_binder_interface {
 macro_rules! declare_binder_enum {
     {
         $( #[$attr:meta] )*
-        $enum:ident : [$backing:ty; $size:expr] {
-            $( $( #[$value_attr:meta] )* $name:ident = $value:expr, )*
+        $enum:ident : [$backing:ty; $size:expr_2021] {
+            $( $( #[$value_attr:meta] )* $name:ident = $value:expr_2021, )*
         }
     } => {
         $( #[$attr] )*

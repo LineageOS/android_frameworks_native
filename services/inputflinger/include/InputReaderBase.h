@@ -17,6 +17,7 @@
 #pragma once
 
 #include <android/os/IInputConstants.h>
+#include <input/DisplayTopologyGraph.h>
 #include <input/DisplayViewport.h>
 #include <input/Input.h>
 #include <input/InputDevice.h>
@@ -30,6 +31,7 @@
 #include <utils/Errors.h>
 #include <utils/RefBase.h>
 
+#include <bitset>
 #include <map>
 #include <optional>
 #include <set>
@@ -116,8 +118,13 @@ struct InputReaderConfiguration {
         // The axis remapping has changed.
         AXIS_REMAPPING = 1u << 17,
 
+        // The device state has changed.
+        // Only device entering/exiting a slate state triggers this change. To check the state, read
+        // the isSlateDeviceState field.
+        DEVICE_STATE = 1u << 18,
+
         // Volume keys rotation option changed.
-        VOLUME_KEYS_ROTATION = 1u << 18,
+        VOLUME_KEYS_ROTATION = 1u << 19,
 
         // All devices must be reopened.
         MUST_REOPEN = 1u << 31,
@@ -254,6 +261,9 @@ struct InputReaderConfiguration {
     // secondary action.
     bool mouseSwapPrimaryButtonEnabled;
 
+    // True if the device is currently in slate device state.
+    bool isSlateDeviceState;
+
     // Remap volume keys according to display rotation
     // 0 - disabled, 1 - phone or hybrid rotation mode, 2 - tablet rotation mode
     int volumeKeysRotationMode;
@@ -284,6 +294,7 @@ struct InputReaderConfiguration {
             stylusPointerIconEnabled(false),
             mouseReverseVerticalScrollingEnabled(false),
             mouseSwapPrimaryButtonEnabled(false),
+            isSlateDeviceState(false),
             volumeKeysRotationMode(0) {}
 
     std::optional<DisplayViewport> getDisplayViewportByType(ViewportType type) const;
@@ -352,6 +363,9 @@ public:
     /* Determine whether physical keys exist for the given framework-domain key codes. */
     virtual bool hasKeys(DeviceId deviceId, uint32_t sourceMask,
                          const std::vector<int32_t>& keyCodes, uint8_t* outFlags) = 0;
+
+    /* Return a bitmask of all supported motion event buttons. */
+    virtual std::bitset<32> getSupportedButtons(DeviceId deviceId, uint32_t sourceMask) const = 0;
 
     /* Requests that a reconfiguration of all input devices.
      * The changes flag is a bitfield that indicates what has changed and whether
@@ -422,6 +436,12 @@ public:
     /* Notifies that mouse cursor faded due to typing. */
     virtual void notifyMouseCursorFadedOnTyping() = 0;
 
+    /* Notifies the reader of display topology changes. */
+    virtual void onDisplayTopologyChanged(DisplayTopologyGraph&& topology) = 0;
+
+    /* Notifies the reader that the input method editor connection state has changed. */
+    virtual void setInputMethodConnectionIsActive(bool isActive) = 0;
+
     /* Set whether the given input device can wake up the kernel from sleep
      * when it generates input events. By default, usually only internal (built-in)
      * input devices can wake the kernel from sleep. For an external input device
@@ -431,6 +451,18 @@ public:
      * Returns true if setting power wakeup was successful.
      */
     virtual bool setKernelWakeEnabled(DeviceId deviceId, bool enabled) = 0;
+
+    /**
+     * Get the kernel wakeup event_count for an input device.
+     * For a given wakeup source, the kernel tracks various metrics related
+     * to usage. The event_count tracks the number of signaled wakeup events
+     * from the source.
+     *
+     * Details in: 'include/linux/pm_wakeup.h'
+     *
+     * Returns the wakeup event_count for an input device, if it is available.
+     */
+    virtual std::optional<int64_t> getKernelWakeupEventCount(DeviceId deviceId) const = 0;
 };
 
 // --- TouchAffineTransformation ---

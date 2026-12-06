@@ -60,11 +60,9 @@ enum Commands {
         delay: i32,
     },
 
-    #[command(
-        about = "state = [enabled | disabled] When enabled, it disables Hardware Overlays, \
+    #[command(about = "state = [enabled | disabled] When enabled, it disables Hardware Overlays, \
                       and routes all window composition to the GPU. This can help check if \
-                      there is a bug in HW Composer."
-    )]
+                      there is a bug in HW Composer.")]
     ForceClientComposition { state: Option<String> },
 
     #[command(about = "state = [hide | show], displays the framerate in the top left corner.")]
@@ -77,18 +75,29 @@ enum Commands {
     ScheduleCommit,
 
     #[command(
-        about = "display_id = i64, Forcibly changes the pacesetter display to specified display, \
+        about = "display_id = u64, Forcibly changes the pacesetter display to specified display, \
                       which will persist until the display is removed or another ForcePacesetter \
                       or ResetForcedPacesetter call is made. Valid display IDs can be obtained   \
                       through: adb shell dumpsys SurfaceFlinger --display-ids"
     )]
-    ForcePacesetter { display_id: i64 },
+    ForcePacesetter { display_id: u64 },
 
     #[command(
         about = "Resets the forced pacesetter display selection made by the ForcePacesetter \
                         call. No-op if there was no forced pacesetter display set."
     )]
     ResetForcedPacesetter,
+
+    #[command(about = "constraints = string, Set debug mode display constraints. \
+                 Omit constraints to clear them. \
+                 Rules are separated by ';'. Constraints within a rule are separated by ','. \
+                 A mode is rejected if it violates ANY matching rule (OR logic between rules). \
+                 A rule matches if the mode satisfies the selector (e.g. 'displays=external') \
+                 AND violates the constraint (e.g. 'max_pixel_count=8M'). \
+                 Example: sfdo debug-mode-constraints \"displays=external,max_pixel_count=2M;max_pixel_count=8M\" \
+                 This rejects modes on EXTERNAL displays if they exceed 2M pixels, \
+                 OR modes on ANY display if they exceed 8M pixels in total.")]
+    DebugModeConstraints { constraints: Option<String> },
 }
 
 /// sfdo command line tool
@@ -161,12 +170,16 @@ fn main() {
             }
         }
         Some(Commands::ForcePacesetter { display_id }) => {
-            let res = composer_service.forcePacesetter(*display_id);
+            let res = composer_service.forcePacesetter(*display_id as i64);
             print_result("forcePacesetter", res);
         }
         Some(Commands::ResetForcedPacesetter) => {
             let res = composer_service.resetForcedPacesetter();
             print_result("resetForcedPacesetter", res);
+        }
+        Some(Commands::DebugModeConstraints { constraints }) => {
+            let res = composer_service.setDebugDisplayModeConstraints(constraints.as_deref());
+            print_result("setDebugDisplayModeConstraints", res);
         }
         None => {
             println!("Execute SurfaceFlinger internal commands.");

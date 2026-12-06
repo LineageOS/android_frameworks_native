@@ -44,7 +44,7 @@ mod bindings {
 }
 
 macro_rules! assert_eq {
-    ($left:expr, $right:expr $(,)?) => {
+    ($left:expr_2021, $right:expr_2021 $(,)?) => {
         match (&$left, &$right) {
             (left, right) => {
                 if *left != *right {
@@ -64,7 +64,7 @@ macro_rules! assert_eq {
 }
 
 macro_rules! assert {
-    ($expr:expr) => {
+    ($expr:expr_2021) => {
         if !$expr {
             eprintln!("assertion failed: `{:?}`, {}:{}:{}", $expr, file!(), line!(), column!());
             return Err(StatusCode::FAILED_TRANSACTION);
@@ -77,7 +77,7 @@ static SERVICE: OnceLock<SpIBinder> = OnceLock::new();
 /// Start binder service and return a raw AIBinder pointer to it.
 ///
 /// Safe to call multiple times, only creates the service once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_service() -> *mut c_void {
     let service = SERVICE
         .get_or_init(|| BnReadParcelTest::new_binder((), BinderFeatures::default()).as_binder());

@@ -42,7 +42,7 @@ class VSyncTracker;
 // TODO (b/145217110): consider renaming.
 class VSyncReactor : public VsyncController {
 public:
-    VSyncReactor(PhysicalDisplayId, std::unique_ptr<Clock> clock, VSyncTracker& tracker,
+    VSyncReactor(DisplayIdVariant, std::unique_ptr<Clock> clock, VSyncTracker& tracker,
                  size_t pendingFenceLimit, bool supportKernelIdleTimer);
     ~VSyncReactor();
 
@@ -112,7 +112,7 @@ private:
             REQUIRES(mMutex);
     bool updateTrackerWithSignaledFences() REQUIRES(mMutex);
 
-    const PhysicalDisplayId mId;
+    const DisplayIdVariant mId;
     std::unique_ptr<Clock> const mClock;
     VSyncTracker& mTracker;
     size_t const mPendingLimit;

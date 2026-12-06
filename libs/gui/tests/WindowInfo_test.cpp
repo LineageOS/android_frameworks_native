@@ -85,6 +85,8 @@ TEST(WindowInfo, Parcelling) {
     i.focusTransferTarget = new BBinder();
     i.cloneLayerStackTransform = ui::Transform();
     i.cloneLayerStackTransform->set({5, -1, 100, 4, 0, 40, 0, 0, 1});
+    i.focusGroup = 12;
+    i.verifiedTransparentRegion.set(Rect(1, 2, 3, 4));
 
     Parcel p;
     i.writeToParcel(&p);
@@ -115,6 +117,18 @@ TEST(WindowInfo, Parcelling) {
     ASSERT_EQ(i.applicationInfo, i2.applicationInfo);
     ASSERT_EQ(i.focusTransferTarget, i2.focusTransferTarget);
     ASSERT_EQ(i.cloneLayerStackTransform, i2.cloneLayerStackTransform);
+    ASSERT_EQ(i.focusGroup, i2.focusGroup);
+    ASSERT_TRUE(i.verifiedTransparentRegion.hasSameRects(i2.verifiedTransparentRegion));
+}
+
+TEST(WindowInfo, VerifiedTransparentRegion) {
+    WindowInfo i1, i2;
+    i1.verifiedTransparentRegion.set(Rect(10, 20, 30, 40));
+    i2.verifiedTransparentRegion.set(Rect(10, 20, 30, 40));
+    ASSERT_EQ(i1, i2);
+
+    i2.verifiedTransparentRegion.set(Rect(10, 20, 50, 60));
+    ASSERT_NE(i1, i2);
 }
 
 TEST(WindowInfo, ParcelNameTruncation) {

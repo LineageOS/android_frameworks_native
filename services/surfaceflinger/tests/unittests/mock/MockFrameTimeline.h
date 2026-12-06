@@ -26,7 +26,7 @@ class FrameTimeline : public android::scheduler::impl::FrameTimeline {
     // No need to create mocks for SurfaceFrame and TokenManager yet. They are very small components
     // and do not have external dependencies like perfetto.
 public:
-    FrameTimeline(std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid);
+    FrameTimeline(std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid);
     ~FrameTimeline();
 
     MOCK_METHOD(void, onBootFinished, (), (override));
@@ -37,6 +37,9 @@ public:
                 (nsecs_t, const std::shared_ptr<FenceTime>&, const std::shared_ptr<FenceTime>&),
                 (override));
     MOCK_METHOD(float, computeFps, (const std::unordered_set<int32_t>&), (override));
+    MOCK_METHOD(void, setHasReliablePresentFences, (bool), (override));
+    MOCK_METHOD(void, populatePowerTimeline, (adpf::CompositionDataWrapper & powerTimeline),
+                (override));
 };
 
 } // namespace android::mock

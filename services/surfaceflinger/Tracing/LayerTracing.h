@@ -87,7 +87,9 @@ EOF
 class LayerTracing {
 public:
     using Mode = perfetto::protos::pbzero::SurfaceFlingerLayersConfig::Mode;
-    using OnLayersSnapshotCallback = std::function<void(perfetto::protos::LayersSnapshotProto&&)>;
+    using OnLayersSnapshotCallback =
+            std::function<void(com::android::internal::LayersSnapshotProto&&)>;
+    using OnLayersPatchCallback = std::function<void(com::android::internal::LayersPatchProto&&)>;
 
     enum Flag : uint32_t {
         TRACE_INPUT = 1 << 1,
@@ -104,6 +106,8 @@ public:
     ~LayerTracing();
     void setTakeLayersSnapshotProtoFunction(
             const std::function<void(uint32_t, const OnLayersSnapshotCallback&)>&);
+    void setTakeInitialLayersPatchProtoFunction(
+            const std::function<void(uint32_t, const OnLayersPatchCallback&)>&);
     void setTransactionTracing(TransactionTracing&);
 
     // Start event from perfetto data source
@@ -113,22 +117,32 @@ public:
     // Stop event from perfetto data source
     void onStop(Mode mode, uint32_t flags, std::function<void()>&& deferredStopDone);
 
-    void addProtoSnapshotToOstream(perfetto::protos::LayersSnapshotProto&& snapshot, Mode mode);
+    void addProtoSnapshotToOstream(com::android::internal::LayersSnapshotProto&& snapshot,
+                                   Mode mode);
     bool isActiveTracingStarted() const;
+    bool isProtoVmTracingActive() const;
     uint32_t getActiveTracingFlags() const;
+    uint32_t getProtoVmTracingFlags() const;
     bool isActiveTracingFlagSet(Flag flag) const;
-    static perfetto::protos::LayersTraceFileProto createTraceFileProto();
+    void writePatchToPerfetto(const com::android::internal::LayersPatchProto& snapshot);
+    void writePatchBytesToPerfetto(const uint8_t* data, size_t size, int64_t elapsedRealtimeNanos);
+    static com::android::internal::LayersTraceFileProto createTraceFileProto();
 
 private:
-    void writeSnapshotToStream(perfetto::protos::LayersSnapshotProto&& snapshot) const;
-    void writeSnapshotToPerfetto(const perfetto::protos::LayersSnapshotProto& snapshot, Mode mode);
+    void writeSnapshotToStream(com::android::internal::LayersSnapshotProto&& snapshot) const;
+    void writeSnapshotToPerfetto(const com::android::internal::LayersSnapshotProto& snapshot,
+                                 Mode mode);
+
     bool checkAndUpdateLastVsyncIdWrittenToPerfetto(Mode mode, std::int64_t vsyncId);
 
     std::function<void(uint32_t, const OnLayersSnapshotCallback&)> mTakeLayersSnapshotProto;
+    std::function<void(uint32_t, const OnLayersPatchCallback&)> mTakeInitialLayersPatchProto;
     TransactionTracing* mTransactionTracing;
 
     std::atomic<bool> mIsActiveTracingStarted{false};
+    std::atomic<bool> mIsProtoVmTracingActive{false};
     std::atomic<uint32_t> mActiveTracingFlags{0};
+    std::atomic<uint32_t> mProtoVmTracingFlags{0};
     std::atomic<std::int64_t> mLastVsyncIdWrittenToPerfetto{-1};
     std::optional<std::reference_wrapper<std::ostream>> mOutStream;
 };

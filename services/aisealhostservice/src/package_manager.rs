@@ -14,8 +14,8 @@
 
 //! Wrapper over IPackageManagerNative.
 
-use anyhow::{anyhow, bail, Context, Result};
-use binder::{wait_for_interface, ThreadState};
+use anyhow::{Context, Result, anyhow, bail};
+use binder::{ThreadState, wait_for_interface};
 use packagemanager_aidl::aidl::android::content::pm::{
     IPackageManagerNative::IPackageManagerNative, PackageInfoNative::PackageInfoNative,
 };

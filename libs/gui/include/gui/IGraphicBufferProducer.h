@@ -49,6 +49,11 @@
 #include <com_android_graphics_libgui_flags.h>
 
 namespace android {
+
+namespace gui {
+class IBLASTBufferQueue;
+}
+
 // ----------------------------------------------------------------------------
 
 class IProducerListener;
@@ -110,7 +115,11 @@ public:
         USE_BUFFER_HUB = 0x62687562, // 'bhub'
     };
 
+#ifndef NO_BINDER
     struct SurfaceConfig : public Parcelable {
+#else
+    struct SurfaceConfig {
+#endif
         SurfaceConfig() = default;
 
         // Moveable.
@@ -120,12 +129,16 @@ public:
         SurfaceConfig(const SurfaceConfig& src) = delete;
         SurfaceConfig& operator=(const SurfaceConfig& src) = delete;
 
+        uint64_t uniqueId = 0;
         String8 consumerName;
         size_t slotCount = BufferQueueDefs::NUM_BUFFER_SLOTS;
         bool isSlotExpansionAllowed = false;
+        uint32_t generationNumber = 0;
 
+#ifndef NO_BINDER
         virtual status_t writeToParcel(android::Parcel* parcel) const override;
         virtual status_t readFromParcel(const android::Parcel* parcel) override;
+#endif
     };
 
     virtual status_t getConfigForSurface(SurfaceConfig* outConfig);
@@ -382,12 +395,11 @@ public:
         QueueBufferInput() = default;
 
         inline void deflate(int64_t* outTimestamp, bool* outIsAutoTimestamp,
-                android_dataspace* outDataSpace,
-                Rect* outCrop, int* outScalingMode,
-                uint32_t* outTransform, sp<Fence>* outFence,
-                uint32_t* outStickyTransform = nullptr,
-                bool* outGetFrameTimestamps = nullptr,
-                int* outSlot = nullptr) const {
+                            android_dataspace* outDataSpace, Rect* outCrop, int* outScalingMode,
+                            uint32_t* outTransform, sp<Fence>* outFence,
+                            uint32_t* outStickyTransform = nullptr,
+                            bool* outGetFrameTimestamps = nullptr, int* outSlot = nullptr,
+                            bool* outIsDroppable = nullptr) const {
             *outTimestamp = timestamp;
             *outIsAutoTimestamp = bool(isAutoTimestamp);
             *outDataSpace = dataSpace;
@@ -403,6 +415,9 @@ public:
             }
             if (outSlot) {
                 *outSlot = slot;
+            }
+            if (outIsDroppable) {
+                *outIsDroppable = isDroppable;
             }
         }
 
@@ -437,6 +452,7 @@ public:
         sp<Fence> fence;
         Region surfaceDamage;
         bool getFrameTimestamps{false};
+        bool isDroppable{false};
         int slot{-1};
         HdrMetadata hdrMetadata;
         std::optional<PictureProfileHandle> pictureProfileHandle;
@@ -752,6 +768,9 @@ public:
     virtual status_t setProducerThrottlingEnabled(bool enabled);
     // Returns whether CPU throttling is enabled for Vulkan/EGL producers
     virtual status_t isProducerThrottlingEnabled(bool* outEnabled) const;
+
+    // Gets the BLASTBufferQueue instance for this producer, if it exists.
+    virtual sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const;
 
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_EXTENDEDALLOCATE)
     virtual status_t setAdditionalOptions(const std::vector<gui::AdditionalOptions>& options);

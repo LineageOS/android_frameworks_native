@@ -35,6 +35,7 @@
 #include <chrono>
 #include <limits>
 #include <locale>
+#include <memory>
 
 #include <utils/JenkinsHash.h>
 
@@ -112,8 +113,16 @@ MultifileBlobCache::MultifileBlobCache(size_t maxKeySize, size_t maxValueSize, s
         mBuildId = debugBuildId;
     }
 
+    // Use the configured dir suffix if set
+    mMultifileDirSuffix = base::GetProperty("ro.egl.blobcache.multifile_dir_suffix", "");
+    std::string debugDirSuffix = base::GetProperty("debug.egl.blobcache.multifile_dir_suffix", "");
+    if (!debugDirSuffix.empty()) {
+        ALOGV("INIT: Using %s as multifile dir suffix", debugDirSuffix.c_str());
+        mMultifileDirSuffix = debugDirSuffix;
+    }
+
     // Establish the name of our multifile directory
-    mMultifileDirName = baseDir + ".multifile";
+    mMultifileDirName = baseDir + ".multifile" + mMultifileDirSuffix;
 
     // Set the hotcache limit to be large enough to contain one max entry
     // This ensure the hot cache is always large enough for single entry
@@ -147,10 +156,10 @@ MultifileBlobCache::MultifileBlobCache(size_t maxKeySize, size_t maxValueSize, s
 
     if (statusGood) {
         // Read all the files and gather details, then preload their contents
-        DIR* dir;
         struct dirent* entry;
-        if ((dir = opendir(mMultifileDirName.c_str())) != nullptr) {
-            while ((entry = readdir(dir)) != nullptr) {
+        std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(mMultifileDirName.c_str()), closedir);
+        if (dir != nullptr) {
+            while ((entry = readdir(dir.get())) != nullptr) {
                 if (entry->d_name == "."s || entry->d_name == ".."s ||
                     strcmp(entry->d_name, kMultifileBlobCacheStatusFile) == 0) {
                     continue;
@@ -270,7 +279,6 @@ MultifileBlobCache::MultifileBlobCache(size_t maxKeySize, size_t maxValueSize, s
                     munmap(mappedEntry, fileSize);
                 }
             }
-            closedir(dir);
         } else {
             ALOGE("Unable to open filename: %s", mMultifileDirName.c_str());
         }
@@ -851,16 +859,15 @@ bool MultifileBlobCache::applyLRU(size_t cacheSizeLimit, size_t cacheEntryLimit)
 
 // Clear the cache by removing all entries and deleting the directory
 bool MultifileBlobCache::clearCache() {
-    DIR* dir;
     struct dirent* entry;
-    dir = opendir(mMultifileDirName.c_str());
+    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(mMultifileDirName.c_str()), closedir);
     if (dir == nullptr) {
         ALOGE("CLEAR: Unable to open multifile dir: %s", mMultifileDirName.c_str());
         return false;
     }
 
     // Delete all entries and the status file
-    while ((entry = readdir(dir)) != nullptr) {
+    while ((entry = readdir(dir.get())) != nullptr) {
         if (entry->d_name == "."s || entry->d_name == ".."s) {
             continue;
         }
@@ -872,6 +879,9 @@ bool MultifileBlobCache::clearCache() {
             return false;
         }
     }
+
+    // Close directory stream before removing directory
+    dir.reset();
 
     // Delete the directory
     if (remove(mMultifileDirName.c_str()) != 0) {

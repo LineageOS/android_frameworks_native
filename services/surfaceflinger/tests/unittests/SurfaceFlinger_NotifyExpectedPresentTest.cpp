@@ -78,18 +78,18 @@ protected:
             surfaceFlinger.sendNotifyExpectedPresentHint(id);
         }
 
-        bool commit(PhysicalDisplayId, const scheduler::FrameTargets&) override {
-            return committed;
-        }
+        bool commit(DisplayIdVariant, const scheduler::FrameTargets&) override { return committed; }
 
-        CompositeResultsPerDisplay composite(PhysicalDisplayId pacesetterId,
+        CompositeResultsPerDisplay composite(DisplayIdVariant pacesetterId,
                                              const scheduler::FrameTargeters& targeters) override {
-            pacesetterIds.composite = pacesetterId;
+            pacesetterIds.composite = asDisplayId(pacesetterId);
             CompositeResultsPerDisplay results;
 
             for (const auto& [id, targeter] : targeters) {
-                vsyncIds.composite.emplace_back(id, targeter->target().vsyncId());
-                surfaceFlinger.resetNotifyExpectedPresentHintState(pacesetterId);
+                vsyncIds.composite.emplace_back(asDisplayId(id), targeter->target().vsyncId());
+                if (const auto physicalId = asPhysicalDisplayId(pacesetterId)) {
+                    surfaceFlinger.resetNotifyExpectedPresentHintState(*physicalId);
+                }
                 results.try_emplace(id,
                                     CompositeResult{.compositionCoverage =
                                                             CompositionCoverage::Hwc});
@@ -102,11 +102,11 @@ protected:
         void configure() override {}
 
         struct {
-            PhysicalDisplayId commit;
-            PhysicalDisplayId composite;
+            DisplayId commit;
+            DisplayId composite;
         } pacesetterIds;
 
-        using VsyncIds = std::vector<std::pair<PhysicalDisplayId, VsyncId>>;
+        using VsyncIds = std::vector<std::pair<DisplayId, VsyncId>>;
         struct {
             VsyncIds commit;
             VsyncIds composite;

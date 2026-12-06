@@ -66,11 +66,18 @@ public:
         nsecs_t intercept;
     };
 
+    enum class LastVsyncStatus {
+        Accepted,
+        Duplicated,
+        Unaligned,
+    };
+
     ModelAccuracy getModelAccuracy(nsecs_t timestamp) const final EXCLUDES(mMutex);
 
     VSyncPredictor::Model getVSyncPredictionModel() const EXCLUDES(mMutex);
 
     bool isVSyncInPhase(nsecs_t timePoint, Fps frameRate) final EXCLUDES(mMutex);
+    bool isVsyncValid(TimePoint expectedVsyncTime, uid_t uid) final EXCLUDES(mMutex);
 
     void setDisplayModePtr(ftl::NonNull<DisplayModePtr>) final EXCLUDES(mMutex);
 
@@ -83,6 +90,8 @@ public:
 
     void setRenderRate(Fps, bool applyImmediately, std::vector<FrameRateOverride>) final
             EXCLUDES(mMutex);
+    void setFrameRateOverrides(std::vector<FrameRateOverride> frameRateOverrides) final
+            EXCLUDES(mMutex);
 
     void onFrameBegin(TimePoint expectedPresentTime, FrameTime lastSignaledFrameTime) final
             EXCLUDES(mMutex);
@@ -92,6 +101,21 @@ public:
 
 private:
     friend struct VSyncPredictorTest;
+
+    template <typename F>
+    auto queryTimelineLocked(nsecs_t timePoint, F&& func) REQUIRES(mMutex) {
+        const auto model = getVSyncPredictionModelLocked();
+        const nsecs_t vsync = snapToVsync(timePoint - model.slope / 2);
+        purgeTimelines(TimePoint::fromNs(mClock->now()));
+
+        for (auto& timeline : mTimelines) {
+            if (timeline.isWithin(TimePoint::fromNs(vsync)) ==
+                VsyncTimeline::VsyncOnTimeline::Unique) {
+                return func(timeline, model, vsync);
+            }
+        }
+        return func(mTimelines.back(), model, vsync);
+    }
 
     struct VsyncSequence {
         nsecs_t vsyncTime;
@@ -105,15 +129,23 @@ private:
 
     class VsyncTimeline {
     public:
-        VsyncTimeline(TimePoint knownVsync, Period idealPeriod, std::optional<Fps> renderRateOpt);
+        VsyncTimeline(TimePoint knownVsync, Period idealPeriod, std::optional<Fps> renderRateOpt,
+                      std::unordered_map<uid_t, Fps> frameRateOverrides);
         std::optional<TimePoint> nextAnticipatedVSyncTimeFrom(
                 Model model, std::optional<Period> minFramePeriodOpt, nsecs_t vsyncTime,
                 MissedVsync lastMissedVsync, std::optional<nsecs_t> lastVsyncOpt = {});
-        void freeze(Model, TimePoint lastVsync, std::vector<FrameRateOverride>);
+        void freeze(Model, TimePoint lastVsync, std::vector<FrameRateOverride> frameRateOverrides);
         std::optional<TimePoint> validUntil() const { return mValidUntil; }
         bool isVSyncInPhase(Model, nsecs_t vsync, Fps frameRate);
+        bool isVsyncValid(Model model, nsecs_t vsync, uid_t uid);
         void shiftVsyncSequence(Duration phase, Period minFramePeriod);
         void setRenderRate(std::optional<Fps> renderRateOpt) { mRenderRateOpt = renderRateOpt; }
+        void setFrameRateOverrides(std::unordered_map<uid_t, Fps> frameRateOverrides) {
+            mFrameRateOverrides = std::move(frameRateOverrides);
+        }
+        const std::unordered_map<uid_t, Fps>& getFrameRateOverrides() const {
+            return mFrameRateOverrides;
+        }
 
         enum class VsyncOnTimeline {
             Unique,  // Within timeline, not shared with next timeline.
@@ -126,13 +158,12 @@ private:
         nsecs_t snapToVsyncAlignedWithRenderRate(Model model, nsecs_t vsync);
         VsyncSequence getVsyncSequenceLocked(Model, nsecs_t vsync);
         std::optional<VsyncSequence> makeVsyncSequence(TimePoint knownVsync);
-        // Get the phase for vsync sequence where all the provided frameRateOverrides align
-        // from the vsync provided.
-        int64_t getFreezeSequencePhase(Model, TimePoint vsync,
-                                       std::vector<FrameRateOverride> frameRateOverrides);
+        int64_t getFreezeSequencePhase(Model, nsecs_t vsync,
+                                       const std::unordered_map<uid_t, Fps>& overrides);
 
         const Period mIdealPeriod = Duration::fromNs(0);
         std::optional<Fps> mRenderRateOpt;
+        std::unordered_map<uid_t, Fps> mFrameRateOverrides;
         std::optional<TimePoint> mValidUntil;
         std::optional<VsyncSequence> mLastVsyncSequence;
     };
@@ -142,13 +173,18 @@ private:
     void clearTimestamps(bool clearTimelines) REQUIRES(mMutex);
 
     const std::unique_ptr<Clock> mClock;
-    const PhysicalDisplayId mId;
+    const DisplayIdVariant mId;
 
     inline void traceInt64If(const char* name, int64_t value) const;
     inline void traceInt64(const char* name, int64_t value) const;
 
     size_t next(size_t i) const REQUIRES(mMutex);
     bool validate(nsecs_t timestamp) const REQUIRES(mMutex);
+    LastVsyncStatus validateLastVsync(nsecs_t timestamp) REQUIRES(mMutex);
+
+    bool updateOneSampleModel(nsecs_t timestamp) REQUIRES(mMutex);
+    bool updateRegressionModel(nsecs_t timestamp) REQUIRES(mMutex);
+
     Model getVSyncPredictionModelLocked() const REQUIRES(mMutex);
     ModelAccuracy getModelAccuracyLocked(nsecs_t knownVsync) const REQUIRES(mMutex);
     HwVsyncStability calculateVsyncStability(nsecs_t timestamp) const REQUIRES(mMutex);
@@ -179,6 +215,7 @@ private:
 
     size_t mLastTimestampIndex GUARDED_BY(mMutex) = 0;
     std::vector<nsecs_t> mTimestamps GUARDED_BY(mMutex);
+    ui::RingBuffer<nsecs_t, 2> mRecentTimestamps GUARDED_BY(mMutex);
 
     // Rolling buffer of the last n error samples relative to the ideal period.
     // Used to calculate the standard deviation (stability) of the hardware vsync signal.

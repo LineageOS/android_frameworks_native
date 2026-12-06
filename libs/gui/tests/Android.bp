@@ -77,12 +77,11 @@ cc_test {
         "IGraphicBufferProducer_test.cpp",
         "LayerState_test.cpp",
         "LibGuiMain.cpp", // Custom gtest entrypoint
-        "MagicRingBuffer_test.cpp",
         "Malicious.cpp",
         "MultiTextureConsumer_test.cpp",
         "RegionSampling_test.cpp",
-        ":rendercommandbuffer_sources",
-        "RenderCommandBuffer_test.cpp",
+        "OoprQueue_test.cpp",
+        "OoprTransaction_test.cpp",
         "StreamSplitter_test.cpp",
         "Surface_test.cpp",
         "Surface2HGraphicBufferProducer_test.cpp",
@@ -98,6 +97,7 @@ cc_test {
         "testserver/TestServerClient.cpp",
         "testserver/TestServerHost.cpp",
         "TextureRenderer.cpp",
+        "TransactionCompletedListener_test.cpp",
         "TransactionState_test.cpp",
         "VsyncEventData_test.cpp",
         "WindowInfo_test.cpp",
@@ -106,9 +106,11 @@ cc_test {
     shared_libs: [
         "libSurfaceFlingerProp",
         "libGLESv1_CM",
+        "libaconfig_storage_read_api_cc",
         "libgui",
         "libgui_test_server_aidl-cpp",
         "libinput",
+        "libjnigraphics",
         "libnativedisplay",
     ],
 
@@ -120,6 +122,7 @@ cc_test {
 
     static_libs: [
         "libgmock",
+        "libgui_mocks",
     ],
 
     header_libs: ["libsurfaceflinger_headers"],

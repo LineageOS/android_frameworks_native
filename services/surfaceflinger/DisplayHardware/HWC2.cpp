@@ -418,6 +418,7 @@ Error Display::present(sp<Fence>* outPresentFence) {
         return error;
     }
 
+    mPresentCount++;
     *outPresentFence = sp<Fence>::make(presentFenceFd);
     return Error::NONE;
 }
@@ -512,12 +513,12 @@ Error Display::setVsyncEnabled(Vsync enabled)
     return static_cast<Error>(intError);
 }
 
-Error Display::validate(nsecs_t expectedPresentTime, int32_t frameIntervalNs, uint32_t* outNumTypes,
-                        uint32_t* outNumRequests) {
+Error Display::validate(nsecs_t expectedPresentTime, int32_t frameIntervalNs, int64_t vsyncId,
+                        uint32_t* outNumTypes, uint32_t* outNumRequests) {
     uint32_t numTypes = 0;
     uint32_t numRequests = 0;
-    auto intError = mComposer.validateDisplay(mId, expectedPresentTime, frameIntervalNs, &numTypes,
-                                              &numRequests);
+    auto intError = mComposer.validateDisplay(mId, expectedPresentTime, frameIntervalNs, vsyncId,
+                                              &numTypes, &numRequests);
     auto error = static_cast<Error>(intError);
     if (error != Error::NONE && !hasChangesError(error)) {
         return error;
@@ -529,20 +530,21 @@ Error Display::validate(nsecs_t expectedPresentTime, int32_t frameIntervalNs, ui
 }
 
 Error Display::presentOrValidate(nsecs_t expectedPresentTime, int32_t frameIntervalNs,
-                                 uint32_t* outNumTypes, uint32_t* outNumRequests,
+                                 int64_t vsyncId, uint32_t* outNumTypes, uint32_t* outNumRequests,
                                  sp<android::Fence>* outPresentFence, uint32_t* state) {
     uint32_t numTypes = 0;
     uint32_t numRequests = 0;
     int32_t presentFenceFd = -1;
     auto intError =
-            mComposer.presentOrValidateDisplay(mId, expectedPresentTime, frameIntervalNs, &numTypes,
-                                               &numRequests, &presentFenceFd, state);
+            mComposer.presentOrValidateDisplay(mId, expectedPresentTime, frameIntervalNs, vsyncId,
+                                               &numTypes, &numRequests, &presentFenceFd, state);
     auto error = static_cast<Error>(intError);
     if (error != Error::NONE && !hasChangesError(error)) {
         return error;
     }
 
     if (*state == 1) {
+        mPresentCount++;
         *outPresentFence = sp<Fence>::make(presentFenceFd);
     }
 

@@ -51,7 +51,7 @@ public:
     MOCK_METHOD(std::shared_ptr<HWC2::Layer>, createLayer, (HalDisplayId), (override));
     MOCK_METHOD(status_t, getDeviceCompositionChanges,
                 (HalDisplayId, bool, std::optional<std::chrono::steady_clock::time_point>, nsecs_t,
-                 Fps, std::optional<android::HWComposer::DeviceRequestedChanges>*));
+                 Fps, int64_t, std::optional<android::HWComposer::DeviceRequestedChanges>*));
     MOCK_METHOD(status_t, setClientTarget,
                 (HalDisplayId, uint32_t, const sp<Fence>&, const sp<GraphicBuffer>&, ui::Dataspace,
                  float),
@@ -64,6 +64,7 @@ public:
     MOCK_METHOD(void, disconnectDisplay, (HalDisplayId), (override));
     MOCK_METHOD(sp<Fence>, getPresentFence, (HalDisplayId), (const, override));
     MOCK_METHOD(nsecs_t, getPresentTimestamp, (PhysicalDisplayId), (const, override));
+    MOCK_METHOD(uint32_t, getPresentCount, (PhysicalDisplayId), (const, override));
     MOCK_METHOD(sp<Fence>, getLayerReleaseFence, (HalDisplayId, HWC2::Layer*), (const, override));
     MOCK_METHOD(status_t, setOutputBuffer,
                 (HalVirtualDisplayId, const sp<Fence>&, const sp<GraphicBuffer>&), (override));

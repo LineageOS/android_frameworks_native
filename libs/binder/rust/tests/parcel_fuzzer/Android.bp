@@ -11,10 +11,8 @@ rust_defaults {
     ],
     fuzz_config: {
         cc: [
-            "waghpawan@google.com",
-            "smoreland@google.com",
+            "devinmoore@google.com",
         ],
-        triage_assignee: "waghpawan@google.com",
         // hotlist "AIDL fuzzers bugs" on buganizer
         hotlists: ["4637097"],
     },

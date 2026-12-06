@@ -89,7 +89,7 @@ void SensorInputMapper::dump(std::string& dump) {
     dump += StringPrintf(INDENT3 " mHasHardwareTimestamp %d\n", mHasHardwareTimestamp);
     dump += INDENT3 "Sensors:\n";
     for (const auto& [sensorType, sensor] : mSensors) {
-        dump += StringPrintf(INDENT4 "%s\n", ftl::enum_string(sensorType).c_str());
+        dump += INDENT4 + ftl::enum_string(sensorType) + "\n";
         dump += StringPrintf(INDENT5 "enabled: %d\n", sensor.enabled);
         dump += StringPrintf(INDENT5 "samplingPeriod: %lld\n", sensor.samplingPeriod.count());
         dump += StringPrintf(INDENT5 "maxBatchReportLatency: %lld\n",
@@ -142,7 +142,7 @@ std::list<NotifyArgs> SensorInputMapper::reconfigure(nsecs_t when,
                 axisInfo.axis = -1;
                 // Check key layout map for sensor data mapping to axes
                 auto ret = getDeviceContext().mapSensor(abs);
-                if (ret.ok()) {
+                if (ret.has_value()) {
                     InputDeviceSensorType sensorType = (*ret).first;
                     int32_t sensorDataIndex = (*ret).second;
                     const Axis& axis = createAxis(axisInfo, rawAxisInfo.value());

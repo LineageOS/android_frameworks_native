@@ -36,6 +36,23 @@ enum TraverseBuffersReturnValues {
     DELETE_AND_CONTINUE_TRAVERSAL,
 };
 
+enum class LatchedFenceState {
+    Unset,
+    LatchedSignaled,           // The fence state was signaled when latched
+    LatchedUnsignaled,         // The fence state was unsignaled when latched
+    DelayLatchFenceUnsignaled, // The fence was unsignaled which caused a delay in latching the
+                               // buffer (latched signaled)
+    DelayLatchFenceLatchedUnsignaled, // The fence was unsignaled which caused a delay, and was
+                                      // eventually latched unsignaled
+};
+
+struct ResolvedTransparencyVerificationRequest {
+    uint32_t layerId = 0;
+    bool dispatchInput = false;
+
+    bool operator==(const ResolvedTransparencyVerificationRequest& rhs) const = default;
+};
+
 // Extends the client side composer state by resolving buffer.
 class ResolvedComposerState : public ComposerState {
 public:
@@ -47,6 +64,14 @@ public:
     uint32_t relativeParentId = UNASSIGNED_LAYER_ID;
     uint32_t touchCropId = UNASSIGNED_LAYER_ID;
     uint32_t stopLayerId = UNASSIGNED_LAYER_ID;
+    std::vector<ResolvedTransparencyVerificationRequest> layerIdsToVerifyTransparency;
+
+    std::optional<uint64_t> getFrameNumber() const {
+        if (!state.surface) return std::nullopt;
+        if (state.hasBufferChanges() && !externalTexture) return std::nullopt;
+        return state.getFrameNumber();
+    }
+    bool hasFrameUpdate() const { return getFrameNumber().has_value(); }
 };
 
 struct QueuedTransactionState {
@@ -62,8 +87,8 @@ struct QueuedTransactionState {
                            std::vector<uint64_t> uncacheBufferIds, int64_t postTime,
                            bool hasListenerCallbacks,
                            std::vector<ListenerCallbacks> listenerCallbacks, int originPid,
-                           int originUid, uint64_t transactionId,
-                           std::vector<uint64_t> mergedTransactionIds,
+                           int originUid, gui::Pid callingPidForFrameTimeline,
+                           uint64_t transactionId, std::vector<uint64_t> mergedTransactionIds,
                            std::vector<gui::EarlyWakeupInfo> earlyWakeupInfos,
                            std::vector<gui::TransactionBarrier> transactionBarriers)
           : frameTimelineInfo(frameTimelineInfo),
@@ -80,6 +105,7 @@ struct QueuedTransactionState {
             listenerCallbacks(std::move(listenerCallbacks)),
             originPid(originPid),
             originUid(originUid),
+            callingPidForFrameTimeline(callingPidForFrameTimeline),
             id(transactionId),
             mergedTransactionIds(std::move(mergedTransactionIds)),
             earlyWakeupInfos(std::move(earlyWakeupInfos)),
@@ -89,7 +115,7 @@ struct QueuedTransactionState {
     template <typename Visitor>
     void traverseStatesWithBuffers(Visitor&& visitor) const {
         for (const auto& state : states) {
-            if (state.state.hasBufferChanges() && state.externalTexture && state.state.surface) {
+            if (state.hasFrameUpdate()) {
                 visitor(state.state);
             }
         }
@@ -98,7 +124,7 @@ struct QueuedTransactionState {
     template <typename Visitor>
     void traverseStatesWithBuffersWhileTrue(Visitor&& visitor) NO_THREAD_SAFETY_ANALYSIS {
         for (auto state = states.begin(); state != states.end();) {
-            if (state->state.hasBufferChanges() && state->externalTexture && state->state.surface) {
+            if (state->hasFrameUpdate()) {
                 int result = visitor(*state);
                 if (result == STOP_TRAVERSAL) return;
                 if (result == DELETE_AND_CONTINUE_TRAVERSAL) {
@@ -147,12 +173,15 @@ struct QueuedTransactionState {
     std::vector<ListenerCallbacks> listenerCallbacks;
     int originPid;
     int originUid;
+    gui::Pid callingPidForFrameTimeline = gui::Pid::INVALID;
     uint64_t id;
     bool sentFenceTimeoutWarning = false;
+    LatchedFenceState latchedFenceState = LatchedFenceState::Unset;
     std::vector<uint64_t> mergedTransactionIds;
     std::vector<gui::EarlyWakeupInfo> earlyWakeupInfos;
     std::vector<gui::TransactionBarrier> transactionBarriers;
     ftl::Flags<adpf::Workload> workloadHint;
+    std::vector<TransactionScreenCaptureRequest> screenCaptureRequests;
 
 private:
     friend class TransactionTracingTest_addTransactions_Test;

@@ -26,10 +26,6 @@
 #include <input/InputTransport.h>
 #include <input/ScopedFlagOverride.h>
 
-using android::base::Result;
-using android::base::testing::Ok;
-using testing::Not;
-
 namespace android {
 
 namespace input_flags = com::android::input::flags;
@@ -82,7 +78,7 @@ struct PublishMotionArgs {
     const float xCursorPosition = 1.3;
     const float yCursorPosition = 50.6;
     std::array<uint8_t, 32> hmac;
-    int32_t flags;
+    ftl::Flags<MotionFlag> flags;
     ui::Transform transform;
     ui::Transform rawTransform;
     const nsecs_t eventTime;
@@ -105,11 +101,10 @@ PublishMotionArgs::PublishMotionArgs(int32_t inAction, nsecs_t inDownTime,
     hmac = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
             16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
 
-    flags = AMOTION_EVENT_FLAG_WINDOW_IS_OBSCURED |
-            AMOTION_EVENT_PRIVATE_FLAG_SUPPORTS_ORIENTATION |
-            AMOTION_EVENT_PRIVATE_FLAG_SUPPORTS_DIRECTIONAL_ORIENTATION;
+    flags = {MotionFlag::WINDOW_IS_OBSCURED, MotionFlag::SUPPORTS_ORIENTATION,
+             MotionFlag::SUPPORTS_DIRECTIONAL_ORIENTATION};
     if (action == AMOTION_EVENT_ACTION_CANCEL) {
-        flags |= AMOTION_EVENT_FLAG_CANCELED;
+        flags |= MotionFlag::CANCELED;
     }
     pointerCount = pointers.size();
     for (size_t i = 0; i < pointerCount; i++) {
@@ -128,7 +123,7 @@ PublishMotionArgs::PublishMotionArgs(int32_t inAction, nsecs_t inDownTime,
         pointerCoords[i].setAxisValue(AMOTION_EVENT_AXIS_TOUCH_MAJOR, 1.5 * i);
         pointerCoords[i].setAxisValue(AMOTION_EVENT_AXIS_TOUCH_MINOR, 1.7 * i);
         pointerCoords[i].setAxisValue(AMOTION_EVENT_AXIS_TOOL_MAJOR, 2.5 * i);
-        pointerCoords[i].setAxisValue(AMOTION_EVENT_AXIS_TOOL_MAJOR, 2.7 * i);
+        pointerCoords[i].setAxisValue(AMOTION_EVENT_AXIS_TOOL_MINOR, 2.7 * i);
         pointerCoords[i].setAxisValue(AMOTION_EVENT_AXIS_ORIENTATION, 3.5 * i);
     }
     transform.set({xScale, 0, xOffset, 0, yScale, yOffset, 0, 0, 1});
@@ -145,7 +140,7 @@ void verifyArgsEqualToEvent(const PublishMotionArgs& args, const MotionEvent& mo
     EXPECT_EQ(args.hmac, motionEvent.getHmac());
     EXPECT_EQ(args.action, motionEvent.getAction());
     EXPECT_EQ(args.downTime, motionEvent.getDownTime());
-    EXPECT_EQ(args.flags, static_cast<int32_t>(motionEvent.getFlags().get()));
+    EXPECT_EQ(args.flags, motionEvent.getFlags());
     EXPECT_EQ(args.metaState, motionEvent.getMetaState());
     EXPECT_EQ(args.buttonState, motionEvent.getButtonState());
     EXPECT_EQ(args.classification, motionEvent.getClassification());
@@ -210,8 +205,9 @@ void sendAndVerifyFinishedSignal(InputConsumer& consumer, InputPublisher& publis
                                  nsecs_t publishTime) {
     status_t status = consumer.sendFinishedSignal(seq, false);
     ASSERT_EQ(OK, status) << "consumer sendFinishedSignal should return OK";
-    Result<InputPublisher::ConsumerResponse> result = publisher.receiveConsumerResponse();
-    ASSERT_THAT(result, Ok()) << "receiveConsumerResponse should return OK";
+    std::expected<InputPublisher::ConsumerResponse, status_t> result =
+            publisher.receiveConsumerResponse();
+    ASSERT_TRUE(result.has_value()) << "receiveConsumerResponse should return OK";
     ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*result));
     const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*result);
     ASSERT_EQ(seq, finish.seq)
@@ -270,8 +266,7 @@ private:
 };
 
 TEST_F(InputPublisherAndConsumerTest, GetChannel_ReturnsTheChannel) {
-    ASSERT_EQ(mPublisher->getChannel().getConnectionToken(),
-              mConsumer->getChannel()->getConnectionToken());
+    ASSERT_EQ(mPublisher->getChannel().getConnectionToken(), mConsumer->getInputChannelToken());
 }
 
 void InputPublisherAndConsumerTest::publishAndConsumeKeyEvent() {
@@ -306,7 +301,7 @@ void InputPublisherAndConsumerTest::publishAndConsumeKeyEvent() {
     InputEvent* event;
     auto [consumeResult, unfinishedInputMessages] =
             mConsumer->consume(&mEventFactory, /*consumeBatches=*/true, -1, &consumeSeq, &event);
-    ASSERT_THAT(consumeResult, Ok()) << "consumer consume should return OK";
+    ASSERT_TRUE(consumeResult.has_value()) << "consumer consume should return OK";
     EXPECT_FALSE(mConsumer->probablyHasInput())
             << "no events should be waiting after being consumed";
 
@@ -334,8 +329,9 @@ void InputPublisherAndConsumerTest::publishAndConsumeKeyEvent() {
     ASSERT_EQ(OK, status)
             << "consumer sendFinishedSignal should return OK";
 
-    Result<InputPublisher::ConsumerResponse> result = mPublisher->receiveConsumerResponse();
-    ASSERT_THAT(result, Ok()) << "receiveConsumerResponse should return OK";
+    std::expected<InputPublisher::ConsumerResponse, status_t> result =
+            mPublisher->receiveConsumerResponse();
+    ASSERT_TRUE(result.has_value()) << "receiveConsumerResponse should return OK";
     ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*result));
     const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*result);
     ASSERT_EQ(seq, finish.seq)
@@ -386,8 +382,8 @@ void InputPublisherAndConsumerTest::publishAndConsumeBatchedMotionMove(nsecs_t d
     auto [consumeResult, unfinishedInputMessages] =
             mConsumer->consume(&mEventFactory,
                                /*consumeBatches=*/false, -1, &consumeSeq, &event);
-    ASSERT_THAT(consumeResult, Not(Ok()));
-    ASSERT_EQ(WOULD_BLOCK, consumeResult.error().code())
+    ASSERT_FALSE(consumeResult.has_value());
+    ASSERT_EQ(WOULD_BLOCK, consumeResult.error())
             << "consumer consume should return WOULD_BLOCK when a new batch is started";
     ASSERT_TRUE(mConsumer->hasPendingBatch()) << "consume should have created a batch";
     EXPECT_TRUE(mConsumer->probablyHasInput())
@@ -406,7 +402,7 @@ void InputPublisherAndConsumerTest::publishAndConsumeMotionEvent(
     InputEvent* event;
     auto [consumeResult, unfinishedInputMessages] =
             mConsumer->consume(&mEventFactory, /*consumeBatches=*/true, -1, &consumeSeq, &event);
-    ASSERT_THAT(consumeResult, Ok()) << "consumer consume should return OK";
+    ASSERT_TRUE(consumeResult.has_value()) << "consumer consume should return OK";
     ASSERT_TRUE(event != nullptr)
             << "consumer should have returned non-NULL event";
     ASSERT_EQ(InputEventType::MOTION, event->getType())
@@ -423,16 +419,17 @@ void InputPublisherAndConsumerTest::publishAndConsumeFocusEvent() {
     constexpr uint32_t seq = 15;
     int32_t eventId = InputEvent::nextId();
     constexpr bool hasFocus = true;
+    constexpr android::os::FocusDirection direction = android::os::FocusDirection::FORWARD;
     const nsecs_t publishTime = systemTime(SYSTEM_TIME_MONOTONIC);
 
-    status = mPublisher->publishFocusEvent(seq, eventId, hasFocus);
+    status = mPublisher->publishFocusEvent(seq, eventId, hasFocus, direction);
     ASSERT_EQ(OK, status) << "publisher publishFocusEvent should return OK";
 
     uint32_t consumeSeq;
     InputEvent* event;
     auto [consumeResult, unfinishedInputMessages] =
             mConsumer->consume(&mEventFactory, /*consumeBatches=*/true, -1, &consumeSeq, &event);
-    ASSERT_THAT(consumeResult, Ok()) << "consumer consume should return OK";
+    ASSERT_TRUE(consumeResult.has_value()) << "consumer consume should return OK";
 
     ASSERT_TRUE(event != nullptr) << "consumer should have returned non-NULL event";
     ASSERT_EQ(InputEventType::FOCUS, event->getType())
@@ -442,12 +439,14 @@ void InputPublisherAndConsumerTest::publishAndConsumeFocusEvent() {
     EXPECT_EQ(seq, consumeSeq);
     EXPECT_EQ(eventId, focusEvent->getId());
     EXPECT_EQ(hasFocus, focusEvent->getHasFocus());
+    EXPECT_EQ(direction, focusEvent->getDirection());
 
     status = mConsumer->sendFinishedSignal(seq, true);
     ASSERT_EQ(OK, status) << "consumer sendFinishedSignal should return OK";
 
-    Result<InputPublisher::ConsumerResponse> result = mPublisher->receiveConsumerResponse();
-    ASSERT_THAT(result, Ok()) << "receiveConsumerResponse should return OK";
+    std::expected<InputPublisher::ConsumerResponse, status_t> result =
+            mPublisher->receiveConsumerResponse();
+    ASSERT_TRUE(result.has_value()) << "receiveConsumerResponse should return OK";
     ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*result));
     const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*result);
 
@@ -474,7 +473,7 @@ void InputPublisherAndConsumerTest::publishAndConsumeCaptureEvent() {
     InputEvent* event;
     auto [consumeResult, unfinishedInputMessages] =
             mConsumer->consume(&mEventFactory, /*consumeBatches=*/true, -1, &consumeSeq, &event);
-    ASSERT_THAT(consumeResult, Ok()) << "consumer consume should return OK";
+    ASSERT_TRUE(consumeResult.has_value()) << "consumer consume should return OK";
 
     ASSERT_TRUE(event != nullptr) << "consumer should have returned non-NULL event";
     ASSERT_EQ(InputEventType::CAPTURE, event->getType())
@@ -488,8 +487,9 @@ void InputPublisherAndConsumerTest::publishAndConsumeCaptureEvent() {
     status = mConsumer->sendFinishedSignal(seq, true);
     ASSERT_EQ(OK, status) << "consumer sendFinishedSignal should return OK";
 
-    Result<InputPublisher::ConsumerResponse> result = mPublisher->receiveConsumerResponse();
-    ASSERT_THAT(result, Ok()) << "receiveConsumerResponse should return OK";
+    std::expected<InputPublisher::ConsumerResponse, status_t> result =
+            mPublisher->receiveConsumerResponse();
+    ASSERT_TRUE(result.has_value()) << "receiveConsumerResponse should return OK";
     ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*result));
     const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*result);
     ASSERT_EQ(seq, finish.seq)
@@ -508,16 +508,18 @@ void InputPublisherAndConsumerTest::publishAndConsumeDragEvent() {
     constexpr bool isExiting = false;
     constexpr float x = 10;
     constexpr float y = 15;
+    constexpr uint32_t source = AINPUT_SOURCE_MOUSE;
+    constexpr int32_t metaState = AMETA_ALT_ON;
     const nsecs_t publishTime = systemTime(SYSTEM_TIME_MONOTONIC);
 
-    status = mPublisher->publishDragEvent(seq, eventId, x, y, isExiting);
+    status = mPublisher->publishDragEvent(seq, eventId, x, y, isExiting, source, metaState);
     ASSERT_EQ(OK, status) << "publisher publishDragEvent should return OK";
 
     uint32_t consumeSeq;
     InputEvent* event;
     auto [consumeResult, unfinishedInputMessages] =
             mConsumer->consume(&mEventFactory, /*consumeBatches=*/true, -1, &consumeSeq, &event);
-    ASSERT_THAT(consumeResult, Ok()) << "consumer consume should return OK";
+    ASSERT_TRUE(consumeResult.has_value()) << "consumer consume should return OK";
 
     ASSERT_TRUE(event != nullptr) << "consumer should have returned non-NULL event";
     ASSERT_EQ(InputEventType::DRAG, event->getType())
@@ -529,12 +531,15 @@ void InputPublisherAndConsumerTest::publishAndConsumeDragEvent() {
     EXPECT_EQ(isExiting, dragEvent.isExiting());
     EXPECT_EQ(x, dragEvent.getX());
     EXPECT_EQ(y, dragEvent.getY());
+    EXPECT_EQ(source, dragEvent.getSource());
+    EXPECT_EQ(metaState, dragEvent.getMetaState());
 
     status = mConsumer->sendFinishedSignal(seq, true);
     ASSERT_EQ(OK, status) << "consumer sendFinishedSignal should return OK";
 
-    Result<InputPublisher::ConsumerResponse> result = mPublisher->receiveConsumerResponse();
-    ASSERT_THAT(result, Ok()) << "receiveConsumerResponse should return OK";
+    std::expected<InputPublisher::ConsumerResponse, status_t> result =
+            mPublisher->receiveConsumerResponse();
+    ASSERT_TRUE(result.has_value()) << "receiveConsumerResponse should return OK";
     ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*result));
     const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*result);
     ASSERT_EQ(seq, finish.seq)
@@ -560,7 +565,7 @@ void InputPublisherAndConsumerTest::publishAndConsumeTouchModeEvent() {
     InputEvent* event;
     auto [consumeResult, unfinishedInputMessages] =
             mConsumer->consume(&mEventFactory, /*consumeBatches=*/true, -1, &consumeSeq, &event);
-    ASSERT_THAT(consumeResult, Ok()) << "consumer consume should return OK";
+    ASSERT_TRUE(consumeResult.has_value()) << "consumer consume should return OK";
 
     ASSERT_TRUE(event != nullptr) << "consumer should have returned non-NULL event";
     ASSERT_EQ(InputEventType::TOUCH_MODE, event->getType())
@@ -574,8 +579,9 @@ void InputPublisherAndConsumerTest::publishAndConsumeTouchModeEvent() {
     status = mConsumer->sendFinishedSignal(seq, true);
     ASSERT_EQ(OK, status) << "consumer sendFinishedSignal should return OK";
 
-    Result<InputPublisher::ConsumerResponse> result = mPublisher->receiveConsumerResponse();
-    ASSERT_THAT(result, Ok()) << "receiveConsumerResponse should return OK";
+    std::expected<InputPublisher::ConsumerResponse, status_t> result =
+            mPublisher->receiveConsumerResponse();
+    ASSERT_TRUE(result.has_value()) << "receiveConsumerResponse should return OK";
     ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*result));
     const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*result);
     ASSERT_EQ(seq, finish.seq)
@@ -595,7 +601,7 @@ void InputPublisherAndConsumerTest::publishConsumeAndVerifyMotion(const PublishM
     InputEvent* event;
     auto [consumeResult, unfinishedInputMessages] =
             mConsumer->consume(&mEventFactory, true, consumeTime, &consumeSeq, &event);
-    ASSERT_THAT(consumeResult, Ok()) << "consume should return OK for seq " << args.seq;
+    ASSERT_TRUE(consumeResult.has_value()) << "consume should return OK for seq " << args.seq;
     EXPECT_EQ(args.seq, consumeSeq);
     ASSERT_TRUE(event != nullptr);
     ASSERT_THAT(InputEventType::MOTION, event->getType());
@@ -623,8 +629,9 @@ TEST_F(InputPublisherAndConsumerTest, SendTimeline) {
     status_t status = mConsumer->sendTimeline(inputEventId, graphicsTimeline);
     ASSERT_EQ(OK, status);
 
-    Result<InputPublisher::ConsumerResponse> result = mPublisher->receiveConsumerResponse();
-    ASSERT_THAT(result, Ok()) << "receiveConsumerResponse should return OK";
+    std::expected<InputPublisher::ConsumerResponse, status_t> result =
+            mPublisher->receiveConsumerResponse();
+    ASSERT_TRUE(result.has_value()) << "receiveConsumerResponse should return OK";
     ASSERT_TRUE(std::holds_alternative<InputPublisher::Timeline>(*result));
     const InputPublisher::Timeline& timeline = std::get<InputPublisher::Timeline>(*result);
     ASSERT_EQ(inputEventId, timeline.inputEventId);
@@ -677,8 +684,9 @@ TEST_F(InputPublisherAndConsumerTest, PublishMotionEvent_WhenSequenceNumberIsZer
     ui::Transform identityTransform;
     status =
             mPublisher->publishMotionEvent(0, InputEvent::nextId(), 0, 0,
-                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0, 0, 0,
-                                           0, MotionClassification::NONE, identityTransform, 0, 0,
+                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0,
+                                           /*flags=*/{}, 0, 0, MotionClassification::NONE,
+                                           identityTransform, 0, 0,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION, identityTransform,
                                            0, 0, pointerCount, pointerProperties, pointerCoords);
@@ -694,8 +702,9 @@ TEST_F(InputPublisherAndConsumerTest, PublishMotionEvent_WhenPointerCountLessTha
     ui::Transform identityTransform;
     status =
             mPublisher->publishMotionEvent(1, InputEvent::nextId(), 0, 0,
-                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0, 0, 0,
-                                           0, MotionClassification::NONE, identityTransform, 0, 0,
+                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0,
+                                           /*flags=*/{}, 0, 0, MotionClassification::NONE,
+                                           identityTransform, 0, 0,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION, identityTransform,
                                            0, 0, pointerCount, pointerProperties, pointerCoords);
@@ -716,8 +725,9 @@ TEST_F(InputPublisherAndConsumerTest,
     ui::Transform identityTransform;
     status =
             mPublisher->publishMotionEvent(1, InputEvent::nextId(), 0, 0,
-                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0, 0, 0,
-                                           0, MotionClassification::NONE, identityTransform, 0, 0,
+                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0,
+                                           /*flags=*/{}, 0, 0, MotionClassification::NONE,
+                                           identityTransform, 0, 0,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION, identityTransform,
                                            0, 0, pointerCount, pointerProperties, pointerCoords);
@@ -787,7 +797,7 @@ TEST_F(InputPublisherAndConsumerTest, PublishMotionEvent_ActionUpGetsResampled) 
     uint32_t consumeSeq;
     auto [consumeResult, unfinishedInputMessages] =
             mConsumer->consume(&mEventFactory, true, frameTime, &consumeSeq, &event);
-    ASSERT_THAT(consumeResult, Ok());
+    ASSERT_TRUE(consumeResult.has_value());
     EXPECT_EQ(lastMoveArgs.seq, consumeSeq);
     const MotionEvent& moveEvent = static_cast<const MotionEvent&>(*event);
     EXPECT_THAT(moveEvent, WithMotionAction(AMOTION_EVENT_ACTION_MOVE));
@@ -864,7 +874,7 @@ TEST_F(InputPublisherAndConsumerTest, PublishMotionEvent_ActionPointerUpGetsResa
     uint32_t consumeSeq;
     auto [consumeResult, unfinishedInputMessages] =
             mConsumer->consume(&mEventFactory, true, frameTime, &consumeSeq, &event);
-    ASSERT_THAT(consumeResult, Ok());
+    ASSERT_TRUE(consumeResult.has_value());
     EXPECT_EQ(lastMoveArgs.seq, consumeSeq);
     const MotionEvent& moveEvent = static_cast<const MotionEvent&>(*event);
     EXPECT_THAT(moveEvent, WithMotionAction(AMOTION_EVENT_ACTION_MOVE));

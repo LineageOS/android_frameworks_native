@@ -29,7 +29,6 @@
 #include <ui/GraphicBuffer.h>
 #include <utils/Trace.h>
 
-#include <com_android_graphics_libgui_flags.h>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -110,12 +109,10 @@ status_t SurfaceTexture::updateTexImage() {
 
     clearPendingFreedBuffersLocked();
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(SURFACE_TEXTURE_UPDATETEXIMAGE_STOP_EARLY)
     if (mOpMode != OpMode::attachedToGL) {
         SFT_LOGE("updateTexImage: SurfaceTexture is not attached!");
         return INVALID_OPERATION;
     }
-#endif
     return mEGLConsumer.updateTexImage(*this);
 }
 
@@ -157,12 +154,13 @@ status_t SurfaceTexture::acquireBufferLocked(BufferItem* item, nsecs_t presentWh
     return NO_ERROR;
 }
 
-status_t SurfaceTexture::releaseBufferLocked(const sp<GraphicBuffer>& graphicBuffer) {
+status_t SurfaceTexture::releaseBufferLocked(const sp<GraphicBuffer>& graphicBuffer,
+                                             const sp<Fence>& releaseFence) {
     // release the buffer if it hasn't already been discarded by the
     // BufferQueue. This can happen, for example, when the producer of this
     // buffer has reallocated the original buffer slot after this buffer
     // was acquired.
-    status_t err = mConsumer->releaseBuffer(graphicBuffer, Fence::NO_FENCE, [&](auto& maybeBuffer) {
+    status_t err = mConsumer->releaseBuffer(graphicBuffer, releaseFence, [&](auto& maybeBuffer) {
         onBufferFreedLocked(maybeBuffer);
     });
 
@@ -541,7 +539,7 @@ void SurfaceTexture::dumpState(String8& result, const char* prefix) {
 sp<GraphicBuffer> SurfaceTexture::dequeueBuffer(int* outSlotid, android_dataspace* outDataspace,
                                                 HdrMetadata* outHdrMetadata,
                                                 float* outTransformMatrix, uint32_t* outTransform,
-                                                bool* outQueueEmpty,
+                                                uint32_t* outScalingMode, bool* outQueueEmpty,
                                                 SurfaceTexture_createReleaseFence createFence,
                                                 SurfaceTexture_fenceWait fenceWait,
                                                 void* fencePassThroughHandle, ARect* currentCrop) {
@@ -562,6 +560,7 @@ sp<GraphicBuffer> SurfaceTexture::dequeueBuffer(int* outSlotid, android_dataspac
                                           *this, createFence, fenceWait, fencePassThroughHandle);
     memcpy(outTransformMatrix, mCurrentTransformMatrix, sizeof(mCurrentTransformMatrix));
     *outTransform = mCurrentTransform;
+    *outScalingMode = mCurrentScalingMode;
     *currentCrop = mCurrentCrop;
     return buffer;
 }

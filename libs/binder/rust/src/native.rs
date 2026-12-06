@@ -17,7 +17,7 @@
 #[cfg(not(android_ndk))]
 use crate::binder::Stability;
 use crate::binder::{AsNative, Interface, InterfaceClassMethods, Remotable, TransactionCode};
-use crate::error::{status_result, status_t, Result, StatusCode};
+use crate::error::{Result, StatusCode, status_result, status_t};
 use crate::parcel::{BorrowedParcel, Serialize};
 use crate::proxy::SpIBinder;
 use crate::sys;
@@ -31,8 +31,10 @@ use core::str;
 
 #[cfg(feature = "std")]
 use std::ffi::CStr;
+#[cfg(all(feature = "std", not(android_ndk)))]
+use std::io::Read;
 #[cfg(feature = "std")]
-use std::io::{Read, Write};
+use std::io::Write;
 
 /// Rust wrapper around Binder remotable objects.
 ///
@@ -489,7 +491,7 @@ impl<T: Remotable> InterfaceClassMethods for Binder<T> {
     }
 
     /// Called to handle the `shellCommand` transaction.
-    #[cfg(any(trusty, not(feature = "std"), android_ndk))]
+    #[cfg(all(any(trusty, not(feature = "std")), not(android_ndk)))]
     unsafe extern "C" fn on_shell_command(
         _binder: *mut sys::AIBinder,
         _stdin: i32,

@@ -20,10 +20,10 @@
 #include <android/gui/BnWindowInfosListener.h>
 #include <android/gui/ISurfaceComposer.h>
 #include <android/gui/IWindowInfosPublisher.h>
+#include <android/gui/WindowInfosUpdate.h>
 #include <binder/IBinder.h>
 #include <gui/SpHash.h>
 #include <gui/WindowInfosListener.h>
-#include <gui/WindowInfosUpdate.h>
 #include <unordered_set>
 
 namespace android {

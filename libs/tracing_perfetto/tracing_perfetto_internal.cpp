@@ -68,7 +68,30 @@
 namespace tracing_perfetto {
 
 namespace track_event_categories {
-PERFETTO_TE_CATEGORIES_DEFINE(TRACK_EVENT_CATEGORIES);
+
+// Standard definitions from Perfetto headers result in static (hidden) symbols.
+// We provide a custom macro here to define them with default visibility
+// so they are exported from the shared library.
+#define PERFETTO_TE_CATEGORIES_DEFINE_EXPORTED(MACRO) \
+  PERFETTO_TE_CATEGORIES_DECLARE(MACRO)               \
+  MACRO(PERFETTO_I_TE_CAT_DEFINE_CAT_EXPORTED)
+
+#define PERFETTO_I_TE_CAT_DEFINE_CAT_EXPORTED(NAME, NAME_STR, ...) \
+  PERFETTO_I_TE_CAT_DEFINE_TAGS(NAME, __VA_ARGS__)                 \
+  struct PerfettoTeCategory NAME __attribute__((visibility("default"))) = { \
+      &perfetto_atomic_false,                                      \
+      PERFETTO_NULL,                                               \
+      {                                                            \
+          NAME_STR,                                                \
+          PERFETTO_I_TE_CAT_DESCRIPTION(__VA_ARGS__),              \
+          PERFETTO_I_TE_CAT_LIST_TAGS(NAME, __VA_ARGS__),          \
+          PERFETTO_I_TE_CAT_NUM_TAGS(__VA_ARGS__),                 \
+      },                                                           \
+      0,                                                           \
+  };
+
+PERFETTO_TE_CATEGORIES_DEFINE_EXPORTED(TRACK_EVENT_CATEGORIES);
+
 }  // namespace track_event_categories
 
 namespace internal {

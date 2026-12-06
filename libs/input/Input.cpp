@@ -269,6 +269,12 @@ bool isFromSource(uint32_t source, uint32_t test) {
     return (source & test) == test;
 }
 
+bool isPointerDown(int32_t buttonState) {
+    return buttonState &
+            (AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_SECONDARY |
+             AMOTION_EVENT_BUTTON_TERTIARY);
+}
+
 bool isStylusToolType(ToolType toolType) {
     return toolType == ToolType::STYLUS || toolType == ToolType::ERASER;
 }
@@ -1315,15 +1321,17 @@ std::ostream& operator<<(std::ostream& out, const MotionEvent& event) {
 
 // --- FocusEvent ---
 
-void FocusEvent::initialize(int32_t id, bool hasFocus) {
+void FocusEvent::initialize(int32_t id, bool hasFocus, android::os::FocusDirection direction) {
     InputEvent::initialize(id, ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID, AINPUT_SOURCE_UNKNOWN,
                            ui::LogicalDisplayId::INVALID, INVALID_HMAC);
     mHasFocus = hasFocus;
+    mDirection = direction;
 }
 
 void FocusEvent::initialize(const FocusEvent& from) {
     InputEvent::initialize(from);
     mHasFocus = from.mHasFocus;
+    mDirection = from.mDirection;
 }
 
 // --- CaptureEvent ---
@@ -1341,12 +1349,14 @@ void CaptureEvent::initialize(const CaptureEvent& from) {
 
 // --- DragEvent ---
 
-void DragEvent::initialize(int32_t id, float x, float y, bool isExiting) {
-    InputEvent::initialize(id, ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID, AINPUT_SOURCE_UNKNOWN,
+void DragEvent::initialize(int32_t id, float x, float y, bool isExiting, uint32_t source,
+                           int32_t metaState) {
+    InputEvent::initialize(id, ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID, source,
                            ui::LogicalDisplayId::INVALID, INVALID_HMAC);
     mIsExiting = isExiting;
     mX = x;
     mY = y;
+    mMetaState = metaState;
 }
 
 void DragEvent::initialize(const DragEvent& from) {
@@ -1354,6 +1364,7 @@ void DragEvent::initialize(const DragEvent& from) {
     mIsExiting = from.mIsExiting;
     mX = from.mX;
     mY = from.mY;
+    mMetaState = from.mMetaState;
 }
 
 // --- TouchModeEvent ---

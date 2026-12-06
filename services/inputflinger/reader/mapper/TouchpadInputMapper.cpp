@@ -26,7 +26,6 @@
 #include <vector>
 
 #include <android-base/logging.h>
-#include <android-base/stringprintf.h>
 #include <android-base/thread_annotations.h>
 #include <android/input.h>
 #include <com_android_input_flags.h>
@@ -44,8 +43,6 @@
 #include "gestures/Logging.h"
 #include "gestures/TimerProvider.h"
 #include "ui/Rotation.h"
-
-namespace input_flags = com::android::input::flags;
 
 namespace android {
 
@@ -118,11 +115,6 @@ std::vector<double> convertCurveToGesturePropValues(
     }
 
     return output;
-}
-
-void gestureInterpreterCallback(void* clientData, const Gesture* gesture) {
-    TouchpadInputMapper* mapper = static_cast<TouchpadInputMapper*>(clientData);
-    mapper->consumeGesture(gesture);
 }
 
 int32_t linuxBusToInputDeviceBusEnum(int32_t linuxBus, bool isUsiStylus) {
@@ -302,7 +294,11 @@ TouchpadInputMapper::TouchpadInputMapper(InputDeviceContext& deviceContext,
     mGestureInterpreter->SetTimerProvider(const_cast<GesturesTimerProvider*>(
                                                   &kGestureTimerProvider),
                                           &mTimerProvider);
-    mGestureInterpreter->SetCallback(gestureInterpreterCallback, this);
+    mGestureInterpreter->SetCallback(
+            [](void* clientData, const Gesture* gesture) {
+                static_cast<TouchpadInputMapper*>(clientData)->consumeGesture(gesture);
+            },
+            this);
 }
 
 TouchpadInputMapper::~TouchpadInputMapper() {
@@ -353,8 +349,7 @@ void TouchpadInputMapper::dump(std::string& dump) {
     dump += addLinePrefix(mAbsoluteModeEventConverter.dump(), INDENT4);
     dump += INDENT3 "Relative mode gesture converter:\n";
     dump += addLinePrefix(mRelativeModeGestureConverter.dump(), INDENT4);
-    dump += StringPrintf(INDENT3 "DisplayId: %s\n",
-                         toString(mDisplayId, streamableToString).c_str());
+    dump += INDENT3 "DisplayId: " + toString(mDisplayId, streamableToString) + "\n";
 }
 
 std::list<NotifyArgs> TouchpadInputMapper::reconfigure(nsecs_t when,
@@ -432,16 +427,13 @@ std::list<NotifyArgs> TouchpadInputMapper::reconfigure(nsecs_t when,
                 out += mGestureConverter.reset(when);
                 break;
             case PointerCaptureMode::ABSOLUTE:
-                if (input_flags::cancel_touches_on_absolute_capture_release()) {
-                    out += mAbsoluteModeEventConverter.reset(when);
-                    // We've just had a period during which events weren't being sent to the
-                    // HardwareStateConverter, so we need to reset it.
-                    mStateConverter.reset();
-                }
+                out += mAbsoluteModeEventConverter.reset(when);
+                // We've just had a period during which events weren't being sent to the
+                // HardwareStateConverter, so we need to reset it.
+                mStateConverter.reset();
                 break;
             case PointerCaptureMode::RELATIVE:
-                // mRelativeModeGestureConverter is stateless, and so doesn't need resetting, but we
-                // do need to re-enable three-finger swipes.
+                out += mRelativeModeGestureConverter.reset(when);
                 mPropertyProvider.getProperty("Three Finger Swipe Enable").setBoolValues({true});
                 break;
             default:
@@ -451,12 +443,6 @@ std::list<NotifyArgs> TouchpadInputMapper::reconfigure(nsecs_t when,
         // Set up for the new capture mode.
         switch (mCaptureMode) {
             case PointerCaptureMode::ABSOLUTE:
-                if (!input_flags::cancel_touches_on_absolute_capture_release()) {
-                    out += mAbsoluteModeEventConverter.reset(when);
-                    // We've just had a period during which events weren't being sent to the
-                    // HardwareStateConverter, so we need to reset it.
-                    mStateConverter.reset();
-                }
                 break;
             case PointerCaptureMode::RELATIVE:
                 // We don't use three-finger swipes in relative capture mode, so stop the Gestures

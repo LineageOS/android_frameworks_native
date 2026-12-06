@@ -271,6 +271,7 @@ private:
     bool mMustRecompose = false;
 
     bool mForceHwcCopy;
+    sp<Fence> mGpuClientTargetAcquireFence = Fence::NO_FENCE;
     bool mSecure;
     int mSinkUsage;
 };

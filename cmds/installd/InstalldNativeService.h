@@ -141,43 +141,35 @@ public:
     binder::Status setAppQuota(const std::optional<std::string>& uuid,
             int32_t userId, int32_t appId, int64_t cacheQuota);
 
+    /**
+     * @brief Moves a complete application package and its associated private data from a source
+     * location to a target storage volume.
+     *
+     * This method copies the application code from `fromCodePath` into the target app directory
+     * and migrates CE, DE, and SDK sandbox data across all known users. If any failure occurs
+     * during the migration, all copied code and data on the target storage volume are rolled back.
+     *
+     * @param fromUuid The storage volume UUID of the source location (null for internal storage).
+     * @param toUuid The storage volume UUID of the target location (null for internal storage).
+     * @param packageName The package name of the application being moved.
+     * @param appId The application ID (UID offset) associated with the package.
+     * @param pccId The Private Compute Core ID associated with the package, or 0 if none.
+     * @param seInfo The SELinux label information used to restore security contexts.
+     * @param targetSdkVersion The target SDK version of the application.
+     * @param fromCodePath The absolute filesystem path to the source application code directory or
+     * APK.
+     *
+     * @return binder::Status
+     *         - ok() if the application code and data were successfully moved and relabeled.
+     *         - exception() with EX_ILLEGAL_ARGUMENT if any input argument fails validation
+     *           (e.g., malformed UUIDs, package names, SELinux info, or unauthorized code paths).
+     *         - error() if filesystem operations (copying, directory creation, or restorecon) fail.
+     */
     binder::Status moveCompleteApp(const std::optional<std::string>& fromUuid,
                                    const std::optional<std::string>& toUuid,
                                    const std::string& packageName, int32_t appId, int32_t pccId,
                                    const std::string& seInfo, int32_t targetSdkVersion,
                                    const std::string& fromCodePath);
-
-    binder::Status dexopt(const std::string& apkPath, int32_t uid, const std::string& packageName,
-                          const std::string& instructionSet, int32_t dexoptNeeded,
-                          const std::optional<std::string>& outputPath, int32_t dexFlags,
-                          const std::string& compilerFilter, const std::optional<std::string>& uuid,
-                          const std::optional<std::string>& classLoaderContext,
-                          const std::optional<std::string>& seInfo, bool downgrade,
-                          int32_t targetSdkVersion, const std::optional<std::string>& profileName,
-                          const std::optional<std::string>& dexMetadataPath,
-                          const std::optional<std::string>& compilationReason, bool* aidl_return);
-
-    binder::Status controlDexOptBlocking(bool block);
-
-    binder::Status rmdex(const std::string& codePath, const std::string& instructionSet);
-
-    binder::Status mergeProfiles(int32_t uid, const std::string& packageName,
-            const std::string& profileName, int* _aidl_return);
-    binder::Status dumpProfiles(int32_t uid, const std::string& packageName,
-                                const std::string& profileName, const std::string& codePath,
-                                bool dumpClassesAndMethods, bool* _aidl_return);
-    binder::Status copySystemProfile(const std::string& systemProfile,
-            int32_t uid, const std::string& packageName, const std::string& profileName,
-            bool* _aidl_return);
-    binder::Status clearAppProfiles(const std::string& packageName, const std::string& profileName);
-    binder::Status destroyAppProfiles(const std::string& packageName);
-    binder::Status deleteReferenceProfile(const std::string& packageName,
-                                          const std::string& profileName);
-
-    binder::Status createProfileSnapshot(int32_t appId, const std::string& packageName,
-            const std::string& profileName, const std::string& classpath, bool* _aidl_return);
-    binder::Status destroyProfileSnapshot(const std::string& packageName,
-            const std::string& profileName);
 
     binder::Status rmPackageDir(const std::string& packageName, const std::string& packageDir);
     binder::Status freeCache(const std::optional<std::string>& uuid, int64_t targetFreeBytes,
@@ -188,17 +180,6 @@ public:
                                  const std::vector<std::string>& oatSubDirs);
     binder::Status linkFile(const std::string& packageName, const std::string& relativePath,
                             const std::string& fromBase, const std::string& toBase);
-    binder::Status moveAb(const std::string& packageName, const std::string& apkPath,
-                          const std::string& instructionSet, const std::string& outputPath);
-    binder::Status deleteOdex(const std::string& packageName, const std::string& apkPath,
-                              const std::string& instructionSet,
-                              const std::optional<std::string>& outputPath, int64_t* _aidl_return);
-    binder::Status reconcileSecondaryDexFile(const std::string& dexPath,
-        const std::string& packageName, int32_t uid, const std::vector<std::string>& isa,
-        const std::optional<std::string>& volumeUuid, int32_t storage_flag, bool* _aidl_return);
-    binder::Status hashSecondaryDexFile(const std::string& dexPath,
-        const std::string& packageName, int32_t uid, const std::optional<std::string>& volumeUuid,
-        int32_t storageFlag, std::vector<uint8_t>* _aidl_return);
 
     binder::Status invalidateMounts();
     binder::Status setFirstBoot();
@@ -207,20 +188,10 @@ public:
     binder::Status tryMountDataMirror(const std::optional<std::string>& volumeUuid);
     binder::Status onPrivateVolumeRemoved(const std::optional<std::string>& volumeUuid);
 
-    binder::Status prepareAppProfile(const std::string& packageName,
-            int32_t userId, int32_t appId, const std::string& profileName,
-            const std::string& codePath, const std::optional<std::string>& dexMetadata,
-            bool* _aidl_return);
-
     binder::Status migrateLegacyObbData();
 
     binder::Status cleanupInvalidPackageDirs(const std::optional<std::string>& uuid, int32_t userId,
                                              int32_t flags);
-
-    binder::Status getOdexVisibility(const std::string& packageName, const std::string& apkPath,
-                                     const std::string& instructionSet,
-                                     const std::optional<std::string>& outputPath,
-                                     int32_t* _aidl_return);
 
     binder::Status createFsveritySetupAuthToken(const android::os::ParcelFileDescriptor& authFd,
                                                 int32_t uid,
@@ -263,6 +234,9 @@ private:
                                        int64_t* ceDataInode, int64_t* deDataInode,
                                        int64_t* pccCeDataInode, int64_t* pccDeDataInode,
                                        int32_t pccId, int32_t previousPccId);
+    binder::Status clearAppDataLocked(const std::optional<std::string>& uuid,
+                                      const std::string& packageName, int32_t userId, int32_t flags,
+                                      int64_t ceDataInode, int64_t pccCeDataInode);
     binder::Status restoreconAppDataLocked(const std::optional<std::string>& uuid,
                                            const std::string& packageName, int32_t userId,
                                            int32_t flags, int32_t appId, const std::string& seInfo);

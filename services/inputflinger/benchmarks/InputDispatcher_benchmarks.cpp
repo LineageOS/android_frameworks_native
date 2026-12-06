@@ -63,13 +63,12 @@ static MotionEvent generateMotionEvent() {
     MotionEvent event;
     event.initialize(IInputConstants::INVALID_INPUT_EVENT_ID, DEVICE_ID, AINPUT_SOURCE_TOUCHSCREEN,
                      ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, AMOTION_EVENT_ACTION_DOWN,
-                     /* actionButton */ 0, /* flags */ {},
-                     /* edgeFlags */ 0, AMETA_NONE, /* buttonState */ 0, MotionClassification::NONE,
-                     identityTransform, /* xPrecision */ 0,
-                     /* yPrecision */ 0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
+                     /*actionButton=*/0, /*flags=*/{},
+                     /*edgeFlags=*/0, AMETA_NONE, /*buttonState=*/0, MotionClassification::NONE,
+                     identityTransform, /*xPrecision=*/0,
+                     /*yPrecision=*/0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
                      AMOTION_EVENT_INVALID_CURSOR_POSITION, identityTransform, currentTime,
-                     currentTime,
-                     /*pointerCount*/ 1, pointerProperties, pointerCoords);
+                     currentTime, /*pointerCount=*/1, pointerProperties, pointerCoords);
     return event;
 }
 
@@ -89,12 +88,12 @@ static NotifyMotionArgs generateMotionArgs() {
     // Define a valid motion event.
     NotifyMotionArgs args(IInputConstants::INVALID_INPUT_EVENT_ID, currentTime, currentTime,
                           DEVICE_ID, AINPUT_SOURCE_TOUCHSCREEN, ui::LogicalDisplayId::DEFAULT,
-                          POLICY_FLAG_PASS_TO_USER, AMOTION_EVENT_ACTION_DOWN,
-                          /* actionButton */ 0, /* flags */ 0, AMETA_NONE, /* buttonState */ 0,
-                          MotionClassification::NONE, 1, pointerProperties, pointerCoords,
-                          /* xPrecision */ 0, /* yPrecision */ 0,
-                          AMOTION_EVENT_INVALID_CURSOR_POSITION,
-                          AMOTION_EVENT_INVALID_CURSOR_POSITION, currentTime, /* videoFrames */ {});
+                          PolicyFlag::PASS_TO_USER, AMOTION_EVENT_ACTION_DOWN,
+                          /*actionButton=*/0, /*flags=*/{}, AMETA_NONE,
+                          /*buttonState=*/0, MotionClassification::NONE, /*pointerCount=*/1,
+                          pointerProperties, pointerCoords,
+                          /*xPrecision=*/0, /*yPrecision=*/0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
+                          AMOTION_EVENT_INVALID_CURSOR_POSITION, currentTime, /*videoFrames=*/{});
 
     return args;
 }
@@ -111,7 +110,7 @@ static void benchmarkNotifyMotion(benchmark::State& state) {
     sp<FakeWindowHandle> window =
             sp<FakeWindowHandle>::make(application, dispatcher, "Fake Window", DISPLAY_ID);
 
-    dispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    dispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     NotifyMotionArgs motionArgs = generateMotionArgs();
 
@@ -146,20 +145,24 @@ static void benchmarkInjectMotion(benchmark::State& state) {
     sp<FakeWindowHandle> window =
             sp<FakeWindowHandle>::make(application, dispatcher, "Fake Window", DISPLAY_ID);
 
-    dispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    dispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     for (auto _ : state) {
         MotionEvent event = generateMotionEvent();
         // Send ACTION_DOWN
         dispatcher->injectInputEvent(&event, /*targetUid=*/{}, InputEventInjectionSync::NONE,
                                      INJECT_EVENT_TIMEOUT,
-                                     POLICY_FLAG_FILTERED | POLICY_FLAG_PASS_TO_USER);
+                                     ftl::Flags<PolicyFlag>{PolicyFlag::FILTERED,
+                                                            PolicyFlag::PASS_TO_USER}
+                                             .get());
 
         // Send ACTION_UP
         event.setAction(AMOTION_EVENT_ACTION_UP);
         dispatcher->injectInputEvent(&event, /*targetUid=*/{}, InputEventInjectionSync::NONE,
                                      INJECT_EVENT_TIMEOUT,
-                                     POLICY_FLAG_FILTERED | POLICY_FLAG_PASS_TO_USER);
+                                     ftl::Flags<PolicyFlag>{PolicyFlag::FILTERED,
+                                                            PolicyFlag::PASS_TO_USER}
+                                             .get());
 
         window->consumeMotionEvent();
         window->consumeMotionEvent();
@@ -186,10 +189,11 @@ static void benchmarkOnWindowInfosChanged(benchmark::State& state) {
     std::vector<gui::DisplayInfo> displayInfos{info};
 
     for (auto _ : state) {
-        dispatcher->onWindowInfosChanged(
-                {windowInfos, displayInfos, /*vsyncId=*/0, /*timestamp=*/0});
-        dispatcher->onWindowInfosChanged(
-                {/*windowInfos=*/{}, /*displayInfos=*/{}, /*vsyncId=*/{}, /*timestamp=*/0});
+        dispatcher->onWindowInfosChanged(createWindowInfosUpdate(windowInfos, displayInfos,
+                                                                 /*vsyncId=*/0,
+                                                                 /*timestamp=*/0));
+        dispatcher->onWindowInfosChanged(createWindowInfosUpdate(
+                /*windowInfos=*/{}, /*displayInfos=*/{}, /*vsyncId=*/{}, /*timestamp=*/0));
     }
     dispatcher->stop();
 }

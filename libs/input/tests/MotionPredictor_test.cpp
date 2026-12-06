@@ -18,8 +18,6 @@
 #include <chrono>
 #include <cmath>
 
-#include <com_android_input_flags.h>
-#include <flag_macros.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <input/Input.h>
@@ -253,10 +251,7 @@ TEST(MotionPredictorTest, FlagDisablesPrediction) {
     ASSERT_FALSE(predictor.isPredictionAvailable(/*deviceId=*/1, AINPUT_SOURCE_TOUCHSCREEN));
 }
 
-TEST_WITH_FLAGS(
-        MotionPredictorTest, LowJerkNoPruning,
-        REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::input::flags,
-                                            enable_prediction_pruning_via_jerk_thresholding))) {
+TEST(MotionPredictorTest, LowJerkNoPruning) {
     MotionPredictor predictor(/*predictionTimestampOffsetNanos=*/0,
                               []() { return true /*enable prediction*/; });
 
@@ -271,10 +266,7 @@ TEST_WITH_FLAGS(
     EXPECT_EQ(static_cast<size_t>(5), predicted->getHistorySize() + 1);
 }
 
-TEST_WITH_FLAGS(
-        MotionPredictorTest, HighJerkPredictionsPruned,
-        REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::input::flags,
-                                            enable_prediction_pruning_via_jerk_thresholding))) {
+TEST(MotionPredictorTest, HighJerkPredictionsPruned) {
     MotionPredictor predictor(/*predictionTimestampOffsetNanos=*/0,
                               []() { return true /*enable prediction*/; });
 
@@ -288,10 +280,7 @@ TEST_WITH_FLAGS(
     EXPECT_EQ(nullptr, predicted);
 }
 
-TEST_WITH_FLAGS(
-        MotionPredictorTest, MediumJerkPredictionsSomePruned,
-        REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::input::flags,
-                                            enable_prediction_pruning_via_jerk_thresholding))) {
+TEST(MotionPredictorTest, MediumJerkPredictionsSomePruned) {
     MotionPredictor predictor(/*predictionTimestampOffsetNanos=*/0,
                               []() { return true /*enable prediction*/; });
 

@@ -17,6 +17,7 @@
 #include <input/InputConsumerNoResampling.h>
 
 #include <chrono>
+#include <expected>
 #include <memory>
 #include <optional>
 
@@ -29,8 +30,10 @@
 #include <input/Input.h>
 #include <input/InputEventBuilders.h>
 #include <input/Resampler.h>
+#include <utils/Errors.h>
 #include <utils/Looper.h>
 #include <utils/StrongPointer.h>
+#include <expected>
 
 namespace android {
 
@@ -57,15 +60,57 @@ struct Pointer {
 };
 } // namespace
 
-class InputConsumerTest : public testing::Test, public InputConsumerCallbacks {
+class InputConsumerTest : public testing::Test {
 protected:
+    class TestCallbacks : public InputConsumerCallbacks {
+    public:
+        TestCallbacks(InputConsumerTest& fixture) : mFixture(fixture) {}
+        std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event,
+                                                 uint32_t seq) override {
+            return mFixture.onKeyEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event,
+                                                    uint32_t seq) override {
+            return mFixture.onMotionEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onBatchedInputEventPending(
+                int32_t pendingBatchSource) override {
+            return mFixture.onBatchedInputEventPending(pendingBatchSource);
+        }
+        std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event,
+                                                   uint32_t seq) override {
+            return mFixture.onFocusEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onCaptureEvent(std::unique_ptr<CaptureEvent> event,
+                                                     uint32_t seq) override {
+            return mFixture.onCaptureEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event,
+                                                  uint32_t seq) override {
+            return mFixture.onDragEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onTouchModeEvent(std::unique_ptr<TouchModeEvent> event,
+                                                       uint32_t seq) override {
+            return mFixture.onTouchModeEvent(std::move(event), seq);
+        }
+
+    private:
+        InputConsumerTest& mFixture;
+    };
+
+    sp<TestCallbacks> mTestCallbacks;
+
     InputConsumerTest()
-          : mClientTestChannel{std::make_shared<TestInputChannel>("TestChannel")},
+          : mTestCallbacks{sp<TestCallbacks>::make(*this)},
+            mClientTestChannel{std::make_shared<TestInputChannel>("TestChannel")},
             mLooper{sp<Looper>::make(/*allowNonCallbacks=*/false)} {
         Looper::setForThread(mLooper);
         mConsumer = std::make_unique<
-                InputConsumerNoResampling>(mClientTestChannel, mLooper, *this,
-                                           []() { return std::make_unique<LegacyResampler>(); });
+                InputConsumerNoResampling>(std::make_unique<DelegatedInputChannel>(
+                                                   mClientTestChannel),
+                                           mLooper, mTestCallbacks, [](const InputMessage& msg) {
+                                               return std::make_unique<LegacyResampler>(msg);
+                                           });
     }
 
     bool invokeLooperCallback() const {
@@ -122,44 +167,60 @@ protected:
 
     // Whether or not to automatically call "finish" whenever a motion event is received.
     bool mShouldFinishMotions{true};
+    bool mShouldFailCallbacks{false};
 
 private:
     uint32_t mLastSeq{0};
     size_t mOnBatchedInputEventPendingInvocationCount{0};
 
     // InputConsumerCallbacks interface
-    void onKeyEvent(std::unique_ptr<KeyEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event, uint32_t seq) {
+        if (mShouldFailCallbacks) {
+            return std::unexpected(UNKNOWN_ERROR);
+        }
         mKeyEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
+        return {/* OK */};
     }
-    void onMotionEvent(std::unique_ptr<MotionEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event, uint32_t seq) {
+        if (mShouldFailCallbacks) {
+            return std::unexpected(UNKNOWN_ERROR);
+        }
         mMotionEvents.push(std::move(event));
         if (mShouldFinishMotions) {
             mConsumer->finishInputEvent(seq, /*handled=*/true);
         }
+        return {/* OK */};
     }
-    void onBatchedInputEventPending(int32_t pendingBatchSource) override {
+    std::expected<void, status_t> onBatchedInputEventPending(int32_t pendingBatchSource) {
         if (!mConsumer->probablyHasInput()) {
             ADD_FAILURE() << "should deterministically have input because there is a batch";
         }
         ++mOnBatchedInputEventPendingInvocationCount;
-    };
-    void onFocusEvent(std::unique_ptr<FocusEvent> event, uint32_t seq) override {
+        return {/* OK */};
+    }
+    std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event, uint32_t seq) {
         mFocusEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
-    };
-    void onCaptureEvent(std::unique_ptr<CaptureEvent> event, uint32_t seq) override {
+        return {/* OK */};
+    }
+    std::expected<void, status_t> onCaptureEvent(std::unique_ptr<CaptureEvent> event,
+                                                 uint32_t seq) {
         mCaptureEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
-    };
-    void onDragEvent(std::unique_ptr<DragEvent> event, uint32_t seq) override {
+        return {/* OK */};
+    }
+    std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event, uint32_t seq) {
         mDragEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
+        return {/* OK */};
     }
-    void onTouchModeEvent(std::unique_ptr<TouchModeEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onTouchModeEvent(std::unique_ptr<TouchModeEvent> event,
+                                                   uint32_t seq) {
         mTouchModeEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
-    };
+        return {/* OK */};
+    }
 };
 
 InputMessageBuilder InputConsumerTest::nextPointerMessageBuilder(std::chrono::nanoseconds eventTime,
@@ -382,6 +443,9 @@ TEST_F(InputConsumerTest, BatchedEventsMultiDeviceConsumption) {
  * CONSUME(32ms)
  *
  * MOVE(0, 35ms)
+ *
+ * CONSUME(42.5ms)
+ *
  * UP(1, 40ms)
  * UP(0, 45ms)
  *
@@ -444,6 +508,9 @@ TEST_F(InputConsumerTest, MultiDeviceResampling) {
     mClientTestChannel->enqueueMessage(nextPointerMessageBuilder(35ms, /*deviceId=*/0, ACTION_MOVE,
                                                                  Pointer{.x = 8.0f, .y = 9.0f})
                                                .build());
+
+    invokeLooperCallback();
+    mConsumer->consumeBatchedInputEvents(42'500'000 /*ns*/);
     mClientTestChannel->enqueueMessage(nextPointerMessageBuilder(40ms, /*deviceId=*/1,
                                                                  AMOTION_EVENT_ACTION_UP,
                                                                  Pointer{.x = 12.0f, .y = 14.0f})
@@ -457,13 +524,13 @@ TEST_F(InputConsumerTest, MultiDeviceResampling) {
     mConsumer->consumeBatchedInputEvents(48'000'000 /*ns*/);
 
     assertReceivedMotionEvent(
-            AllOf(WithDeviceId(1), WithMotionAction(AMOTION_EVENT_ACTION_UP), WithSampleCount(1)));
-
-    assertReceivedMotionEvent(
             AllOf(WithDeviceId(0), WithMotionAction(ACTION_MOVE), WithSampleCount(3),
                   WithSample(/*sampleIndex=*/2,
                              Sample{37'500'000ns,
                                     {PointerArgs{.x = 9.5f, .y = 10.5f, .isResampled = true}}})));
+
+    assertReceivedMotionEvent(
+            AllOf(WithDeviceId(1), WithMotionAction(AMOTION_EVENT_ACTION_UP), WithSampleCount(1)));
 
     assertReceivedMotionEvent(
             AllOf(WithDeviceId(0), WithMotionAction(AMOTION_EVENT_ACTION_UP), WithSampleCount(1)));
@@ -476,10 +543,107 @@ TEST_F(InputConsumerTest, MultiDeviceResampling) {
     mClientTestChannel->assertFinishMessage(/*seq=*/3, /*handled=*/true);
     mClientTestChannel->assertFinishMessage(/*seq=*/5, /*handled=*/true);
     mClientTestChannel->assertFinishMessage(/*seq=*/6, /*handled=*/true);
-    mClientTestChannel->assertFinishMessage(/*seq=*/9, /*handled=*/true);
     mClientTestChannel->assertFinishMessage(/*seq=*/7, /*handled=*/true);
     mClientTestChannel->assertFinishMessage(/*seq=*/8, /*handled=*/true);
+    mClientTestChannel->assertFinishMessage(/*seq=*/9, /*handled=*/true);
     mClientTestChannel->assertFinishMessage(/*seq=*/10, /*handled=*/true);
+}
+
+TEST_F(InputConsumerTest, CancelDropsBatchedEvents) {
+    Pointer pointer{.id = 0, .x = 20, .y = 30};
+
+    mClientTestChannel->enqueueMessage(
+            nextPointerMessageBuilder(0ms, /*deviceId=*/0, ACTION_DOWN, pointer).build());
+
+    invokeLooperCallback();
+    assertReceivedMotionEvent(WithMotionAction(ACTION_DOWN));
+    mClientTestChannel->assertFinishMessage(/*seq=*/1, /*handled=*/true);
+
+    mClientTestChannel->enqueueMessage(
+            nextPointerMessageBuilder(5ms, /*deviceId=*/0, ACTION_MOVE, pointer).build());
+    mClientTestChannel->enqueueMessage(
+            nextPointerMessageBuilder(10ms, /*deviceId=*/0, AMOTION_EVENT_ACTION_CANCEL, pointer)
+                    .flags(AMOTION_EVENT_FLAG_CANCELED)
+                    .build());
+
+    invokeLooperCallback();
+
+    assertReceivedMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_CANCEL));
+
+    mClientTestChannel->assertFinishMessage(/*seq=*/2, /*handled=*/false);
+    mClientTestChannel->assertFinishMessage(/*seq=*/3, /*handled=*/true);
+}
+
+TEST_F(InputConsumerTest, VSyncSchedulingForFutureEventsInBatch) {
+    Pointer pointer{.id = 0, .x = 20, .y = 30};
+
+    mClientTestChannel->enqueueMessage(
+            nextPointerMessageBuilder(0ms, /*deviceId=*/0, ACTION_DOWN, pointer).build());
+
+    invokeLooperCallback();
+    assertReceivedMotionEvent(WithMotionAction(ACTION_DOWN));
+    mClientTestChannel->assertFinishMessage(/*seq=*/1, /*handled=*/true);
+
+    mClientTestChannel->enqueueMessage(
+            nextPointerMessageBuilder(10ms, /*deviceId=*/0, ACTION_MOVE, pointer).build());
+
+    invokeLooperCallback();
+
+    assertOnBatchedInputEventPendingWasCalled();
+
+    auto produced = mConsumer->consumeBatchedInputEvents(14'000'000 /*ns*/);
+    ASSERT_TRUE(produced.has_value());
+    EXPECT_FALSE(*produced);
+
+    assertOnBatchedInputEventPendingWasCalled();
+}
+
+TEST_F(InputConsumerTest, EarlyReturnOnError) {
+    // Enqueue two messages
+    mClientTestChannel->enqueueMessage(InputMessageBuilder{InputMessage::Type::KEY, /*seq=*/10}
+                                               .deviceId(0)
+                                               .source(AINPUT_SOURCE_KEYBOARD)
+                                               .action(AKEY_EVENT_ACTION_DOWN)
+                                               .keyCode(AKEYCODE_A)
+                                               .build());
+    mClientTestChannel->enqueueMessage(InputMessageBuilder{InputMessage::Type::KEY, /*seq=*/11}
+                                               .deviceId(0)
+                                               .source(AINPUT_SOURCE_KEYBOARD)
+                                               .action(AKEY_EVENT_ACTION_DOWN)
+                                               .keyCode(AKEYCODE_B)
+                                               .build());
+
+    // Make callbacks fail
+    mShouldFailCallbacks = true;
+
+    // Trigger callback (this calls consumeMessages)
+    ASSERT_TRUE(invokeLooperCallback());
+
+    // Verify that no key events were queued in test fixture (because callback failed)
+    EXPECT_TRUE(mKeyEvents.empty());
+
+    // Now turn off failure
+    mShouldFailCallbacks = false;
+
+    // Trigger callback again to read the remaining message
+    ASSERT_TRUE(invokeLooperCallback());
+
+    // Now we should have received the second message
+    ASSERT_EQ(mKeyEvents.size(), 1UL);
+    EXPECT_EQ(mKeyEvents.front()->getKeyCode(), AKEYCODE_B);
+}
+
+TEST_F(InputConsumerTest, TimelinePublisherSendsMessage) {
+    sp<InputConsumerNoResampling::TimelinePublisher> publisher = mConsumer->getTimelinePublisher();
+    ASSERT_NE(publisher, nullptr);
+
+    publisher->enqueueTimeline(/*inputEventId=*/42, /*gpuCompletedTime=*/1000,
+                               /*presentTime=*/2000);
+
+    mLooper->pollOnce(0);
+
+    mClientTestChannel->assertTimelineMessage(/*inputEventId=*/42, /*gpuCompletedTime=*/1000,
+                                              /*presentTime=*/2000);
 }
 
 } // namespace android

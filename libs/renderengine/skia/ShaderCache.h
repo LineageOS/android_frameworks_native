@@ -37,11 +37,10 @@ class Context;
 }
 
 namespace android {
-
 class BlobCache;
+}
 
-namespace uirenderer {
-namespace skiapipeline {
+namespace android::renderengine::skia {
 
 class ShaderCache : public GrContextOptions::PersistentCache {
 public:
@@ -258,6 +257,4 @@ private:
     int mTotalShadersCompiled GUARDED_BY(mMutex) = 0;
 };
 
-} /* namespace skiapipeline */
-} /* namespace uirenderer */
-} /* namespace android */
+} /* namespace android::renderengine::skia */

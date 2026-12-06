@@ -100,6 +100,7 @@ public:                                                                         
     virtual ~I##INTERFACE();
 
 #define __IINTF_CONCAT(x, y) (x ## y)
+#define __IINTF_EVAL_CONCAT(x, y) __IINTF_CONCAT(x, y)
 
 #ifndef DO_NOT_CHECK_MANUAL_BINDER_INTERFACES
 
@@ -139,11 +140,11 @@ public:                                                                         
     ITYPE::~INAME() {}
 
 // Macro for an interface type.
-#define DO_NOT_DIRECTLY_USE_ME_IMPLEMENT_META_INTERFACE(INTERFACE, NAME)                          \
-    [[clang::no_destroy]] const ::android::StaticString16 I##INTERFACE##_descriptor_static_str16( \
-            __IINTF_CONCAT(u, NAME));                                                             \
-    [[clang::no_destroy]] const ::android::String16 I##INTERFACE::descriptor(                     \
-            I##INTERFACE##_descriptor_static_str16);                                              \
+#define DO_NOT_DIRECTLY_USE_ME_IMPLEMENT_META_INTERFACE(INTERFACE, NAME)      \
+    [[clang::no_destroy]] const ::android::String16StaticStorage              \
+            I##INTERFACE##_descriptor_static_str16(__IINTF_CONCAT(u, NAME));  \
+    [[clang::no_destroy]] const ::android::String16 I##INTERFACE::descriptor( \
+            I##INTERFACE##_descriptor_static_str16);                          \
     DO_NOT_DIRECTLY_USE_ME_IMPLEMENT_META_INTERFACE0(I##INTERFACE, I##INTERFACE, Bp##INTERFACE)
 
 // Macro for "nested" interface type.
@@ -151,7 +152,10 @@ public:                                                                         
 //   class Parent .. { class INested .. { }; };
 // DO_NOT_DIRECTLY_USE_ME_IMPLEMENT_META_NESTED_INTERFACE(Parent, Nested, "Parent.INested")
 #define DO_NOT_DIRECTLY_USE_ME_IMPLEMENT_META_NESTED_INTERFACE(PARENT, INTERFACE, NAME)  \
-    const ::android::String16 PARENT::I##INTERFACE::descriptor(NAME);                    \
+    [[clang::no_destroy]] const ::android::String16StaticStorage                         \
+            __IINTF_EVAL_CONCAT(_str16_storage, __LINE__)(__IINTF_CONCAT(u, NAME));      \
+    [[clang::no_destroy]] const ::android::String16 PARENT::I##INTERFACE::descriptor(    \
+            __IINTF_EVAL_CONCAT(_str16_storage, __LINE__));                              \
     DO_NOT_DIRECTLY_USE_ME_IMPLEMENT_META_INTERFACE0(PARENT::I##INTERFACE, I##INTERFACE, \
                                                      PARENT::Bp##INTERFACE)
 

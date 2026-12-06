@@ -45,6 +45,8 @@ using namespace com::android::graphics::libvulkan;
 #include <VulkanProperties.sysprop.h>
 using namespace android::sysprop;
 
+extern "C" android_namespace_t* android_get_exported_namespace(const char*);
+
 // TODO(b/143296676): This file currently builds up global data structures as it
 // loads, and never cleans them up. This means we're doing heap allocations
 // without going through an app-provided allocator, but worse, we'll leak those
@@ -79,14 +81,16 @@ struct Layer {
 
 namespace {
 
+// Well-known paths that some layer libraries live in
 const char kSystemDebugLayerLibraryDir[] = "/data/local/debug/vulkan";
 #if defined(__LP64__)
-const char kSystemPlatformLayerLibraryDir[] = "/system/lib64/vulkan";
-const char kSystemOEMLayerLibraryDir[] = "/product/lib64/vulkan";
+#define LIBDIR "lib64"
 #else
-const char kSystemPlatformLayerLibraryDir[] = "/system/lib/vulkan";
-const char kSystemOEMLayerLibraryDir[] = "/product/lib/vulkan";
+#define LIBDIR "lib"
 #endif
+const char kSystemPlatformLayerLibraryDir[] = "/system/" LIBDIR "/vulkan";
+const char kSystemOEMLayerLibraryDir[] = "/product/" LIBDIR "/vulkan";
+const char kGraphicsMainlineModuleDir[] = "/apex/com.android.graphics/" LIBDIR;
 
 class LayerLibrary {
    public:
@@ -158,6 +162,35 @@ bool LayerLibrary::Open() {
         // any symbol dependencies will be resolved by system libraries. They
         // can't safely use libc++_shared, for example. Which is one reason
         // (among several) we only allow them in non-user builds.
+        if (android::base::StartsWith(path_, kGraphicsMainlineModuleDir)) {
+            // Libraries in the Graphics mainline module (e.g. VVL) are loaded
+            // from the graphics namespace, which we need to look up
+            android_namespace_t* graphics_namespace =
+                android_get_exported_namespace("com_android_graphics");
+            if (!graphics_namespace) {
+                ALOGE(
+                    "failed to load layer library '%s': could not find "
+                    "graphics namespace",
+                    path_.c_str());
+                refcount_ = 0;
+                return false;
+            }
+            const android_dlextinfo dlextinfo = {
+                .flags = ANDROID_DLEXT_USE_NAMESPACE,
+                .library_namespace = graphics_namespace,
+            };
+            dlhandle_ = android_dlopen_ext(path_.c_str(), RTLD_NOW | RTLD_LOCAL,
+                                           &dlextinfo);
+            if (!dlhandle_) {
+                ALOGE(
+                    "failed to load layer library '%s': android_dlopen_ext "
+                    "failed",
+                    path_.c_str());
+                refcount_ = 0;
+                return false;
+            }
+            return true;
+        }
         auto app_namespace = android::GraphicsEnv::getInstance().getAppNamespace();
         if (app_namespace &&
             !(android::base::StartsWith(path_, kSystemDebugLayerLibraryDir) ||
@@ -213,7 +246,12 @@ void LayerLibrary::Close() {
         dlhandle_ = nullptr;
     }
 }
-
+// For a given layer library, enumerate all instance/device layers/extensions.
+// If a given layer is both an instance and a device layer, it is considered
+// "global".
+//
+// TODO (b/511198144): Do we remove "is_global" processing, and not call
+// vkEnumerateDeviceLayerProperties at all?
 bool LayerLibrary::EnumerateLayers(size_t library_idx,
                                    std::vector<Layer>& instance_layers,
                                    LayerType type) const {
@@ -280,7 +318,8 @@ bool LayerLibrary::EnumerateLayers(size_t library_idx,
         }
     }
 
-    // append layers to instance_layers
+    // append layers to instance_layers; if a given layer is both an instance
+    // and a device layer, it is marked "is_global"
     size_t prev_num_instance_layers = instance_layers.size();
     instance_layers.reserve(prev_num_instance_layers + num_instance_layers);
     for (size_t i = 0; i < num_instance_layers; i++) {
@@ -535,6 +574,22 @@ void* GetLayerGetProcAddr(const Layer& layer,
 
 }  // anonymous namespace
 
+/* This function works around an Android 17-launch issue where Zygote may
+ * pre-populate the g_layer_libraries and g_instance_layers vectors with OEM and
+ * Platform layers (OPLs).  That is fine except for when implicit/debug and
+ * explicit layers are used, resulting in which case those layers will be after
+ * OPLs instead of before them (which violates current assumptions).
+ *
+ * TODO: Refactor the layer code to take advantage of Zygote's pre-population of
+ * OPLs, and delete this function.
+ */
+void ClearKnownLayers() {
+    g_layer_libraries.clear();
+    g_layer_libraries.shrink_to_fit();
+    g_instance_layers.clear();
+    g_instance_layers.shrink_to_fit();
+}
+
 /* This function is used to discover all of the implicit, explicit, platform,
  * and OEM layers that should be used for the process (typically an application
  * APK, but potentially a system process such as SurfaceFlinger).
@@ -567,13 +622,24 @@ void* GetLayerGetProcAddr(const Layer& layer,
 void DiscoverLayers() {
     ATRACE_CALL();
 
+    // Temporarily workaround an issue by clearing any pre-populated knowledge
+    // of OEM and Platform layers, done by Zygote (b/512640763).
+    //
+    // TODO: longer term, reuse the OPLs that Zygote pre-populated, and inherit
+    // them into this process.
+    ClearKnownLayers();
+
     // Look in the original Android "implicit" layer (a.k.a. "debug layer") path
     // for implicit layers, configured by the following settings (as described
     // above): enable_gpu_debug_layers, gpu_debug_app, gpu_debug_layers
     if (android::GraphicsEnv::getInstance().isDebuggable()) {
         DiscoverLayersInPathList(kSystemDebugLayerLibraryDir,
                                  LayerType::IMPLICIT);
+        // Discover implicit layers in the Graphics mainline module directory
+        DiscoverLayersInPathList(kGraphicsMainlineModuleDir,
+                                 LayerType::IMPLICIT);
     }
+
     // Look in the application's APK for "explicit" layers.  Also look for
     // "implicit" layers living in another APK(s), configured by all of the
     // per-app settings described above.  If configured, both APKs are returned
@@ -581,28 +647,29 @@ void DiscoverLayers() {
     //
     // TODO (b/455899446): Split treatment of IMPLICIT and EXPLICIT layers,
     // which are currently treated the same in the code below.
-    if (!android::GraphicsEnv::getInstance().getLayerPaths().empty())
+    if (!android::GraphicsEnv::getInstance().getLayerPaths().empty()) {
         DiscoverLayersInPathList(
             android::GraphicsEnv::getInstance().getLayerPaths(),
             LayerType::EXPLICIT);
-    // TODO: longer term, we may want to load/Open() OPLs in Zygote and
-    // inherit them into this process (i.e. not Open() and Close() them for each
-    // process).
-    if (flags::oem_and_platform_layers()) {
-        // The layer properties are colon-separated lists of layer filenames
-        std::string platformLayerLibraryNames =
-            VulkanProperties::platform_layers().value_or("");
-        if (!platformLayerLibraryNames.empty()) {
-            DiscoverLayersFromProperty(kSystemPlatformLayerLibraryDir,
-                                       platformLayerLibraryNames,
-                                       LayerType::PLATFORM);
-        }
-        std::string oemLayerLibraryNames =
-            VulkanProperties::oem_layers().value_or("");
-        if (!oemLayerLibraryNames.empty()) {
-            DiscoverLayersFromProperty(kSystemOEMLayerLibraryDir,
-                                       oemLayerLibraryNames, LayerType::OEM);
-        }
+    }
+
+    // Read the "platform" layer property for a colon-separated lists of layer
+    // filenames.  If non-empty, load those layers.
+    std::string platformLayerLibraryNames =
+        VulkanProperties::platform_layers().value_or("");
+    if (!platformLayerLibraryNames.empty()) {
+        DiscoverLayersFromProperty(kSystemPlatformLayerLibraryDir,
+                                   platformLayerLibraryNames,
+                                   LayerType::PLATFORM);
+    }
+
+    // Read the "OEM" layer property for a colon-separated lists of layer
+    // filenames.  If non-empty, load those layers.
+    std::string oemLayerLibraryNames =
+        VulkanProperties::oem_layers().value_or("");
+    if (!oemLayerLibraryNames.empty()) {
+        DiscoverLayersFromProperty(kSystemOEMLayerLibraryDir,
+                                   oemLayerLibraryNames, LayerType::OEM);
     }
 }
 

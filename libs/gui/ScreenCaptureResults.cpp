@@ -30,7 +30,7 @@ status_t ScreenCaptureResults::writeToParcel(android::Parcel* parcel) const {
         SAFE_PARCEL(parcel->writeBool, false);
     }
 
-    if (fenceResult.ok() && fenceResult.value() != Fence::NO_FENCE) {
+    if (fenceResult.has_value() && fenceResult.value() != Fence::NO_FENCE) {
         SAFE_PARCEL(parcel->writeBool, true);
         SAFE_PARCEL(parcel->write, *fenceResult.value());
     } else {

@@ -174,6 +174,7 @@ private:
     bool applyLRU(size_t cacheSizeLimit, size_t cacheEntryLimit);
 
     bool mInitialized;
+    std::string mMultifileDirSuffix;
     std::string mMultifileDirName;
 
     std::string mBuildId;

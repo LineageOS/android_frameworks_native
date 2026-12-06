@@ -138,6 +138,31 @@ bool CachedSet::hasBufferUpdate() const {
     return false;
 }
 
+bool CachedSet::hasOnlyLowPriorityBufferUpdate() const {
+    bool hasUpdate = false;
+    for (const Layer& layer : mLayers) {
+        const LayerState* state = layer.getState();
+        // Moving layers must not be deferred to prevent visual stutter/freezing.
+        if (state->isMoving()) {
+            return false;
+        }
+        if (layer.getFramesSinceBufferUpdate() == 0) {
+            hasUpdate = true;
+            if (state->getSystemContentPriority() >= 0) {
+                return false;
+            }
+        }
+    }
+    return hasUpdate;
+}
+
+bool CachedSet::canDeferLowPriorityUpdate(size_t maxDeferralAttempts) const {
+    if (!hasRenderedBuffer() || mLowPriorityDeferralCount >= maxDeferralAttempts) {
+        return false;
+    }
+    return hasOnlyLowPriorityBufferUpdate();
+}
+
 bool CachedSet::hasReadyBuffer() const {
     return mTexture && mDrawFence->getStatus() == Fence::Status::Signaled;
 }
@@ -173,12 +198,7 @@ void CachedSet::render(renderengine::RenderEngine& renderEngine, TexturePool& te
     const ui::Transform::RotationFlags orientation =
             ui::Transform::toRotationFlags(outputState.framebufferSpace.getOrientation());
 
-    mat4 colorTransform;
-    if (FlagManager::getInstance().bugfix_layer_caching_color_inversion_flickering()) {
-        colorTransform = deviceHandlesColorTransform ? outputState.colorTransformMatrix : mat4();
-    } else {
-        colorTransform = outputState.colorTransformMatrix;
-    }
+    mat4 colorTransform = deviceHandlesColorTransform ? outputState.colorTransformMatrix : mat4();
 
     renderengine::DisplaySettings displaySettings{
             .physicalDisplay = outputState.framebufferSpace.getContent(),
@@ -188,6 +208,11 @@ void CachedSet::render(renderengine::RenderEngine& renderEngine, TexturePool& te
             .deviceHandlesColorTransform = deviceHandlesColorTransform,
             .orientation = orientation,
             .targetLuminanceNits = outputState.displayBrightnessNits,
+            // Cached sets are rendered off-screen and cached for future frames.
+            // We must skip blur tracking to ensure the blur is rendered synchronously
+            // into the cache immediately, and to prevent these off-screen renders
+            // from interfering with the main display's active swap chain.
+            .skipBlurTracking = true,
     };
 
     LayerFE::ClientCompositionTargetSettings
@@ -388,8 +413,16 @@ bool CachedSet::hasKnownColorShift() const {
         // Layers are never dimmed when rendering a cached set, meaning that we may ask HWC to
         // dim a cached set. But this means that we can never cache any HDR layers so that we
         // don't accidentally dim those layers.
+        ftl::Flags<HdrMetadataOptions> hdrOptions;
+        if (layer.getState()->getHdrMetadata().validTypes != 0) {
+            hdrOptions |= HdrMetadataOptions::HasHdrMetadata;
+        }
+        if (layer.getState()->hasSmpte2094_50()) {
+            hdrOptions |= HdrMetadataOptions::HasSmpte2094_50;
+        }
+
         const auto hdrType = getHdrRenderType(dataspace, layer.getState()->getPixelFormat(),
-                                              layer.getState()->getHdrSdrRatio());
+                                              layer.getState()->getHdrSdrRatio(), hdrOptions);
         if (hdrType != HdrRenderType::SDR) {
             return true;
         }
@@ -432,6 +465,10 @@ void CachedSet::dump(std::string& result) const {
             std::chrono::duration_cast<std::chrono::milliseconds>(now - mLastUpdate);
     base::StringAppendF(&result, "  + Fingerprint %016zx, last update %sago, age %zd\n",
                         mFingerprint, durationString(lastUpdate).c_str(), mAge);
+    if (mIsStale || mLowPriorityDeferralCount > 0) {
+        base::StringAppendF(&result, "    Stale: %s, LowPriorityDeferralCount: %zu\n",
+                            mIsStale ? "true" : "false", mLowPriorityDeferralCount);
+    }
     {
         const auto b = mTexture ? mTexture->get()->getBuffer().get() : nullptr;
         base::StringAppendF(&result, "    Override buffer: %p\n", b);
@@ -466,6 +503,10 @@ void CachedSet::dump(std::string& result) const {
 
     base::StringAppendF(&result, "    Creation cost: %zd\n", getCreationCost());
     base::StringAppendF(&result, "    Display cost: %zd\n", getDisplayCost());
+}
+
+void CachedSet::resetHolePunchLayer() {
+    mHolePunchLayer = nullptr;
 }
 
 } // namespace android::compositionengine::impl::planner

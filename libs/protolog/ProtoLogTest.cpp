@@ -24,7 +24,6 @@
 #include <perfetto/tracing.h>
 
 // Protobuf headers for parsing the trace output
-#include "protos/perfetto/trace/android/protolog.pb.h"
 #include "protos/perfetto/trace/interned_data/interned_data.pb.h"
 #include "protos/perfetto/trace/trace.pb.h"
 #include "protos/perfetto/trace/trace_packet.pb.h"
@@ -45,7 +44,91 @@
 namespace android {
 namespace protolog {
 
+class TestArgumentProvider : public IArgumentProvider {
+public:
+    void newPass() override {}
+    void endPass() override {}
+    long long nextInt() override { return 0; }
+    double nextDouble() override { return 0.0; }
+    const char* nextString() override { return ""; }
+    void releaseString() override {}
+    bool nextBool() override { return false; }
+    void reportError(const std::string& message) override { errors.push_back(message); }
+
+    std::vector<std::string> errors;
+};
+
 const std::string DATASOURCE_NAME = "android.protolog";
+
+namespace {
+
+perfetto::protos::ProtoLogConfig CreateProtoLogConfig(
+        perfetto::protos::ProtoLogConfig_TracingMode mode,
+        perfetto::protos::ProtoLogLevel default_level,
+        const std::vector<std::tuple<std::string, perfetto::protos::ProtoLogLevel, bool>>&
+                overrides = {}) {
+    perfetto::protos::ProtoLogConfig config;
+    config.set_tracing_mode(mode);
+    config.set_default_log_from_level(default_level);
+    for (const auto& [group, level, stacktrace] : overrides) {
+        auto* o = config.add_group_overrides();
+        o->set_group_name(group);
+        o->set_log_from(level);
+        o->set_collect_stacktrace(stacktrace);
+    }
+    return config;
+}
+
+perfetto::TraceConfig CreateTraceConfig(const perfetto::protos::ProtoLogConfig& protolog_cfg) {
+    perfetto::TraceConfig cfg;
+    cfg.add_buffers()->set_size_kb(1024);
+    auto* ds_cfg = cfg.add_data_sources()->mutable_config();
+    ds_cfg->set_name("android.protolog");
+    ds_cfg->set_protolog_config_raw(protolog_cfg.SerializeAsString());
+    return cfg;
+}
+
+class ConfigWatcher {
+public:
+    ConfigWatcher() {
+        handle_ = RegisterOnProtoLogStateChangedCallback(
+                [this](const void* config, size_t config_size, uint64_t /* generation */) {
+                    std::lock_guard<std::mutex> lock(config_mutex_);
+                    last_config_.assign(static_cast<const uint8_t*>(config),
+                                        static_cast<const uint8_t*>(config) + config_size);
+                });
+    }
+
+    ~ConfigWatcher() { UnregisterOnProtoLogStateChangedCallback(handle_); }
+
+    void Verify(perfetto::protos::ProtoLogConfig_TracingMode expected_mode,
+                perfetto::protos::ProtoLogLevel expected_level,
+                const std::vector<std::tuple<std::string, perfetto::protos::ProtoLogLevel, bool>>&
+                        expected_overrides) {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        perfetto::protos::DataSourceConfig parsed_cfg;
+        ASSERT_TRUE(parsed_cfg.ParseFromArray(last_config_.data(), last_config_.size()));
+        ASSERT_TRUE(parsed_cfg.has_protolog_config());
+        const auto& merged_pl_cfg = parsed_cfg.protolog_config();
+
+        EXPECT_EQ(merged_pl_cfg.tracing_mode(), expected_mode);
+        EXPECT_EQ(merged_pl_cfg.default_log_from_level(), expected_level);
+        ASSERT_EQ(merged_pl_cfg.group_overrides_size(), expected_overrides.size());
+        for (size_t i = 0; i < expected_overrides.size(); ++i) {
+            const auto& [group, level, stacktrace] = expected_overrides[i];
+            EXPECT_EQ(merged_pl_cfg.group_overrides(i).group_name(), group);
+            EXPECT_EQ(merged_pl_cfg.group_overrides(i).log_from(), level);
+            EXPECT_EQ(merged_pl_cfg.group_overrides(i).collect_stacktrace(), stacktrace);
+        }
+    }
+
+private:
+    std::vector<uint8_t> last_config_;
+    std::mutex config_mutex_;
+    CallbackHandle handle_;
+};
+
+} // namespace
 
 class ProtoLogTest : public ::testing::Test {
 protected:
@@ -155,8 +238,7 @@ std::string GetLine(const std::string& input, int line_number) {
 }
 
 // Verifies that logging before, during, and after a trace session does not crash.
-TEST_F_WITH_FLAGS(ProtoLogTest, LogsWithoutCrashing,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, LogsWithoutCrashing) {
     // Log before a session is active. This message should be dropped.
     PROTOLOG_I("TestGroup", "Message before tracing starts");
 
@@ -174,23 +256,8 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LogsWithoutCrashing,
     EXPECT_EQ(it.Get(0).AsLong(), 2);
 }
 
-// Verifies that no logs are produced when the flag is disabled.
-TEST_F_WITH_FLAGS(ProtoLogTest, NoOutputWhenFlagDisabled,
-                  REQUIRES_FLAGS_DISABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
-    auto session = StartTracing();
-    PROTOLOG_E("NoTraceGroup", "This message should not be logged");
-    std::string trace_str = StopAndReadTrace(session.get());
-
-    auto tp = GetTraceProcessor(trace_str);
-    auto it = tp->ExecuteQuery("SELECT count(*) FROM protolog");
-    ASSERT_TRUE(it.Next());
-    EXPECT_EQ(it.Get(0).AsLong(), 0);
-    ASSERT_FALSE(it.Next());
-}
-
 // Verifies that messages logged before a tracing session starts are not included in the trace.
-TEST_F_WITH_FLAGS(ProtoLogTest, NoOutputWhenTracingIsOff,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, NoOutputWhenTracingIsOff) {
     // Log a message with a unique string *before* starting the trace.
     PROTOLOG_E("NoTraceGroup", "This message has a unique string: %s", "unwanted");
 
@@ -208,8 +275,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, NoOutputWhenTracingIsOff,
 }
 
 // Verifies that various parameter types are correctly serialized into the trace protobuf.
-TEST_F_WITH_FLAGS(ProtoLogTest, LogsParametersCorrectly,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, LogsParametersCorrectly) {
     auto session = StartTracing();
 
     const char* str_param = "test_string";
@@ -218,8 +284,9 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LogsParametersCorrectly,
     int positive_int_param = 42;
     bool bool_param_true = true;
     bool bool_param_false = false;
-    PROTOLOG_W("MultiGroup", "Params: %s, %f, %d, %d, %b, %b", str_param, double_param,
-               negative_int_param, positive_int_param, bool_param_true, bool_param_false);
+    PROTOLOG_W("MultiGroup", "Params: %s, %e, %f, %g, %d, %d, %o, %x, %b, %b, %%", str_param,
+                double_param, double_param, double_param, negative_int_param, positive_int_param,
+                positive_int_param, positive_int_param, bool_param_true, bool_param_false);
 
     std::string trace_str = StopAndReadTrace(session.get());
     auto tp = GetTraceProcessor(trace_str);
@@ -227,13 +294,13 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LogsParametersCorrectly,
     auto it = tp->ExecuteQuery("SELECT message FROM protolog WHERE tag = 'MultiGroup'");
     ASSERT_TRUE(it.Next());
     // Note: trace processor formats floating point numbers with up to 6 decimal places.
-    EXPECT_STREQ(it.Get(0).AsString(), "Params: test_string, 3.140000, -42, 42, true, false");
+    EXPECT_STREQ(it.Get(0).AsString(),
+            "Params: test_string, 3.140000e+00, 3.140000, 3.14, -42, 42, 52, 2a, true, false, %");
     ASSERT_FALSE(it.Next());
 }
 
 // Verifies that more than 16 arguments can be logged correctly.
-TEST_F_WITH_FLAGS(ProtoLogTest, LogsMoreThan16ParametersCorrectly,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, LogsMoreThan16ParametersCorrectly) {
     auto session = StartTracing();
 
     PROTOLOG_W("MultiGroup",
@@ -252,8 +319,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LogsMoreThan16ParametersCorrectly,
 }
 
 // Verifies that duplicate strings are only interned and written to the trace once.
-TEST_F_WITH_FLAGS(ProtoLogTest, InterningIsCorrect,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, InterningIsCorrect) {
     auto session = StartTracing();
 
     // Log the same message, group, and string parameter twice.
@@ -272,8 +338,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, InterningIsCorrect,
 }
 
 // Verifies that string arguments are traced and decoded properly.
-TEST_F_WITH_FLAGS(ProtoLogTest, StringArgumentInterningIsCorrect,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, StringArgumentInterningIsCorrect) {
     auto session = StartTracing();
 
     PROTOLOG_I("StringInternGroup", "Logging a string: %s", "unique_intern_string");
@@ -297,8 +362,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, StringArgumentInterningIsCorrect,
 
 // Verifies that the LRU cache for string arguments evicts old entries and
 // doesn't grow beyond its limit.
-TEST_F_WITH_FLAGS(ProtoLogTest, LruCacheEviction,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, LruCacheEviction) {
     auto session = StartTracing();
 
     constexpr int kCacheSize = 1024;
@@ -339,8 +403,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LruCacheEviction,
 }
 
 // Verifies that multiple concurrent tracing sessions with different configs work correctly.
-TEST_F_WITH_FLAGS(ProtoLogTest, ConcurrentSessions,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, ConcurrentSessions) {
     perfetto::TraceConfig cfg1;
     cfg1.add_buffers()->set_size_kb(1024);
 
@@ -404,8 +467,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, ConcurrentSessions,
 }
 
 // Verifies that messages are filtered correctly based on the log level in the config.
-TEST_F_WITH_FLAGS(ProtoLogTest, FiltersByLevel,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, FiltersByLevel) {
     auto count_messages = [this](perfetto::protos::ProtoLogLevel level) -> int {
         auto session = StartTracing(perfetto::protos::ProtoLogConfig_TracingMode_ENABLE_ALL, level);
         PROTOLOG_V("FilterGroup", "Verbose");
@@ -433,14 +495,12 @@ TEST_F_WITH_FLAGS(ProtoLogTest, FiltersByLevel,
 }
 
 // Verifies that stack traces are captured when configured.
-TEST_F_WITH_FLAGS(ProtoLogTest, LogsWithStacktrace,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, LogsWithStacktrace) {
     // TODO(b/477870887): Unsupported for now, so test was removed. Context: b/473868195.
 }
 
 // Verifies that logging from multiple threads simultaneously works correctly.
-TEST_F_WITH_FLAGS(ProtoLogTest, MultiThreadedLogging,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, MultiThreadedLogging) {
     auto session = StartTracing();
 
     constexpr int kNumThreads = 10;
@@ -471,8 +531,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, MultiThreadedLogging,
 // Verifies that concurrent sessions starting and stopping during continuous
 // logging capture the correct messages. This test uses in-band markers to
 // define the capture window, making it robust against timing-related flakiness.
-TEST_F_WITH_FLAGS(ProtoLogTest, StressTestConcurrentSessions,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, StressTestConcurrentSessions) {
     std::atomic<bool> stop_logging(false);
     std::atomic<int> message_counter(0);
 
@@ -517,6 +576,140 @@ TEST_F_WITH_FLAGS(ProtoLogTest, StressTestConcurrentSessions,
     EXPECT_LT(range1.first, range2.first);
     // Session 1 stopped before session 2.
     EXPECT_LT(range1.second, range2.second);
+}
+
+TEST_F(ProtoLogTest, InvalidFormatStringTrailingPercent) {
+    auto session = StartTracing();
+
+    TestArgumentProvider provider;
+    android::protolog::Log(android::protolog::ProtoLogLevel::ERROR, "TestGroup",
+                           "Invalid format string with trailing %", provider);
+
+    ASSERT_EQ(provider.errors.size(), 1);
+    EXPECT_EQ(provider.errors[0], "Invalid format string: trailing %");
+}
+
+TEST_F(ProtoLogTest, InvalidFormatStringUnsupportedSpecifier) {
+    auto session = StartTracing();
+
+    TestArgumentProvider provider;
+    android::protolog::Log(android::protolog::ProtoLogLevel::ERROR, "TestGroup",
+                           "Invalid format string with unsupported %q specifier", provider);
+
+    ASSERT_EQ(provider.errors.size(), 1);
+    EXPECT_EQ(provider.errors[0],
+              "Unknown format specifier 'q' in format string 'Invalid format string with "
+              "unsupported %q specifier'");
+}
+
+TEST_F(ProtoLogTest, MergeConfigurationsCorrectly_SingleSession) {
+    ConfigWatcher watcher;
+
+    auto pl_cfg =
+            CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                                 perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN,
+                                 {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO,
+                                   false}});
+
+    auto session = perfetto::Tracing::NewTrace();
+    session->Setup(CreateTraceConfig(pl_cfg));
+    session->StartBlocking();
+
+    watcher.Verify(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                   perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN,
+                   {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO, false}});
+
+    session->StopBlocking();
+}
+
+TEST_F(ProtoLogTest, MergeConfigurationsCorrectly_TwoSessionsMerged) {
+    ConfigWatcher watcher;
+
+    auto pl_cfg1 =
+            CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                                 perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN,
+                                 {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO,
+                                   false}});
+
+    auto session1 = perfetto::Tracing::NewTrace();
+    session1->Setup(CreateTraceConfig(pl_cfg1));
+    session1->StartBlocking();
+
+    auto pl_cfg2 =
+            CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_ENABLE_ALL,
+                                 perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_DEBUG,
+                                 {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_ERROR,
+                                   true}});
+
+    auto session2 = perfetto::Tracing::NewTrace();
+    session2->Setup(CreateTraceConfig(pl_cfg2));
+    session2->StartBlocking();
+
+    watcher.Verify(perfetto::protos::ProtoLogConfig_TracingMode_ENABLE_ALL,
+                   perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_DEBUG,
+                   {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO, true}});
+
+    session2->StopBlocking();
+    session1->StopBlocking();
+}
+
+TEST_F(ProtoLogTest, MergeConfigurationsCorrectly_SessionStopped) {
+    ConfigWatcher watcher;
+
+    auto pl_cfg1 =
+            CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                                 perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN,
+                                 {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO,
+                                   false}});
+
+    auto session1 = perfetto::Tracing::NewTrace();
+    session1->Setup(CreateTraceConfig(pl_cfg1));
+    session1->StartBlocking();
+
+    auto pl_cfg2 =
+            CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_ENABLE_ALL,
+                                 perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_DEBUG,
+                                 {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_ERROR,
+                                   true}});
+
+    auto session2 = perfetto::Tracing::NewTrace();
+    session2->Setup(CreateTraceConfig(pl_cfg2));
+    session2->StartBlocking();
+
+    session2->StopBlocking();
+
+    watcher.Verify(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                   perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN,
+                   {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO, false}});
+
+    session1->StopBlocking();
+}
+
+TEST_F(ProtoLogTest, StateChangeCallbackGenerationIncrements) {
+    std::mutex mtx;
+    std::vector<uint64_t> generations;
+
+    CallbackHandle handle = RegisterOnProtoLogStateChangedCallback(
+            [&](const void* /* config */, size_t /* config_size */, uint64_t generation) {
+                std::lock_guard<std::mutex> lock(mtx);
+                generations.push_back(generation);
+            });
+
+    auto pl_cfg1 = CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                                        perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN);
+    auto session1 = perfetto::Tracing::NewTrace();
+    session1->Setup(CreateTraceConfig(pl_cfg1));
+    session1->StartBlocking();
+
+    session1->StopBlocking();
+
+    UnregisterOnProtoLogStateChangedCallback(handle);
+
+    std::lock_guard<std::mutex> lock(mtx);
+    ASSERT_GE(generations.size(), 3U);
+    for (size_t i = 1; i < generations.size(); ++i) {
+        EXPECT_GT(generations[i], generations[i - 1]);
+    }
 }
 
 } // namespace protolog

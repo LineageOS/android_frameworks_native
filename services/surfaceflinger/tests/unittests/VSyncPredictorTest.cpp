@@ -100,6 +100,10 @@ private:
 } // namespace
 
 struct VSyncPredictorTest : testing::Test {
+    bool isVSyncInPhase(VSyncPredictor& predictor, nsecs_t timePoint, Fps frameRate) {
+        return predictor.isVSyncInPhase(timePoint, frameRate);
+    }
+
     void verifyAccuracy(int minSamples, nsecs_t slope, nsecs_t intercept, nsecs_t timePoint) {
         tracker.setDisplayModePtr(displayMode(slope));
 
@@ -638,8 +642,8 @@ TEST_F(VSyncPredictorTest, isVSyncInPhase) {
         for (int i = 0; i < maxPeriods; i++) {
             const bool expectedInPhase = ((kMinimumSamplesForPrediction - 1 + i) % divisor) == 0;
             EXPECT_THAT(expectedInPhase,
-                        tracker.isVSyncInPhase(mNow + i * mPeriod - bias,
-                                               Fps::fromPeriodNsecs(divisor * mPeriod)))
+                        isVSyncInPhase(tracker, mNow + i * mPeriod - bias,
+                                       Fps::fromPeriodNsecs(divisor * mPeriod)))
                     << "vsync at " << mNow + (i + 1) * mPeriod - bias << " is "
                     << (expectedInPhase ? "not " : "") << "in phase for divisor " << divisor;
         }
@@ -661,10 +665,10 @@ TEST_F(VSyncPredictorTest, isVSyncInPhaseWithRenderRate) {
     const auto renderRateFps = Fps::fromPeriodNsecs(mPeriod * 2);
     tracker.setRenderRate(renderRateFps, /*applyImmediately*/ true, /*frameRateOverrides*/ {});
 
-    EXPECT_FALSE(tracker.isVSyncInPhase(mNow, renderRateFps));
-    EXPECT_TRUE(tracker.isVSyncInPhase(mNow + mPeriod, renderRateFps));
-    EXPECT_FALSE(tracker.isVSyncInPhase(mNow + 2 * mPeriod, renderRateFps));
-    EXPECT_TRUE(tracker.isVSyncInPhase(mNow + 3 * mPeriod, renderRateFps));
+    EXPECT_FALSE(isVSyncInPhase(tracker, mNow, renderRateFps));
+    EXPECT_TRUE(isVSyncInPhase(tracker, mNow + mPeriod, renderRateFps));
+    EXPECT_FALSE(isVSyncInPhase(tracker, mNow + 2 * mPeriod, renderRateFps));
+    EXPECT_TRUE(isVSyncInPhase(tracker, mNow + 3 * mPeriod, renderRateFps));
 }
 
 TEST_F(VSyncPredictorTest, isVSyncInPhaseForDivisors) {
@@ -678,15 +682,15 @@ TEST_F(VSyncPredictorTest, isVSyncInPhaseForDivisors) {
 
     EXPECT_THAT(tracker.nextAnticipatedVSyncTimeFrom(mNow), Eq(mNow + mPeriod));
 
-    EXPECT_TRUE(tracker.isVSyncInPhase(mNow + 1 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 2)));
-    EXPECT_FALSE(tracker.isVSyncInPhase(mNow + 2 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 2)));
-    EXPECT_TRUE(tracker.isVSyncInPhase(mNow + 3 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 2)));
+    EXPECT_TRUE(isVSyncInPhase(tracker, mNow + 1 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 2)));
+    EXPECT_FALSE(isVSyncInPhase(tracker, mNow + 2 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 2)));
+    EXPECT_TRUE(isVSyncInPhase(tracker, mNow + 3 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 2)));
 
-    EXPECT_FALSE(tracker.isVSyncInPhase(mNow + 5 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 4)));
-    EXPECT_TRUE(tracker.isVSyncInPhase(mNow + 3 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 4)));
-    EXPECT_FALSE(tracker.isVSyncInPhase(mNow + 4 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 4)));
-    EXPECT_FALSE(tracker.isVSyncInPhase(mNow + 6 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 4)));
-    EXPECT_TRUE(tracker.isVSyncInPhase(mNow + 7 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 4)));
+    EXPECT_FALSE(isVSyncInPhase(tracker, mNow + 5 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 4)));
+    EXPECT_TRUE(isVSyncInPhase(tracker, mNow + 3 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 4)));
+    EXPECT_FALSE(isVSyncInPhase(tracker, mNow + 4 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 4)));
+    EXPECT_FALSE(isVSyncInPhase(tracker, mNow + 6 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 4)));
+    EXPECT_TRUE(isVSyncInPhase(tracker, mNow + 7 * mPeriod, Fps::fromPeriodNsecs(mPeriod * 4)));
 }
 
 TEST_F(VSyncPredictorTest, inconsistentVsyncValueIsFlushedEventually) {
@@ -807,7 +811,7 @@ TEST_F(VSyncPredictorTest, setRenderRateWhenRenderRateGoesDown) {
 
     frameRate = Fps::fromPeriodNsecs(3000);
     vrrTracker.setRenderRate(frameRate, /*applyImmediately*/ false, /*frameRateOverrides*/ {});
-    EXPECT_TRUE(vrrTracker.isVSyncInPhase(2000, frameRate));
+    EXPECT_TRUE(isVSyncInPhase(vrrTracker, 2000, frameRate));
 }
 
 TEST_F(VSyncPredictorTest, setRenderRateHighIsAppliedImmediately) {
@@ -968,6 +972,177 @@ TEST_F(VSyncPredictorTest, setRenderRateFreezesAtAlignedSequence) {
     // Aligns immediately for 2000 rate as it aligns on each 4000
     EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(13000), Eq(15000));
     EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(15000), Eq(17000));
+}
+
+TEST_F(VSyncPredictorTest, setFrameRateOverridesUpdatesTimelinePhase) {
+    SET_FLAG_FOR_TEST(flags::bugfix_vsync_predictor_phase_mismatch, true);
+    const auto refreshRate = Fps::fromPeriodNsecs(500);
+    const auto minFrameRate = Fps::fromPeriodNsecs(1000);
+    const auto override1 = Fps::fromPeriodNsecs(2000);
+    const auto override2 = Fps::fromPeriodNsecs(4000);
+    const std::vector<FrameRateOverride> initialOverrides = {
+            {.uid = 1, .frameRateHz = override1.getValue()}};
+    const std::vector<FrameRateOverride> updatedOverrides = {{.uid = 1,
+                                                              .frameRateHz = override1.getValue()},
+                                                             {.uid = 2,
+                                                              .frameRateHz = override2.getValue()}};
+
+    hal::VrrConfig vrrConfig{.minFrameIntervalNs =
+                                     static_cast<int32_t>(minFrameRate.getPeriodNsecs())};
+
+    ftl::NonNull<DisplayModePtr> mode =
+            ftl::as_non_null(createVrrDisplayMode(DisplayModeId(0), refreshRate, vrrConfig));
+    VSyncPredictor vrrTracker{std::make_unique<ClockWrapper>(mClock), mode, kHistorySize,
+                              kMinimumSamplesForPrediction, kOutlierTolerancePercent};
+
+    vrrTracker.setRenderRate(override1, /*applyImmediately*/ false, initialOverrides);
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(500), Eq(1000));
+    EXPECT_TRUE(vrrTracker.isVsyncValid(TimePoint::fromNs(4750), 1));
+
+    // Update overrides on the tracker without calling setRenderRate directly
+    vrrTracker.setFrameRateOverrides(updatedOverrides);
+    vrrTracker.setRenderRate(override2, /*applyImmediately*/ false, {});
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(3000), Eq(5000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(5000), Eq(9000));
+    EXPECT_TRUE(vrrTracker.isVsyncValid(TimePoint::fromNs(8750), 2));
+}
+
+TEST_F(VSyncPredictorTest, setRenderRateClearsFrameRateOverrides) {
+    SET_FLAG_FOR_TEST(flags::bugfix_vsync_predictor_phase_mismatch, true);
+    const auto refreshRate = Fps::fromPeriodNsecs(500);
+    const auto minFrameRate = Fps::fromPeriodNsecs(1000);
+    const auto overrideFps = Fps::fromPeriodNsecs(2000);
+    const std::vector<FrameRateOverride> initialOverrides = {
+            {.uid = 1, .frameRateHz = overrideFps.getValue()}};
+
+    hal::VrrConfig vrrConfig{.minFrameIntervalNs =
+                                     static_cast<int32_t>(minFrameRate.getPeriodNsecs())};
+    ftl::NonNull<DisplayModePtr> mode =
+            ftl::as_non_null(createVrrDisplayMode(DisplayModeId(0), refreshRate, vrrConfig));
+    VSyncPredictor vrrTracker{std::make_unique<ClockWrapper>(mClock), mode, kHistorySize,
+                              kMinimumSamplesForPrediction, kOutlierTolerancePercent};
+
+    vrrTracker.setRenderRate(overrideFps, /*applyImmediately*/ false, initialOverrides);
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(500), Eq(1000));
+
+    EXPECT_TRUE(vrrTracker.isVsyncValid(TimePoint::fromNs(4750), 1));
+
+    // Transition with explicitly empty overrides
+    vrrTracker.setRenderRate(minFrameRate, /*applyImmediately*/ false, /*frameRateOverrides*/ {});
+
+    // Overrides are now cleared: all vsyncs are valid for UID 1
+    EXPECT_TRUE(vrrTracker.isVsyncValid(TimePoint::fromNs(5250), 1));
+}
+
+TEST_F(VSyncPredictorTest, setFrameRateOverridesOnlyAffectsActiveTimeline) {
+    SET_FLAG_FOR_TEST(flags::bugfix_vsync_predictor_phase_mismatch, true);
+    const auto refreshRate = Fps::fromPeriodNsecs(500);
+    const auto minFrameRate = Fps::fromPeriodNsecs(1000);
+    const auto override30 = Fps::fromPeriodNsecs(2000);
+    const auto override60 = Fps::fromPeriodNsecs(1000);
+
+    const std::vector<FrameRateOverride> oldOverrides = {
+            {.uid = 1, .frameRateHz = override30.getValue()}};
+    const std::vector<FrameRateOverride> newOverrides = {
+            {.uid = 1, .frameRateHz = override60.getValue()}};
+
+    hal::VrrConfig vrrConfig{.minFrameIntervalNs =
+                                     static_cast<int32_t>(minFrameRate.getPeriodNsecs())};
+    ftl::NonNull<DisplayModePtr> mode =
+            ftl::as_non_null(createVrrDisplayMode(DisplayModeId(0), refreshRate, vrrConfig));
+    VSyncPredictor vrrTracker{std::make_unique<ClockWrapper>(mClock), mode, kHistorySize,
+                              kMinimumSamplesForPrediction, kOutlierTolerancePercent};
+
+    vrrTracker.setRenderRate(override30, /*applyImmediately*/ false, oldOverrides);
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(500), Eq(1000));
+
+    // Create Timeline 1 with oldOverrides
+    vrrTracker.setRenderRate(minFrameRate, /*applyImmediately*/ false, oldOverrides);
+
+    // Update active timeline overrides to newOverrides (UID 1 -> 60Hz)
+    vrrTracker.setFrameRateOverrides(newOverrides);
+
+    // Active Timeline 1 validates against newOverrides (seq 7 + 1 = 8 -> 3750ns)
+    EXPECT_TRUE(vrrTracker.isVsyncValid(TimePoint::fromNs(3750), 1));
+}
+
+TEST_F(VSyncPredictorTest, purgeAfterInactivityPreservesActiveOverrides) {
+    SET_FLAG_FOR_TEST(flags::bugfix_vsync_predictor_phase_mismatch, true);
+    const auto refreshRate = Fps::fromPeriodNsecs(500);
+    const auto minFrameRate = Fps::fromPeriodNsecs(1000);
+    const auto overrideFps = Fps::fromPeriodNsecs(2000);
+    const std::vector<FrameRateOverride> overrides = {
+            {.uid = 1, .frameRateHz = overrideFps.getValue()}};
+
+    hal::VrrConfig vrrConfig{.minFrameIntervalNs =
+                                     static_cast<int32_t>(minFrameRate.getPeriodNsecs())};
+    ftl::NonNull<DisplayModePtr> mode =
+            ftl::as_non_null(createVrrDisplayMode(DisplayModeId(0), refreshRate, vrrConfig));
+    VSyncPredictor vrrTracker{std::make_unique<ClockWrapper>(mClock), mode, kHistorySize,
+                              kMinimumSamplesForPrediction, kOutlierTolerancePercent};
+
+    vrrTracker.setRenderRate(overrideFps, /*applyImmediately*/ false, overrides);
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(500), Eq(1000));
+
+    // Inactivity gap exceeding kEnoughFramesToBreakPhase (100ms)
+    mClock->setNow(100000);
+
+    const auto nextVsync = vrrTracker.nextAnticipatedVSyncTimeFrom(100000);
+    EXPECT_GE(nextVsync, 100000);
+
+    // Active overrides preserved on newly constructed timeline (100500 + 1500 = 102000ns, seq 204)
+    EXPECT_TRUE(vrrTracker.isVsyncValid(TimePoint::fromNs(nextVsync + 1500), 1));
+}
+
+TEST_F(VSyncPredictorTest, freezeSequencePhaseUsesOldTimelineOverridesOnly) {
+    SET_FLAG_FOR_TEST(flags::bugfix_vsync_predictor_phase_mismatch, true);
+    const auto refreshRate = Fps::fromPeriodNsecs(500);
+    const auto minFrameRate = Fps::fromPeriodNsecs(1000);
+    const auto renderRate1 = Fps::fromPeriodNsecs(2000);
+    const auto renderRate2 = Fps::fromPeriodNsecs(4000);
+    const auto override8000 = Fps::fromPeriodNsecs(8000);
+
+    const std::vector<FrameRateOverride> newOverrides = {
+            {.uid = 1, .frameRateHz = override8000.getValue()}};
+
+    hal::VrrConfig vrrConfig{.minFrameIntervalNs =
+                                     static_cast<int32_t>(minFrameRate.getPeriodNsecs())};
+    ftl::NonNull<DisplayModePtr> mode =
+            ftl::as_non_null(createVrrDisplayMode(DisplayModeId(0), refreshRate, vrrConfig));
+    VSyncPredictor vrrTracker{std::make_unique<ClockWrapper>(mClock), mode, kHistorySize,
+                              kMinimumSamplesForPrediction, kOutlierTolerancePercent};
+
+    vrrTracker.setRenderRate(renderRate1, /*applyImmediately*/ false, /*frameRateOverrides*/ {});
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(500), Eq(1000));
+
+    vrrTracker.setRenderRate(renderRate2, /*applyImmediately*/ false, newOverrides);
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(1000), Eq(5000));
+}
+
+TEST_F(VSyncPredictorTest, clearTimestampsPreservesActiveOverrides) {
+    SET_FLAG_FOR_TEST(flags::bugfix_vsync_predictor_phase_mismatch, true);
+    const auto refreshRate = Fps::fromPeriodNsecs(500);
+    const auto minFrameRate = Fps::fromPeriodNsecs(1000);
+    const auto overrideFps = Fps::fromPeriodNsecs(2000);
+    const std::vector<FrameRateOverride> overrides = {
+            {.uid = 1, .frameRateHz = overrideFps.getValue()}};
+
+    hal::VrrConfig vrrConfig{.minFrameIntervalNs =
+                                     static_cast<int32_t>(minFrameRate.getPeriodNsecs())};
+    ftl::NonNull<DisplayModePtr> mode =
+            ftl::as_non_null(createVrrDisplayMode(DisplayModeId(0), refreshRate, vrrConfig));
+    VSyncPredictor vrrTracker{std::make_unique<ClockWrapper>(mClock), mode, kHistorySize,
+                              kMinimumSamplesForPrediction, kOutlierTolerancePercent};
+
+    vrrTracker.setRenderRate(overrideFps, /*applyImmediately*/ false, overrides);
+    vrrTracker.addVsyncTimestamp(1000);
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(1000), Eq(1500));
+
+    mClock->setNow(1000);
+    vrrTracker.resetModel();
+
+    const auto nextVsync = vrrTracker.nextAnticipatedVSyncTimeFrom(1000);
+    EXPECT_TRUE(vrrTracker.isVsyncValid(TimePoint::fromNs(nextVsync), 1));
 }
 
 TEST_F(VSyncPredictorTest, selectsClosestVsyncAfterInactivity) {
@@ -1287,6 +1462,92 @@ TEST_F(VSyncPredictorTest, synchronizesWithSingleSample) {
     // Model still predicts based on the last valid sample
     EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(timestamp), Eq(timestamp + kPeriod));
 }
+
+TEST_F(VSyncPredictorTest, filterBadVsyncWithSingleSample) {
+    SET_FLAG_FOR_TEST(flags::use_last_vsync_predict, true);
+    auto constexpr kPeriod = 8'000'000;
+    auto constexpr kRefreshRate = Fps::fromPeriodNsecs(kPeriod);
+    hal::VrrConfig vrrConfig{.minFrameIntervalNs = kPeriod};
+    const auto mode =
+            ftl::as_non_null(createVrrDisplayMode(DisplayModeId(0), kRefreshRate, vrrConfig));
+
+    constexpr size_t kHistorySize = 1;
+    constexpr size_t kMinSamples = 1;
+    VSyncPredictor vrrTracker{std::make_unique<ClockWrapper>(mClock), mode, kHistorySize,
+                              kMinSamples, kOutlierTolerancePercent};
+
+    // Initial timestamp is accepted.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(0));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(0), Eq(kPeriod));
+
+    // ts=12 is rejected (not a multiple of 8ms from 0), but stored in history.
+    EXPECT_FALSE(vrrTracker.addVsyncTimestamp(12'000'000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(12'000'000), Eq(16'000'000));
+
+    // ts=16 aligns with 0ms (2 * 8ms), so it's accepted.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(16'000'000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(16'000'000), Eq(24'000'000));
+
+    // ts=24 aligns with 16ms, so it's accepted.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(24'000'000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(24'000'000), Eq(32'000'000));
+
+    // ts=28 is rejected (misaligned with 16ms and 24ms).
+    EXPECT_FALSE(vrrTracker.addVsyncTimestamp(28'000'000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(28'000'000), Eq(32'000'000));
+
+    // ts=36 aligns with the previously rejected 28ms (8ms apart), so it's accepted.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(36'000'000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(36'000'000), Eq(44'000'000));
+
+    // Duplicate detection.
+    EXPECT_FALSE(vrrTracker.addVsyncTimestamp(36'100'000));
+
+    // Valid pulse after duplicate.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(44'000'000));
+
+    // Reset after idle gap (> 200ms).
+    mClock->setNow(300'000'000);
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(300'000'000));
+
+    // Mode switch: 125Hz (8ms) -> 60Hz (16.66ms).
+    auto constexpr kNewPeriod = 16'666'666;
+    auto constexpr kNewRefreshRate = Fps::fromPeriodNsecs(kNewPeriod);
+    hal::VrrConfig newVrrConfig{.minFrameIntervalNs = kNewPeriod};
+    const auto newMode =
+            ftl::as_non_null(createVrrDisplayMode(DisplayModeId(1), kNewRefreshRate, newVrrConfig));
+
+    vrrTracker.setDisplayModePtr(newMode);
+
+    // ts=310 is rejected (misaligned with 300ms using 16.66ms period).
+    EXPECT_FALSE(vrrTracker.addVsyncTimestamp(310'000'000));
+
+    // ts=326.66 aligns with 310ms, so it's accepted.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(310'000'000 + kNewPeriod));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(326'666'666),
+                Eq(310'000'000 + 2 * kNewPeriod));
+}
+TEST_F(VSyncPredictorTest, virtualDisplayIsSynthetic) {
+    const auto virtualId = GpuVirtualDisplayId(42);
+    auto const mode = ftl::as_non_null(
+            createDisplayMode(DisplayModeId(0), 60_Hz, 0, ui::Size(1920, 1080), virtualId));
+    auto predictor = std::make_unique<VSyncPredictor>(std::make_unique<ClockWrapper>(mClock), mode,
+                                                      kHistorySize, kMinimumSamplesForPrediction,
+                                                      kOutlierTolerancePercent);
+
+    // Because it is synthetic, it should instantly not need more samples.
+    EXPECT_FALSE(predictor->needsMoreSamples());
+
+    // Check if it can predict without any samples
+    const nsecs_t now = 1000000;
+    mClock->setNow(now);
+    const nsecs_t nextVsync = predictor->nextAnticipatedVSyncTimeFrom(now);
+    EXPECT_GE(nextVsync, now);
+    EXPECT_LE(nextVsync, now + mode->getVsyncRate().getPeriodNsecs());
+
+    EXPECT_FALSE(predictor->needsMoreSamples());
+}
+
 } // namespace android::scheduler
 
 // TODO(b/129481165): remove the #pragma below and fix conversion issues

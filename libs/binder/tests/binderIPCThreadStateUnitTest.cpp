@@ -30,12 +30,38 @@
 TEST(BinderIPCThreadStateTest, PccAuditTestLogPccTransactionNoService) {
     android::sp<android::ProcessState> ps = android::ProcessState::self();
     uid_t nonPccUid = 10000;
+    uid_t pccUid = AID_PCC_COMPONENT_PROCESS_START;
+    android::sp<android::BBinder> binder = android::sp<android::BBinder>::make();
 
-    // No service, callingUid not PCC -> returns false
     android::sp<android::FakeServiceManager> fakeSM =
             android::sp<android::FakeServiceManager>::make();
     android::setDefaultServiceManager(fakeSM);
-    android::sp<android::BBinder> binder = android::sp<android::BBinder>::make();
-    fakeSM->addService(android::String16("pcc_sandbox_native"), nullptr);
+
+    // Case 1: Not auditable, no service -> returns false early
+    ps->setIsOutgoingTransactionsAuditable(false);
+    EXPECT_FALSE(android::IPCThreadState::logPccTransaction(binder.get(), 0, pccUid));
     EXPECT_FALSE(android::IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
+
+    // Set to true for the remaining "auditable but no service" tests
+    ps->setIsOutgoingTransactionsAuditable(true);
+
+    // Case 2: CallingUid is PCC, no service -> returns false
+    EXPECT_FALSE(android::IPCThreadState::logPccTransaction(binder.get(), 0, pccUid));
+
+    // Case 3: CallingUid not PCC, no service -> returns false
+    EXPECT_FALSE(android::IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
+}
+
+TEST(BinderIPCThreadStateTest, ClientStrictModePolicy) {
+    android::IPCThreadState* state = android::IPCThreadState::self();
+
+    // Test setting policy
+    int32_t policyWithMainThread = android::IPCThreadState::STRICT_MODE_BINDER_HINT_MAIN_THREAD;
+    state->setClientStrictModePolicy(policyWithMainThread);
+    EXPECT_EQ(state->getClientStrictModePolicy(), policyWithMainThread);
+
+    // Test combination
+    int32_t combinedPolicy = policyWithMainThread | 12345;
+    state->setClientStrictModePolicy(combinedPolicy);
+    EXPECT_EQ(state->getClientStrictModePolicy(), combinedPolicy);
 }

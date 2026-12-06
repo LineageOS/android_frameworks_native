@@ -51,6 +51,7 @@ public:
     // Get a connection to the Composer Service.  This will block until
     // a connection is established. Returns null if permission is denied.
     static sp<gui::ISurfaceComposer> getComposerService();
+    static void setComposerServiceForTesting(const sp<gui::ISurfaceComposer>& service);
 };
 
 // ---------------------------------------------------------------------------

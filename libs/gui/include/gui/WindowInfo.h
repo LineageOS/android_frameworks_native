@@ -30,6 +30,9 @@
 #include <ui/Transform.h>
 #include <utils/RefBase.h>
 #include <utils/Timers.h>
+#include <sstream>
+#include <string>
+#include <tuple>
 
 #include "InputApplication.h"
 
@@ -206,6 +209,12 @@ struct WindowInfo : public Parcelable {
     // The real size of the content, excluding any crop. If no buffer is rendered, this is 0,0
     ui::Size contentSize = ui::Size(0, 0);
 
+    // True if the window is opaque, that indicate the window's underlying graphics buffer is
+    // composed strictly of opaque pixels lacking an active alpha channel. If the window has
+    // client-drawn rounded corners, it may still be considered opaque if the window is otherwise
+    // completely opaque (except for those rounded corners). This window also has an alpha of 1.0.
+    bool opaque = false;
+
     /*
      * SurfaceFlinger consumes this value to shrink the computed frame. This is
      * different from shrinking the touchable region in that it DOES shift the coordinate
@@ -236,6 +245,11 @@ struct WindowInfo : public Parcelable {
      */
     Region touchableRegion;
 
+    /*
+     * The focus group ID used to group windows together for directional focus navigation.
+     */
+    int32_t focusGroup = 0;
+
     TouchOcclusionMode touchOcclusionMode = TouchOcclusionMode::BLOCK_UNTRUSTED;
     Pid ownerPid = Pid::INVALID;
     Uid ownerUid = Uid::INVALID;
@@ -259,6 +273,9 @@ struct WindowInfo : public Parcelable {
     // computing TrustedPresentation Thresholds.
     bool canOccludePresentation = false;
 
+    // The region of the window that has been verified as transparent.
+    Region verifiedTransparentRegion;
+
     void setInputConfig(ftl::Flags<InputConfig> config, bool value);
 
     void addTouchableRegion(const Rect& region);
@@ -273,6 +290,11 @@ struct WindowInfo : public Parcelable {
 
     bool operator==(const WindowInfo& inputChannel) const;
     bool operator!=(const WindowInfo&) const = default;
+    bool operator<(const WindowInfo& other) const {
+        return std::tie(id, name, displayId) < std::tie(other.id, other.name, other.displayId);
+    }
+
+    std::string toString() const;
 
     status_t writeToParcel(android::Parcel* parcel) const override;
 
@@ -280,6 +302,12 @@ struct WindowInfo : public Parcelable {
 };
 
 std::ostream& operator<<(std::ostream& out, const WindowInfo& window);
+
+inline std::string WindowInfo::toString() const {
+    std::stringstream out;
+    out << *this;
+    return out.str();
+}
 
 /*
  * Handle for a window that can receive input.
@@ -319,10 +347,6 @@ public:
      * no longer needed.
      */
     void releaseChannel();
-
-    // Not override since this class is not derrived from Parcelable.
-    status_t readFromParcel(const android::Parcel* parcel);
-    status_t writeToParcel(android::Parcel* parcel) const;
 
     bool operator==(const WindowInfoHandle& rhs) const { return mInfo == rhs.mInfo; }
     bool operator!=(const WindowInfoHandle&) const = default;

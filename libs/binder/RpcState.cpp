@@ -80,13 +80,6 @@ static bool enableAncillaryFds(RpcSession::FileDescriptorTransportMode mode) {
 RpcState::RpcState() {}
 RpcState::~RpcState() {}
 
-sp<IBinder> RpcState::lookupAddress(uint64_t address) {
-    for (auto& [addr, node] : mNodeForAddress) {
-        if (addr == address) return node.sentRef;
-    }
-    return nullptr;
-}
-
 status_t RpcState::onBinderLeaving(RpcSession& session, const sp<IBinder>& binder,
                                    uint64_t* outAddress) {
     bool isRemote = binder->remoteBinder();
@@ -192,15 +185,26 @@ status_t RpcState::onBinderEntering(RpcSession& session, uint64_t address, sp<IB
         return BAD_VALUE;
     }
 
-    RpcMutexLockGuard _l(mNodeMutex);
-    if (mTerminated) return DEAD_OBJECT;
+    RpcMutexUniqueLock _l(mNodeMutex);
+    for (;;) {
+        if (mTerminated) return DEAD_OBJECT;
 
-    if (auto it = mNodeForAddress.find(address); it != mNodeForAddress.end()) {
-        *out = it->second.binder.promote();
+        auto it = mNodeForAddress.find(address);
+        if (it == mNodeForAddress.end()) {
+            break;
+        }
 
-        // implicitly have strong RPC refcount, since we received this binder
-        it->second.timesRecd++;
-        return OK;
+        sp<IBinder> binder = it->second.binder.promote();
+        if (binder != nullptr) {
+            *out = std::move(binder);
+            // implicitly have strong RPC refcount, since we received this binder
+            it->second.timesRecd++;
+            return OK;
+        }
+
+        // Someone dropped the last strong ref for this binder in this process
+        // but they haven't cleaned it up yet. Wait and retry.
+        mNodeCond.wait(_l);
     }
 
     // we don't know about this binder, so the other side of the connection
@@ -219,38 +223,6 @@ status_t RpcState::onBinderEntering(RpcSession& session, uint64_t address, sp<IB
     it->second.binder = *out =
             BpBinder::PrivateAccessor::create(sp<RpcSession>::fromExisting(&session), it->first);
     it->second.timesRecd = 1;
-    return OK;
-}
-
-status_t RpcState::flushExcessBinderRefs(RpcSession& session, uint64_t address,
-                                         const sp<IBinder>& binder) {
-    // We can flush all references when the binder is destroyed. No need to send
-    // extra reference counting packets now.
-    if (binder->remoteBinder()) return OK;
-
-    RpcMutexUniqueLock _l(mNodeMutex);
-    if (mTerminated) return DEAD_OBJECT;
-
-    auto it = mNodeForAddress.find(address);
-
-    LOG_ALWAYS_FATAL_IF(it == mNodeForAddress.end(), "Can't be deleted while we hold sp<>");
-    LOG_ALWAYS_FATAL_IF(it->second.binder != binder,
-                        "Caller of flushExcessBinderRefs using inconsistent arguments");
-
-    LOG_ALWAYS_FATAL_IF(it->second.timesSent <= 0, "Local binder must have been sent %p",
-                        binder.get());
-
-    // For a local binder, we only need to know that we sent it. Now that we
-    // have an sp<> for this call, we don't need anything more. If the other
-    // process is done with this binder, it needs to know we received the
-    // refcount associated with this call, so we can acknowledge that we
-    // received it. Once (or if) it has no other refcounts, it would reply with
-    // its own decStrong so that it could be removed from this session.
-    if (it->second.timesRecd != 0) {
-        _l.unlock();
-        return session.sendDecStrongToTarget(address, 0);
-    }
-
     return OK;
 }
 
@@ -322,6 +294,7 @@ void RpcState::clear(RpcMutexUniqueLock nodeLock) {
     mNodeForAddress.clear(); // RpcState isn't reusable, but for future/explicit
 
     nodeLock.unlock();
+    mNodeCond.notify_all();
     temp.clear(); // explicit
 }
 
@@ -460,6 +433,10 @@ status_t RpcState::rpcRec(RpcSession::RpcConnection& connection, RpcSession& ses
 }
 
 bool RpcState::validateProtocolVersion(uint32_t version) {
+    if (version < RPC_WIRE_PROTOCOL_VERSION_MIN) {
+        ALOGE("Protocol version %u is too old (min=%u)", version, RPC_WIRE_PROTOCOL_VERSION_MIN);
+        return false;
+    }
     if (version == RPC_WIRE_PROTOCOL_VERSION_EXPERIMENTAL) {
 #if defined(__ANDROID__)
         char codename[PROPERTY_VALUE_MAX];
@@ -838,70 +815,74 @@ status_t RpcState::waitForReply(RpcSession::RpcConnection& connection, RpcSessio
     if (rpcReply.status != OK) return rpcReply.status;
 
     Span<const uint8_t> parcelSpan = {data.data(), data.size()};
-    Span<const uint32_t> objectTableSpan;
-    if (*session.mProtocolVersion >=
-        RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE) {
-        std::optional<Span<const uint8_t>> objectTableBytes =
-                parcelSpan.splitOff(rpcReply.parcelDataSize);
-        if (!objectTableBytes.has_value()) {
-            ALOGE("Parcel size larger than available bytes: %" PRId32 " vs %zu. Terminating!",
-                  rpcReply.parcelDataSize, parcelSpan.byteSize());
-            (void)session.shutdownAndWait(false);
-            return BAD_VALUE;
-        }
-        std::optional<Span<const uint32_t>> maybeSpan =
-                objectTableBytes->reinterpret<const uint32_t>();
-        if (!maybeSpan.has_value()) {
-            ALOGE("Bad object table size inferred from RpcWireReply. Saw bodySize=%" PRId32
-                  " sizeofHeader=%zu parcelSize=%" PRId32 " objectTableBytesSize=%zu. Terminating!",
-                  command.bodySize, rpcReplyWireSize, rpcReply.parcelDataSize,
-                  objectTableBytes->size);
-            (void)session.shutdownAndWait(false);
-            return BAD_VALUE;
-        }
-        objectTableSpan = *maybeSpan;
+    std::optional<Span<const uint8_t>> objectTableBytes =
+            parcelSpan.splitOff(rpcReply.parcelDataSize);
+    if (!objectTableBytes.has_value()) {
+        ALOGE("Parcel size larger than available bytes: %" PRId32 " vs %zu. Terminating!",
+              rpcReply.parcelDataSize, parcelSpan.byteSize());
+        (void)session.shutdownAndWait(false);
+        return BAD_VALUE;
+    }
+    std::optional<Span<const uint32_t>> objectTableSpan =
+            objectTableBytes->reinterpret<const uint32_t>();
+    if (!objectTableSpan.has_value()) {
+        ALOGE("Bad object table size inferred from RpcWireReply. Saw bodySize=%" PRId32
+              " sizeofHeader=%zu parcelSize=%" PRId32 " objectTableBytesSize=%zu. Terminating!",
+              command.bodySize, rpcReplyWireSize, rpcReply.parcelDataSize, objectTableBytes->size);
+        (void)session.shutdownAndWait(false);
+        return BAD_VALUE;
     }
 
     data.release();
     return reply->rpcSetDataReference(session, parcelSpan.data, parcelSpan.size,
-                                      objectTableSpan.data, objectTableSpan.size,
+                                      objectTableSpan->data, objectTableSpan->size,
                                       std::move(ancillaryFds), cleanup_reply_data);
 }
 
-status_t RpcState::sendDecStrongToTarget(RpcSession::RpcConnection& connection, RpcSession& session,
-                                         uint64_t addr, size_t target) {
+status_t RpcState::maybeSendDecStrong(RpcSession& session, uint64_t addr, size_t count) {
+    RpcMutexUniqueLock _l(mNodeMutex);
+    if (mTerminated) return DEAD_OBJECT;
+
+    auto it = mNodeForAddress.find(addr);
+    LOG_ALWAYS_FATAL_IF(it == mNodeForAddress.end(),
+                        "Sending dec strong on unknown address %" PRIu64, addr);
+
+    if (count == SIZE_MAX) {
+        count = it->second.timesRecd;
+    }
+
+    LOG_ALWAYS_FATAL_IF(it->second.timesRecd < count, "Can't dec count of %zu by %zu.",
+                        it->second.timesRecd, count);
+    it->second.timesRecd -= count;
+    it->second.deferredDecStrong += count;
+
+    if (it->second.timesRecd > 0) {
+        return OK;
+    }
+
     RpcDecStrong body = {
             .address = RpcWireAddress::fromRaw(addr),
+            .amount = it->second.deferredDecStrong,
     };
+    it->second.deferredDecStrong = 0;
 
-    {
-        RpcMutexUniqueLock _l(mNodeMutex);
-        if (mTerminated) return DEAD_OBJECT; // avoid fatal only, otherwise races
-        auto it = mNodeForAddress.find(addr);
-        LOG_ALWAYS_FATAL_IF(it == mNodeForAddress.end(),
-                            "Sending dec strong on unknown address %" PRIu64, addr);
+    LOG_ALWAYS_FATAL_IF(nullptr != tryEraseNode(session, std::move(_l), it),
+                        "Bad state. RpcState shouldn't own received binder");
+    // LOCK ALREADY RELEASED
 
-        LOG_ALWAYS_FATAL_IF(it->second.timesRecd < target, "Can't dec count of %zu to %zu.",
-                            it->second.timesRecd, target);
-
-        // typically this happens when multiple threads send dec refs at the
-        // same time - the transactions will get combined automatically
-        if (it->second.timesRecd == target) return OK;
-
-        body.amount = it->second.timesRecd - target;
-        it->second.timesRecd = target;
-
-        LOG_ALWAYS_FATAL_IF(nullptr != tryEraseNode(session, std::move(_l), it),
-                            "Bad state. RpcState shouldn't own received binder");
-        // LOCK ALREADY RELEASED
-    }
+    RpcSession::ExclusiveConnection connection;
+    status_t status =
+            RpcSession::ExclusiveConnection::find(&session,
+                                                  RpcSession::ConnectionUse::CLIENT_REFCOUNT,
+                                                  &connection);
+    if (status != OK) return status;
 
     RpcWireHeader cmd = {
             .command = RPC_COMMAND_DEC_STRONG,
             .bodySize = sizeof(RpcDecStrong),
     };
     iovec iovs[]{{&cmd, sizeof(cmd)}, {&body, sizeof(body)}};
-    return rpcSend(connection, session, "dec ref", iovs, countof(iovs), std::nullopt);
+    return rpcSend(*connection.get(), session, "dec ref", iovs, countof(iovs), std::nullopt);
 }
 
 status_t RpcState::getAndExecuteCommand(RpcSession::RpcConnection& connection, RpcSession& session,
@@ -1142,29 +1123,23 @@ processTransactInternalTailCall:
         Span<const uint8_t> parcelSpan = {transaction->data,
                                           transactionData.size() -
                                                   offsetof(RpcWireTransaction, data)};
-        Span<const uint32_t> objectTableSpan;
-        if (*session.mProtocolVersion >=
-            RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE) {
-            std::optional<Span<const uint8_t>> objectTableBytes =
-                    parcelSpan.splitOff(transaction->parcelDataSize);
-            if (!objectTableBytes.has_value()) {
-                ALOGE("Parcel size (%" PRId32 ") greater than available bytes (%zu). Terminating!",
-                      transaction->parcelDataSize, parcelSpan.byteSize());
-                (void)session.shutdownAndWait(false);
-                return BAD_VALUE;
-            }
-            std::optional<Span<const uint32_t>> maybeSpan =
-                    objectTableBytes->reinterpret<const uint32_t>();
-            if (!maybeSpan.has_value()) {
-                ALOGE("Bad object table size inferred from RpcWireTransaction. Saw bodySize=%zu "
-                      "sizeofHeader=%zu parcelSize=%" PRId32
-                      " objectTableBytesSize=%zu. Terminating!",
-                      transactionData.size(), sizeof(RpcWireTransaction),
-                      transaction->parcelDataSize, objectTableBytes->size);
-                (void)session.shutdownAndWait(false);
-                return BAD_VALUE;
-            }
-            objectTableSpan = *maybeSpan;
+        std::optional<Span<const uint8_t>> objectTableBytes =
+                parcelSpan.splitOff(transaction->parcelDataSize);
+        if (!objectTableBytes.has_value()) {
+            ALOGE("Parcel size (%" PRId32 ") greater than available bytes (%zu). Terminating!",
+                  transaction->parcelDataSize, parcelSpan.byteSize());
+            (void)session.shutdownAndWait(false);
+            return BAD_VALUE;
+        }
+        std::optional<Span<const uint32_t>> objectTableSpan =
+                objectTableBytes->reinterpret<const uint32_t>();
+        if (!objectTableSpan.has_value()) {
+            ALOGE("Bad object table size inferred from RpcWireTransaction. Saw bodySize=%zu "
+                  "sizeofHeader=%zu parcelSize=%" PRId32 " objectTableBytesSize=%zu. Terminating!",
+                  transactionData.size(), sizeof(RpcWireTransaction), transaction->parcelDataSize,
+                  objectTableBytes->size);
+            (void)session.shutdownAndWait(false);
+            return BAD_VALUE;
         }
 
         Parcel data;
@@ -1174,7 +1149,7 @@ processTransactInternalTailCall:
 
         replyStatus =
                 data.rpcSetDataReference(session, parcelSpan.data, parcelSpan.size,
-                                         objectTableSpan.data, objectTableSpan.size,
+                                         objectTableSpan->data, objectTableSpan->size,
                                          std::move(ancillaryFds), do_nothing_to_transact_data);
         // Reset to avoid spurious use-after-move warning from clang-tidy.
         ancillaryFds = std::remove_reference<decltype(ancillaryFds)>::type();
@@ -1227,6 +1202,19 @@ processTransactInternalTailCall:
         }
     }
 
+    // No refcounts for special transactions - they are always available, and there is
+    // no binder object involved.
+    //
+    // If an error results in us not having the binder so that we can't flush refs, then there may
+    // be a leak, but the more fundamental problem is the error.
+    if (addr != RPC_SPECIAL_TRANSACTION_ADDRESS && target != nullptr) {
+        if (status_t status = maybeSendDecStrong(session, addr, /*count=*/1); status != OK) {
+            ALOGE("maybeSendDecStrong failed: %s. Terminating!", statusToString(status).c_str());
+            (void)session.shutdownAndWait(false);
+            return status;
+        }
+    }
+
     if (oneway) {
         if (replyStatus != OK) {
             ALOGW("Oneway call failed with error: %d", replyStatus);
@@ -1276,30 +1264,7 @@ processTransactInternalTailCall:
                 it->second.asyncTodo.pop();
                 goto processTransactInternalTailCall;
             }
-        }
-
-        // done processing all the async commands on this binder that we can, so
-        // write decstrongs on the binder
-        if (addr != RPC_SPECIAL_TRANSACTION_ADDRESS && target != nullptr) {
-            return flushExcessBinderRefs(session, addr, target);
-        }
-
-        return OK;
-    }
-
-    // No refcounts for special transactions - they are always available, and there is
-    // no binder object involved.
-    //
-    // If an error results in us not having the binder so that we can't flush refs, then there may
-    // be a leak, but the more fundamental problem is the error.
-    //
-    // Binder refs are flushed for oneway calls only after all calls which are
-    // built up are executed. Otherwise, they fill up the binder buffer.
-    if (addr != RPC_SPECIAL_TRANSACTION_ADDRESS && target != nullptr) {
-        // if this fails, we are broken out of the protocol, so just shutdown. There
-        // is no chance we could write the status to the other side.
-        if (status_t status = flushExcessBinderRefs(session, addr, target); status != OK) {
-            return status;
+            return OK;
         }
     }
 
@@ -1413,6 +1378,12 @@ status_t RpcState::processDecStrong(RpcSession::RpcConnection& connection, RpcSe
 }
 
 status_t RpcState::doDecStrong(RpcSession& session, uint64_t addr, uint32_t amount) {
+    // Should only see amount of zero from a misbehaving peer. Ignore it,
+    // otherwise the invariant checks below can crash the process.
+    if (amount == 0) {
+        return OK;
+    }
+
     RpcMutexUniqueLock _l(mNodeMutex);
     if (mTerminated) return DEAD_OBJECT;
 
@@ -1470,17 +1441,6 @@ status_t RpcState::validateParcel(RpcSession& session, const Parcel& parcel,
         return BAD_TYPE;
     }
 
-    uint32_t protocolVersion = *session.mProtocolVersion;
-    if (protocolVersion < RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE &&
-        !rpcFields->mObjectPositions.empty()) {
-        *errorMsg = "Parcel has attached objects but the session's protocol version ";
-        errorMsg->append(std::to_string(protocolVersion));
-        errorMsg->append(" is too old, must be at least ");
-        errorMsg->append(
-                std::to_string(RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE));
-        return BAD_VALUE;
-    }
-
     if (rpcFields->mImpl && !rpcFields->mImpl->mFds.empty()) {
         auto fileDescriptorTransportMode = session.getFileDescriptorTransportMode();
         size_t maxFdsPerMsg = getRpcTransportModeMaxFds(fileDescriptorTransportMode);
@@ -1504,6 +1464,7 @@ status_t RpcState::validateParcel(RpcSession& session, const Parcel& parcel,
 sp<IBinder> RpcState::tryEraseNode(RpcSession& session, RpcMutexUniqueLock nodeLock,
                                    std::map<uint64_t, BinderNode>::iterator& it) {
     bool shouldShutdown = false;
+    bool erasedNode = false;
 
     sp<IBinder> ref;
 
@@ -1514,6 +1475,7 @@ sp<IBinder> RpcState::tryEraseNode(RpcSession& session, RpcMutexUniqueLock nodeL
             LOG_ALWAYS_FATAL_IF(!it->second.asyncTodo.empty(),
                                 "Can't delete binder w/ pending async transactions");
             mNodeForAddress.erase(it);
+            erasedNode = true;
 
             if (mNodeForAddress.size() == 0) {
                 shouldShutdown = true;
@@ -1527,6 +1489,9 @@ sp<IBinder> RpcState::tryEraseNode(RpcSession& session, RpcMutexUniqueLock nodeL
         clear(std::move(nodeLock));
     } else {
         nodeLock.unlock(); // explicit
+        if (erasedNode) {
+            mNodeCond.notify_all();
+        }
     }
     // LOCK IS RELEASED
 

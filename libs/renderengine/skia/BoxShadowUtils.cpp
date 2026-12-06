@@ -1,167 +1,181 @@
 #include "BoxShadowUtils.h"
 
-#include <SkRegion.h>
-#include <SkVertices.h>
 #include <common/trace.h>
-#include <algorithm>
+#include <include/core/SkBitmap.h>
+#include <include/core/SkImage.h>
+#include <include/core/SkVertices.h>
+#include <cmath>
+#include <cstring>
 
 namespace android::renderengine::skia {
 
+// A shadow shader that uses a 9-patch mesh. It works similarly to Skia's
+// ShadowRRectOp fragment shader. The distance from the center is normalized
+// and used to look up the shadow opacity in a precomputed table (LUT).
+//
+// We use two uniforms, lutScale and lutBias, to map the distance to the LUT:
+//   texX = d * lutScale + lutBias
+//
 const SkString kEffectSource_BoxShadowEffect(R"(
-uniform half2  u_rectCenter;
-uniform half2  u_innerHalfDims;
-uniform half2  u_radii; // x=key, y=ambient
-uniform half2  u_invSigmas; // x=key, y=ambient
+uniform shader u_blurLUT;
+uniform half4  u_shadowColor;
+uniform float  u_lutScale;
+uniform float  u_lutBias;
 
-uniform half4  u_keyShadowColor;
-uniform half2  u_keyOffset;
-
-uniform half4  u_ambientShadowColor;
-uniform half2  u_ambientOffset;
-
-half sdRoundRect(half2 p, half2 d, half r) {
-    half2 q = abs(p) - d;
-    return min(max(q.x, q.y), half(0.0)) + length(max(q, half2(0.0))) - r;
-}
-
-half erf(half x) {
-    return sign(x)*sqrt(half(1.0)-exp2(half(-1.78776)*x*x));
-}
-
-// Gaussian blur in 1D looks good enough.
-half shadow(half dist, half invSigma) {
-    return half(0.5)*(half(1.0) - erf(dist * invSigma));
-}
-
-half4 main(float2 fragCoord) {
-    // Ambient Shadow Calculation
-    half2 ambientP = fragCoord - u_rectCenter - u_ambientOffset;
-    half ambientDist = sdRoundRect(ambientP, u_innerHalfDims, u_radii.y);
-    half ambientIntensity = shadow(ambientDist, u_invSigmas.y);
-    half4 ambientColor = u_ambientShadowColor * ambientIntensity;
-
-    // Key Shadow Calculation
-    half2 keyP = fragCoord - u_rectCenter - u_keyOffset;
-    half keyDist = sdRoundRect(keyP, u_innerHalfDims, u_radii.x);
-    half keyIntensity = shadow(keyDist, u_invSigmas.x);
-    half4 keyColor = u_keyShadowColor * keyIntensity;
-
-    // Blend the two shadow colors (standard src-over)
-    return keyColor + ambientColor * (half(1.0) - keyColor.a);
+half4 main(float2 offset) {
+    float d = length(offset);
+    float texX = clamp(d * u_lutScale + u_lutBias, 0.0, 255.0);
+    half factor = u_blurLUT.eval(float2(texX, 0.5)).a;
+    return u_shadowColor * factor;
 }
 )");
 
-static sk_sp<SkVertices> getShadowFrameVertices(const SkRect& outer, const SkRect& inner) {
-    SkPoint positions[8] = {{outer.fLeft, outer.fTop},     {outer.fRight, outer.fTop},
-                            {outer.fRight, outer.fBottom}, {outer.fLeft, outer.fBottom},
-                            {inner.fLeft, inner.fTop},     {inner.fRight, inner.fTop},
-                            {inner.fRight, inner.fBottom}, {inner.fLeft, inner.fBottom}};
-
-    static const uint16_t kIndices[24] = {
-            0, 1, 5, 0, 5, 4, // Top
-            1, 2, 6, 1, 6, 5, // Right
-            2, 3, 7, 2, 7, 6, // Bottom
-            3, 0, 4, 3, 4, 7  // Left
-    };
-
-    return SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, 8, positions, positions, nullptr,
-                                24, kIndices);
+// 256x1 Alpha-8 LUT storing 0.5*erfc(t), t in [-4,+4].
+// Skia handles uploading this CPU-backed LUT to the GPU automatically.
+static sk_sp<SkImage> makeBlurLUT() {
+    constexpr int kSize = 256;
+    SkBitmap bmp;
+    bmp.allocPixels(SkImageInfo::Make(kSize, 1, kAlpha_8_SkColorType, kPremul_SkAlphaType));
+    auto* px = reinterpret_cast<uint8_t*>(bmp.getPixels());
+    for (int i = 0; i < kSize; i++) {
+        float t = (static_cast<float>(i) / 255.0f) * 8.0f - 4.0f;
+        px[i] = static_cast<uint8_t>(0.5f * erfcf(t) * 255.0f + 0.5f);
+    }
+    bmp.setImmutable();
+    return SkImages::PinnableRasterFromBitmap(bmp);
 }
 
-BoxShadowUtils::BoxShadowUtils(RuntimeEffectManager& manager) : mManager(manager) {}
+// 9-patch mesh
+//
+//  0 -- 1 ----- 2 -- 3
+//  | \  |  \    | /  |
+//  4 -- 5 ----- 6 -- 7
+//  | /  |  /    | /  |
+//  8 -- 9 -----10 --11
+//  | /  |  \    | \  |
+// 12 --13 -----14 --15
+//
+// Inner vertices (5,6,9,10): offset = (0,0), d = 0  (fully opaque)
+// Edge  vertices:            offset perpendicular to edge, |offset| = 1
+// Corner vertices:           offset along 45 degree diagonal, |offset| = 1
 
-static float getInvSigma(float blurRadius) {
-    float sigma = 0.57735f * blurRadius + 0.5f;
-    return 1.0f / (sigma * 1.414213f);
+static constexpr uint16_t kIndices[54] = {
+        // Top row
+        0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 3, 3, 6, 7,
+        // Middle row
+        4, 8, 5, 5, 8, 9, 5, 9, 6, 6, 9, 10, 6, 10, 7, 7, 10, 11,
+        // Bottom row
+        8, 12, 9, 9, 12, 13, 9, 13, 14, 9, 14, 10, 10, 14, 15, 10, 15, 11};
+
+// This table defines the offset directions for the 16 vertices in row-major order.
+// We intentionally leave corner offsets un-normalized (e.g., -1, -1) so the
+// distance calculation scales evenly in all directions.
+static constexpr float kOffsets[16][2] = {
+        {-1, -1}, {0, -1}, {0, -1}, {1, -1}, {-1, 0}, {0, 0}, {0, 0}, {1, 0},
+        {-1, 0},  {0, 0},  {0, 0},  {1, 0},  {-1, 1}, {0, 1}, {0, 1}, {1, 1},
 };
+
+static sk_sp<SkVertices> buildShadowMesh(const SkRect& rect, float cornerRadius, float spreadRadius,
+                                         float offsetX, float offsetY, float sigma) {
+    float cr = cornerRadius + spreadRadius;
+    float extent = sigma * 3.0f;
+
+    SkRect layerRect = rect.makeOutset(spreadRadius, spreadRadius).makeOffset(offsetX, offsetY);
+
+    // Calculate the inner rectangle so the rounded corners fit inside the corner quads.
+    float insetX = fminf(cr, layerRect.width() * 0.5f);
+    float insetY = fminf(cr, layerRect.height() * 0.5f);
+
+    float xs[4] = {layerRect.fLeft - extent, layerRect.fLeft + insetX, layerRect.fRight - insetX,
+                   layerRect.fRight + extent};
+    float ys[4] = {layerRect.fTop - extent, layerRect.fTop + insetY, layerRect.fBottom - insetY,
+                   layerRect.fBottom + extent};
+
+    SkVertices::Builder builder(SkVertices::kTriangles_VertexMode, 16, 54,
+                                SkVertices::kHasTexCoords_BuilderFlag);
+    SkPoint* positions = builder.positions();
+    SkPoint* texcoords = builder.texCoords();
+
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            int i = r * 4 + c;
+            positions[i] = {xs[c], ys[r]};
+            texcoords[i] = {kOffsets[i][0], kOffsets[i][1]};
+        }
+    }
+
+    memcpy(builder.indices(), kIndices, sizeof(kIndices));
+    return builder.detach();
+}
+
+BoxShadowUtils::BoxShadowUtils(RuntimeEffectManager& manager) : mManager(manager) {
+    mBlurLUT = makeBlurLUT();
+}
 
 void BoxShadowUtils::drawBoxShadows(SkCanvas* canvas, const SkRect& rect, float cornerRadius,
                                     const android::gui::BoxShadowSettings& settings,
                                     bool supportsFpk, bool isInteriorOccluded,
                                     const sk_sp<SkColorFilter>& colorTransform) {
-    SFTRACE_CALL();
-
-    if (settings.boxShadows.size() == 0) {
+    SFTRACE_NAME("drawBoxShadows_MultipleLayers");
+    if (settings.boxShadows.empty()) {
         return;
     }
 
-    sk_sp<SkRuntimeEffect> effect = mManager.mKnownEffects[kBoxShadowEffect];
+    auto lutShader = mBlurLUT->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
+                                          SkSamplingOptions(SkFilterMode::kLinear));
 
-    android::gui::BoxShadowSettings::BoxShadowParams keyParams = settings.boxShadows[0];
-    android::gui::BoxShadowSettings::BoxShadowParams ambientParams;
-    if (settings.boxShadows.size() > 1) {
-        ambientParams = settings.boxShadows[1];
+    // Draw each shadow layer separately (ambient first, key on top).
+    for (size_t i = settings.boxShadows.size(); i > 0; i--) {
+        const auto& params = settings.boxShadows[i - 1];
+
+        float sigma = convertBlurUserRadiusToSigma(params.blurRadius);
+        float cr = cornerRadius + params.spreadRadius;
+        float invSigmaSqrt2 = 1.0f / (sigma * 1.41421356f);
+
+        // The distance d in the range [0, 1] maps to an SDF value in the range [-cr, +3 * sigma]
+        // along straight edges.
+        float distScale = invSigmaSqrt2 * (255.0f / 8.0f);
+        float lutScale = (cr + 3.0f * sigma) * distScale;
+        float lutBias = -cr * distScale + 127.5f;
+
+        auto mesh = buildShadowMesh(rect, cornerRadius, params.spreadRadius, params.offsetX,
+                                    params.offsetY, sigma);
+        if (!mesh) continue;
+
+        SkRuntimeShaderBuilder builder(mManager.mKnownEffects[kBoxShadowEffect]);
+        builder.uniform("u_shadowColor") = SkColor4f::FromColor(params.color);
+        builder.uniform("u_lutScale") = lutScale;
+        builder.uniform("u_lutBias") = lutBias;
+        builder.child("u_blurLUT") = lutShader;
+
+        SkPaint paint;
+        paint.setAntiAlias(false);
+        paint.setColorFilter(colorTransform);
+        paint.setShader(builder.makeShader());
+
+        canvas->drawVertices(mesh, SkBlendMode::kDst, paint);
     }
 
-    // Calculate the total bounding box needed to draw both shadows.
-    SkRect keyShadowRect = rect.makeOutset(keyParams.spreadRadius, keyParams.spreadRadius)
-                                   .makeOffset(keyParams.offsetX, keyParams.offsetY);
-
-    float keyOutset = convertBlurUserRadiusToSigma(keyParams.blurRadius) * 3.0f;
-    SkRect keyDrawRect = keyShadowRect.makeOutset(keyOutset, keyOutset);
-
-    SkRect ambientShadowRect =
-            rect.makeOutset(ambientParams.spreadRadius, ambientParams.spreadRadius)
-                    .makeOffset(ambientParams.offsetX, ambientParams.offsetY);
-    float ambientOutset = convertBlurUserRadiusToSigma(ambientParams.blurRadius) * 3.0f;
-    SkRect ambientDrawRect = ambientShadowRect.makeOutset(ambientOutset, ambientOutset);
-
-    SkRect unionDrawRect = keyDrawRect;
-    unionDrawRect.join(ambientDrawRect);
-
-    // Set up the shader
-    SkRuntimeShaderBuilder builder(effect);
-
-    float halfWidth = rect.width() / 2.0f;
-    float halfHeight = rect.height() / 2.0f;
-    builder.uniform("u_rectCenter") = SkV2{rect.centerX(), rect.centerY()};
-    builder.uniform("u_innerHalfDims") = SkV2{halfWidth - cornerRadius, halfHeight - cornerRadius};
-    builder.uniform("u_radii") =
-            SkV2{cornerRadius + keyParams.spreadRadius, cornerRadius + ambientParams.spreadRadius};
-
-    builder.uniform("u_invSigmas") =
-            SkV2{getInvSigma(keyParams.blurRadius), getInvSigma(ambientParams.blurRadius)};
-
-    builder.uniform("u_keyShadowColor") = SkColor4f::FromColor(keyParams.color);
-    builder.uniform("u_keyOffset") = SkV2{keyParams.offsetX, keyParams.offsetY};
-
-    builder.uniform("u_ambientShadowColor") = SkColor4f::FromColor(ambientParams.color);
-    builder.uniform("u_ambientOffset") = SkV2{ambientParams.offsetX, ambientParams.offsetY};
-
-    SkPaint shadowPaint;
-    shadowPaint.setAntiAlias(false);
-    shadowPaint.setColorFilter(colorTransform);
-    shadowPaint.setShader(builder.makeShader());
-
-    if (isInteriorOccluded) {
+    if (supportsFpk && isInteriorOccluded) {
+        SFTRACE_NAME("FPKOpt_MultipleLayers");
         float kSin45Deg = 0.70710678118f;
+        SkRect killRect = rect;
         float inset = (1.0f - kSin45Deg) * cornerRadius;
-        SkRect killRect = rect.makeInset(inset, inset);
-
+        killRect.inset(inset, inset);
         // Must be pixel aligned to generate glClear
         killRect.fLeft = ceilf(killRect.fLeft);
         killRect.fTop = ceilf(killRect.fTop);
         killRect.fRight = floorf(killRect.fRight);
         killRect.fBottom = floorf(killRect.fBottom);
-
-        sk_sp<SkVertices> vertices = getShadowFrameVertices(unionDrawRect, killRect);
-        canvas->drawVertices(vertices, SkBlendMode::kSrcOver, shadowPaint);
-
-        if (supportsFpk) {
-            SFTRACE_NAME("FPKOptimization");
-            // This optimization is just for Ganesh and can be removed once graphite is
-            // enabled.
-            // E.g. on ARM Mali-G710 MP7 with 4 chrome windows open this
-            // reduces GPU work period from 16ms to 10ms.
-            SkPaint paint;
-            paint.setAntiAlias(false);
-            paint.setColor(0);
-            paint.setBlendMode(SkBlendMode::kSrc);
-            canvas->drawRect(killRect, paint);
-        }
-    } else {
-        // Draw the combined shadow in a single draw call.
-        canvas->drawRect(unionDrawRect, shadowPaint);
+        SkPaint p;
+        p.setAntiAlias(false);
+        p.setColor(0);
+        // This optimization is just for Ganesh and can be removed once graphite is
+        // enabled.
+        // E.g. on ARM Mali-G710 MP7 with 4 chrome windows open this
+        // reduces GPU work period from 16ms to 10ms.
+        p.setBlendMode(SkBlendMode::kSrc);
+        canvas->drawRect(killRect, p);
     }
 }
 
@@ -298,5 +312,4 @@ void BoxShadowUtils::drawBorder(SkCanvas* canvas, const SkRect& rect, float corn
     paint.setColorFilter(colorTransform);
     canvas->drawVertices(vertices, SkBlendMode::kModulate, paint);
 }
-
 } // namespace android::renderengine::skia

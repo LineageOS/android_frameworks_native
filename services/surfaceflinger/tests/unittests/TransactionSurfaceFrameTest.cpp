@@ -74,7 +74,9 @@ public:
         ftInfo.inputEventId = 0;
         layer->setFrameTimelineVsyncForBufferlessTransaction(ftInfo, 10, gui::GameMode::Unsupported,
                                                              gui::ISystemContentPriorityConstants::
-                                                                     Unset);
+                                                                     Unset,
+                                                             LatchedFenceState::Unset,
+                                                             gui::Pid::INVALID);
         EXPECT_EQ(1u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
         ASSERT_TRUE(layer->mDrawingState.bufferSurfaceFrameTX == nullptr);
         const auto surfaceFrame = layer->mDrawingState.bufferlessSurfaceFramesTX.at(/*token*/ 1);
@@ -102,7 +104,8 @@ public:
         ftInfo.vsyncId = 1;
         ftInfo.inputEventId = 0;
         layer->setBuffer(externalTexture, bufferData, 10, 20, false, ftInfo,
-                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset);
+                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset,
+                         LatchedFenceState::Unset, gui::Pid::INVALID);
         acquireFence->signalForTest(12);
 
         commitTransaction(layer.get());
@@ -138,7 +141,8 @@ public:
         ftInfo.vsyncId = 1;
         ftInfo.inputEventId = 0;
         layer->setBuffer(externalTexture1, bufferData, 10, 20, false, ftInfo,
-                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset);
+                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset,
+                         LatchedFenceState::Unset, gui::Pid::INVALID);
         EXPECT_EQ(0u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
         ASSERT_NE(nullptr, layer->mDrawingState.bufferSurfaceFrameTX);
         const auto droppedSurfaceFrame = layer->mDrawingState.bufferSurfaceFrameTX;
@@ -156,7 +160,8 @@ public:
                                                          HAL_PIXEL_FORMAT_RGBA_8888,
                                                          0ULL /*usage*/);
         layer->setBuffer(externalTexture2, bufferData, 10, 20, false, ftInfo,
-                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset);
+                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset,
+                         LatchedFenceState::Unset, gui::Pid::INVALID);
         nsecs_t end = systemTime();
         acquireFence2->signalForTest(12);
 
@@ -187,7 +192,9 @@ public:
 
         layer->setFrameTimelineVsyncForBufferlessTransaction(ftInfo, 10, gui::GameMode::Unsupported,
                                                              gui::ISystemContentPriorityConstants::
-                                                                     Unset);
+                                                                     Unset,
+                                                             LatchedFenceState::Unset,
+                                                             gui::Pid::INVALID);
 
         EXPECT_EQ(1u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
         ASSERT_EQ(nullptr, layer->mDrawingState.bufferSurfaceFrameTX);
@@ -205,7 +212,8 @@ public:
                                                          HAL_PIXEL_FORMAT_RGBA_8888,
                                                          0ULL /*usage*/);
         layer->setBuffer(externalTexture, bufferData, 10, 20, false, ftInfo,
-                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset);
+                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset,
+                         LatchedFenceState::Unset, gui::Pid::INVALID);
         acquireFence->signalForTest(12);
 
         EXPECT_EQ(0u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
@@ -241,13 +249,16 @@ public:
         ftInfo.vsyncId = 1;
         ftInfo.inputEventId = 0;
         layer->setBuffer(externalTexture, bufferData, 10, 20, false, ftInfo,
-                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset);
+                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset,
+                         LatchedFenceState::Unset, gui::Pid::INVALID);
         EXPECT_EQ(0u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
         ASSERT_NE(nullptr, layer->mDrawingState.bufferSurfaceFrameTX);
 
         layer->setFrameTimelineVsyncForBufferlessTransaction(ftInfo, 10, gui::GameMode::Unsupported,
                                                              gui::ISystemContentPriorityConstants::
-                                                                     Unset);
+                                                                     Unset,
+                                                             LatchedFenceState::Unset,
+                                                             gui::Pid::INVALID);
         EXPECT_EQ(0u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
         ASSERT_NE(nullptr, layer->mDrawingState.bufferSurfaceFrameTX);
     }
@@ -259,7 +270,9 @@ public:
         ftInfo.inputEventId = 0;
         layer->setFrameTimelineVsyncForBufferlessTransaction(ftInfo, 10, gui::GameMode::Unsupported,
                                                              gui::ISystemContentPriorityConstants::
-                                                                     Unset);
+                                                                     Unset,
+                                                             LatchedFenceState::Unset,
+                                                             gui::Pid::INVALID);
         EXPECT_EQ(1u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
         ASSERT_EQ(nullptr, layer->mDrawingState.bufferSurfaceFrameTX);
         const auto bufferlessSurfaceFrame1 =
@@ -271,7 +284,9 @@ public:
         layer->setFrameTimelineVsyncForBufferlessTransaction(ftInfo2, 10,
                                                              gui::GameMode::Unsupported,
                                                              gui::ISystemContentPriorityConstants::
-                                                                     Unset);
+                                                                     Unset,
+                                                             LatchedFenceState::Unset,
+                                                             gui::Pid::INVALID);
         EXPECT_EQ(2u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
         ASSERT_EQ(nullptr, layer->mDrawingState.bufferSurfaceFrameTX);
         const auto bufferlessSurfaceFrame2 = layer->mDrawingState.bufferlessSurfaceFramesTX[4];
@@ -292,7 +307,8 @@ public:
         ftInfo3.vsyncId = 3;
         ftInfo3.inputEventId = 0;
         layer->setBuffer(externalTexture, bufferData, 10, 20, false, ftInfo3,
-                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset);
+                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset,
+                         LatchedFenceState::Unset, gui::Pid::INVALID);
         EXPECT_EQ(2u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
         ASSERT_NE(nullptr, layer->mDrawingState.bufferSurfaceFrameTX);
         const auto bufferSurfaceFrameTX = layer->mDrawingState.bufferSurfaceFrameTX;
@@ -338,7 +354,8 @@ public:
         ftInfo.vsyncId = 1;
         ftInfo.inputEventId = 0;
         layer->setBuffer(externalTexture1, bufferData, 10, 20, false, ftInfo,
-                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset);
+                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset,
+                         LatchedFenceState::Unset, gui::Pid::INVALID);
         EXPECT_EQ(0u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
         ASSERT_NE(nullptr, layer->mDrawingState.bufferSurfaceFrameTX);
         const auto droppedSurfaceFrame1 = layer->mDrawingState.bufferSurfaceFrameTX;
@@ -347,7 +364,7 @@ public:
         auto acquireFence2 = fenceFactory.createFenceTimeForTest(fence2);
         auto dropStartTime1 = systemTime();
         bufferData.acquireFence = fence2;
-        bufferData.frameNumber = 1;
+        bufferData.frameNumber = 2;
         bufferData.flags |= BufferData::BufferDataChange::fenceChanged;
         bufferData.flags |= BufferData::BufferDataChange::frameNumberChanged;
         std::shared_ptr<renderengine::ExternalTexture> externalTexture2 = std::make_shared<
@@ -359,7 +376,8 @@ public:
         ftInfoInv.vsyncId = FrameTimelineInfo::INVALID_VSYNC_ID;
         ftInfoInv.inputEventId = 0;
         layer->setBuffer(externalTexture2, bufferData, 10, 20, false, ftInfoInv,
-                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset);
+                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset,
+                         LatchedFenceState::Unset, gui::Pid::INVALID);
         auto dropEndTime1 = systemTime();
         EXPECT_EQ(0u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
         ASSERT_NE(nullptr, layer->mDrawingState.bufferSurfaceFrameTX);
@@ -369,7 +387,7 @@ public:
         auto acquireFence3 = fenceFactory.createFenceTimeForTest(fence3);
         auto dropStartTime2 = systemTime();
         bufferData.acquireFence = fence3;
-        bufferData.frameNumber = 1;
+        bufferData.frameNumber = 3;
         bufferData.flags |= BufferData::BufferDataChange::fenceChanged;
         bufferData.flags |= BufferData::BufferDataChange::frameNumberChanged;
         std::shared_ptr<renderengine::ExternalTexture> externalTexture3 = std::make_shared<
@@ -381,7 +399,8 @@ public:
         ftInfo2.vsyncId = 2;
         ftInfo2.inputEventId = 0;
         layer->setBuffer(externalTexture3, bufferData, 10, 20, false, ftInfo2,
-                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset);
+                         gui::GameMode::Unsupported, gui::ISystemContentPriorityConstants::Unset,
+                         LatchedFenceState::Unset, gui::Pid::INVALID);
         auto dropEndTime2 = systemTime();
         acquireFence3->signalForTest(12);
 
@@ -418,7 +437,7 @@ public:
             sp<Fence> fence(sp<Fence>::make());
             BufferData bufferData;
             bufferData.acquireFence = fence;
-            bufferData.frameNumber = 1;
+            bufferData.frameNumber = static_cast<uint64_t>(i);
             bufferData.flags |= BufferData::BufferDataChange::fenceChanged;
             bufferData.flags |= BufferData::BufferDataChange::frameNumberChanged;
             std::shared_ptr<renderengine::ExternalTexture> externalTexture = std::make_shared<
@@ -431,13 +450,15 @@ public:
             ftInfo.inputEventId = 0;
             layer->setBuffer(externalTexture, bufferData, 10, 20, false, ftInfo,
                              gui::GameMode::Unsupported,
-                             gui::ISystemContentPriorityConstants::Unset);
+                             gui::ISystemContentPriorityConstants::Unset, LatchedFenceState::Unset,
+                             gui::Pid::INVALID);
             FrameTimelineInfo ftInfo2;
             ftInfo2.vsyncId = 2;
             ftInfo2.inputEventId = 0;
             layer->setFrameTimelineVsyncForBufferlessTransaction(
                     ftInfo2, 10, gui::GameMode::Unsupported,
-                    gui::ISystemContentPriorityConstants::Unset);
+                    gui::ISystemContentPriorityConstants::Unset, LatchedFenceState::Unset,
+                    gui::Pid::INVALID);
             ASSERT_NE(nullptr, layer->mDrawingState.bufferSurfaceFrameTX);
             EXPECT_EQ(1u, layer->mDrawingState.bufferlessSurfaceFramesTX.size());
 
@@ -455,11 +476,11 @@ public:
         // The odd indices are the bufferless frames.
         for (uint32_t i = 1; i < 10; i += 2) {
             surfaceFrames[i]->onPresent(20, JankType::None, JankType::None, 90_Hz, 90_Hz,
-                                        /*displayDeadlineDelta*/ 0, /*displayPresentDelta*/ 0);
+                                        /*displayDeadlineDelta*/ 0, /*displayPresentDelta*/ 0, {});
         }
         presentedBufferSurfaceFrame->onPresent(20, JankType::None, JankType::None, 90_Hz, 90_Hz,
                                                /*displayDeadlineDelta*/ 0,
-                                               /*displayPresentDelta*/ 0);
+                                               /*displayPresentDelta*/ 0, {});
 
         // For the frames upto 8, the bufferSurfaceFrame should have been dropped while the
         // bufferlessSurfaceFrame presented

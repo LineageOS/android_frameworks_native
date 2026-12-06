@@ -28,7 +28,11 @@
 #include "../RpcTransportUtils.h"
 #include "TrustyStatus.h"
 
-constexpr size_t kWaitTimeoutMsec = 10'000;
+#ifndef TRUSTY_BINDER_TIMEOUT_MSEC
+#define TRUSTY_BINDER_TIMEOUT_MSEC 300'000
+#endif
+
+constexpr size_t kWaitTimeoutMsec = TRUSTY_BINDER_TIMEOUT_MSEC;
 
 namespace android {
 
@@ -190,11 +194,15 @@ public:
     }
 
     status_t interruptableReadFully(
-            FdTrigger* /*fdTrigger*/, iovec* iovs, int niovs,
+            FdTrigger* fdTrigger, iovec* iovs, int niovs,
             const std::optional<SmallFunction<status_t()>>& /*altPoll*/,
             std::vector<std::variant<unique_fd, borrowed_fd>>* ancillaryFds) override {
         if (niovs < 0) {
             return BAD_VALUE;
+        }
+
+        if (fdTrigger != nullptr && fdTrigger->isTriggered()) {
+            return DEAD_OBJECT;
         }
 
         // If iovs has one or more empty vectors at the end and
@@ -342,8 +350,8 @@ private:
     android::RpcTransportFd mSocket;
 
     bool mHaveMessage = false;
-    ipc_msg_info mMessageInfo;
-    size_t mMessageOffset;
+    ipc_msg_info mMessageInfo{};
+    size_t mMessageOffset = 0;
 };
 
 // RpcTransportCtx for Trusty.

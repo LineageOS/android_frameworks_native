@@ -18,6 +18,10 @@
 
 #include "PointerControllerInterface.h"
 
+#include <gui/DisplayInfo.h>
+
+#include <vector>
+
 namespace android {
 
 /**
@@ -45,7 +49,8 @@ public:
      * other input components and may be called with the PointerChoreographer lock held.
      */
     virtual std::shared_ptr<PointerControllerInterface> createPointerController(
-            PointerControllerInterface::ControllerType type) = 0;
+            PointerControllerInterface::ControllerType type,
+            const std::vector<gui::DisplayInfo>& initialDisplayInfos) = 0;
 
     /**
      * Notifies the policy that the default pointer displayId has changed. PointerChoreographer is

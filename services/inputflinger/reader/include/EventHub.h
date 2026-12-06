@@ -134,8 +134,9 @@ enum class InputDeviceClass : uint32_t {
 enum class SysfsClass : uint32_t {
     POWER_SUPPLY = 0,
     LEDS = 1,
+    WAKEUP = 2,
 
-    ftl_last = LEDS
+    ftl_last = WAKEUP
 };
 
 enum class LightColor : uint32_t {
@@ -222,7 +223,7 @@ struct MappedKey {
     int32_t keyCode;
     KeyCode originalKeyCode;
     int32_t metaState;
-    uint32_t flags;
+    ftl::Flags<PolicyFlag> flags;
 };
 
 /*
@@ -368,6 +369,8 @@ public:
     virtual void vibrate(RawDeviceId deviceId, const VibrationElement& effect) = 0;
     virtual void cancelVibrate(RawDeviceId deviceId) = 0;
     virtual std::vector<int32_t> getVibratorIds(RawDeviceId deviceId) const = 0;
+    virtual std::optional<int32_t> registerHapticWaveform(RawDeviceId deviceId, int32_t hidUsage,
+                                                          uint16_t intensity) = 0;
 
     /* Query battery level. */
     virtual std::optional<int32_t> getBatteryCapacity(RawDeviceId deviceId,
@@ -376,9 +379,6 @@ public:
     /* Query battery status. */
     virtual std::optional<int32_t> getBatteryStatus(RawDeviceId deviceId,
                                                     int32_t batteryId) const = 0;
-
-    /* Requests the EventHub to reopen all input devices on the next call to getEvents(). */
-    virtual void requestReopenDevices() = 0;
 
     /* Wakes up getEvents() if it is blocked on a read. */
     virtual void wake() = 0;
@@ -411,6 +411,9 @@ public:
      * that supports remote wakeup to be able to wake the kernel, this must be called
      * after each time the device is connected/added. */
     virtual bool setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) = 0;
+
+    /* Get the wakeup event count for an input device, if it is available. */
+    virtual std::optional<int64_t> getKernelWakeupEventCount(RawDeviceId deviceId) const = 0;
 };
 
 /** A bitset with additional utility methods. */
@@ -510,7 +513,7 @@ class EventHub : public EventHubInterface {
 public:
     EventHub();
 
-    void setTracer(std::shared_ptr<InputReaderTracer> tracer) override final { mTracer = tracer; }
+    void setTracer(std::shared_ptr<InputReaderTracer> tracer) override final;
 
     ftl::Flags<InputDeviceClass> getDeviceClasses(RawDeviceId deviceId) const override final;
 
@@ -599,8 +602,8 @@ public:
     void vibrate(RawDeviceId deviceId, const VibrationElement& effect) override final;
     void cancelVibrate(RawDeviceId deviceId) override final;
     std::vector<int32_t> getVibratorIds(RawDeviceId deviceId) const override final;
-
-    void requestReopenDevices() override final;
+    std::optional<int32_t> registerHapticWaveform(RawDeviceId deviceId, int32_t hidUsage,
+                                                  uint16_t intensity) override final;
 
     void wake() override final;
 
@@ -626,6 +629,8 @@ public:
 
     bool setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) override final;
 
+    std::optional<int64_t> getKernelWakeupEventCount(RawDeviceId deviceId) const override final;
+
     ~EventHub() override;
 
 private:
@@ -640,6 +645,8 @@ private:
         std::unordered_map<int32_t /*batteryId*/, RawBatteryInfo> batteryInfos;
         std::unordered_map<int32_t /*lightId*/, RawLightInfo> lightInfos;
         std::optional<RawLayoutInfo> layoutInfo;
+        // The path to the kernel wakeup event count file, if found.
+        std::optional<std::filesystem::path> kernelWakeupEventCountPath;
 
         bool operator==(const AssociatedDevice&) const = default;
         bool operator!=(const AssociatedDevice&) const = default;
@@ -649,6 +656,8 @@ private:
     struct Device {
         int fd; // may be -1 if device is closed
         const RawDeviceId id;
+        // The path to this device's evdev node (e.g. /dev/input/event1). Will not be a valid path
+        // if isVirtual is true.
         const std::string path;
         const InputDeviceIdentifier identifier;
 
@@ -725,7 +734,7 @@ private:
         bool currentFrameDropped;
         void trackInputEvent(const struct input_event& event);
 
-        input_trace::TracedEvdevDevice toTracedEvdevDevice(const std::string& devicePath) const;
+        input_trace::TracedEvdevDevice toTracedEvdevDevice() const;
     };
 
     /**
@@ -761,8 +770,8 @@ private:
     status_t unregisterDeviceFromEpollLocked(Device& device) REQUIRES(mLock);
     void unregisterVideoDeviceFromEpollLocked(const TouchVideoDevice& videoDevice) REQUIRES(mLock);
 
-    status_t scanDirLocked(const std::string& dirname) REQUIRES(mLock);
-    status_t scanVideoDirLocked(const std::string& dirname) REQUIRES(mLock);
+    void scanDirLocked(const std::string& dirname) REQUIRES(mLock);
+    void scanVideoDirLocked(const std::string& dirname) REQUIRES(mLock);
     void scanDevicesLocked() REQUIRES(mLock);
     base::Result<void> readNotifyLocked() REQUIRES(mLock);
     void handleNotifyEventLocked(const inotify_event&) REQUIRES(mLock);
@@ -796,6 +805,8 @@ private:
 
     void handleDeviceChangesLocked(std::vector<RawEvent>& events, nsecs_t now) REQUIRES(mLock);
 
+    void onTraceIncrementalStateCleared();
+
     // Protect all internal state.
     mutable std::mutex mLock;
 
@@ -827,7 +838,6 @@ private:
     std::vector<std::unique_ptr<Device>> mOpeningDevices;
     std::vector<std::unique_ptr<Device>> mClosingDevices;
 
-    bool mNeedToReopenDevices;
     bool mNeedToScanDevices;
     std::vector<std::string> mExcludedDevices;
     std::vector<RawDeviceId> mDeviceIdsToReopen;

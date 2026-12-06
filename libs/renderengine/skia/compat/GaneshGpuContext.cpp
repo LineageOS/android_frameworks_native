@@ -30,6 +30,7 @@
 #include "../AutoBackendTexture.h"
 #include "GaneshBackendTexture.h"
 #include "skia/compat/SkiaBackendTexture.h"
+#include "tools/SkSharingProc.h"
 
 #include <android-base/macros.h>
 #include <common/trace.h>
@@ -81,12 +82,13 @@ std::unique_ptr<SkiaBackendTexture> GaneshGpuContext::makeBackendTexture(AHardwa
     return std::make_unique<GaneshBackendTexture>(mGrContext, buffer, isOutputBuffer);
 }
 
-sk_sp<SkSurface> GaneshGpuContext::createRenderTarget(SkImageInfo imageInfo) {
+sk_sp<SkSurface> GaneshGpuContext::createRenderTarget(SkImageInfo imageInfo,
+                                                      const SkSurfaceProps* props,
+                                                      const char* /*label*/) {
     constexpr int kSampleCount = 1; // enable AA
-    constexpr SkSurfaceProps* kProps = nullptr;
     constexpr bool kMipmapped = false;
     return SkSurfaces::RenderTarget(mGrContext.get(), skgpu::Budgeted::kNo, imageInfo, kSampleCount,
-                                    kTopLeft_GrSurfaceOrigin, kProps, kMipmapped,
+                                    kTopLeft_GrSurfaceOrigin, props, kMipmapped,
                                     mGrContext->supportsProtectedContent());
 }
 
@@ -131,6 +133,10 @@ void GaneshGpuContext::reportStatsForEachCache(
     SkiaMemoryReporter contextReporter(resourceMap, true);
     mGrContext->dumpMemoryStatistics(&contextReporter);
     reportStats(contextReporter, "context", mGrContext->getResourceCacheLimit());
+}
+
+void GaneshGpuContext::setupForCapture(SkSharingSerialContext& serialContext) {
+    serialContext.setDirectContext(this->mGrContext.get());
 }
 
 } // namespace android::renderengine::skia

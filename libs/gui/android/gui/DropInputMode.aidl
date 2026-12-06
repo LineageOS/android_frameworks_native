@@ -41,5 +41,10 @@ enum DropInputMode {
       * Similar to DROP but input events are only dropped if the window is considered to be
       * obscured. ref: b/197364677
       */
-    OBSCURED
+    OBSCURED,
+
+    /**
+      * Similar to OBSCURED but parent crop checks are ignored.
+      */
+    OBSCURED_ALLOW_PARENT_CROP
 }

@@ -34,10 +34,7 @@ cc_defaults {
         "-Wsign-compare",
         "-Wunused-result",
         "-Wzero-as-null-pointer-constant",
-    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER"), {
-        true: ["-DLIBBINDER_BINDER_OBSERVER"],
-        default: [],
-    }) + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
+    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
         true: ["-DLIBBINDER_BINDER_OBSERVER_V2"],
         false: [],
         default: [],
@@ -76,6 +73,30 @@ cc_test {
     ],
     static_libs: [
         "libfakeservicemanager",
+    ],
+    test_suites: ["general-tests"],
+    require_root: true,
+}
+
+cc_test {
+    name: "binderPermissionCacheUnitTest",
+    target: {
+        darwin: {
+            enabled: false,
+        },
+    },
+    srcs: [
+        "binderPermissionCacheUnitTest.cpp",
+    ],
+    shared_libs: [
+        "liblog",
+        "libbinder",
+        "libcutils",
+        "libutils",
+    ],
+    static_libs: [
+        "libfakeservicemanager",
+        "android.os.binder.flags-aconfig-cc",
     ],
     test_suites: ["general-tests"],
     require_root: true,
@@ -1131,8 +1152,7 @@ cc_defaults {
     corpus: ["corpus/*"],
     fuzz_config: {
         cc: [
-            "smoreland@google.com",
-            "waghpawan@google.com",
+            "devinmoore@google.com",
         ],
         // Adds bugs to hotlist "AIDL fuzzers bugs" on buganizer
         hotlists: ["4637097"],

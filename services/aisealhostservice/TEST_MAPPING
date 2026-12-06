@@ -2,6 +2,9 @@
   "presubmit": [
     {
       "name": "AiSealTestCases"
+    },
+    {
+      "name": "aisealhostservice_test"
     }
   ]
 }

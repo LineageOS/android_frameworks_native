@@ -69,12 +69,14 @@ cc_test {
         "InputReader_test.cpp",
         "InputReaderTracer_test.cpp",
         "InputTraceSession.cpp",
+        "InputTracingPerfettoBackend_test.cpp",
         "InputTracingTest.cpp",
         "InstrumentedInputReader.cpp",
         "InteractionReporter_test.cpp",
         "JoystickInputMapper_test.cpp",
         "KeyboardInputMapper_test.cpp",
         "LatencyTracker_test.cpp",
+        "MotionButtonInterceptor_test.cpp",
         "MultiTouchInputMapper_test.cpp",
         "MultiTouchMotionAccumulator_test.cpp",
         "NotifyArgs_test.cpp",
@@ -101,14 +103,6 @@ cc_test {
             "frameworks/native/libs/input",
         ],
     },
-    target: {
-        android: {
-            shared_libs: [
-                "libvintf",
-                "libc++",
-            ],
-        },
-    },
     sanitize: {
         hwaddress: true,
         undefined: true,
@@ -125,8 +119,13 @@ cc_test {
         },
     },
     static_libs: [
+        "frameworks-native-tracing-lite-cc-protos",
+        "frameworks-native-tracing-winscope-lite-cc-protos",
+        "frameworks-native-tracing-winscope-lite-for-tests-cc-protos",
         "libflagtest",
         "libgmock",
+        "libkernelconfigs",
+        "perfetto_trace_protos",
     ],
     require_root: true,
     test_options: {

@@ -22,6 +22,7 @@
 
 #include <Counter.h>
 #include <com_android_input_flags.h>
+#include <input/PrintTools.h>
 #include <utils/Timers.h>
 #include <optional>
 
@@ -92,9 +93,9 @@ void RotaryEncoderInputMapper::populateDeviceInfo(InputDeviceInfo& info) {
 
 void RotaryEncoderInputMapper::dump(std::string& dump) {
     dump += INDENT2 "Rotary Encoder Input Mapper:\n";
-    dump += StringPrintf(INDENT3 "HaveWheel: %s\n",
-                         toString(mRotaryEncoderScrollAccumulator.haveRelativeVWheel()));
-    dump += StringPrintf(INDENT3 "HaveSlopController: %s\n", toString(mSlopController != nullptr));
+    dump += INDENT3 "HaveWheel: " +
+            constToString(mRotaryEncoderScrollAccumulator.haveRelativeVWheel()) + "\n";
+    dump += INDENT3 "HaveSlopController: " + constToString(mSlopController != nullptr) + "\n";
 }
 
 std::list<NotifyArgs> RotaryEncoderInputMapper::reconfigure(nsecs_t when,
@@ -194,14 +195,14 @@ std::list<NotifyArgs> RotaryEncoderInputMapper::sync(nsecs_t when, nsecs_t readT
         pointerProperties.id = 0;
         pointerProperties.toolType = ToolType::UNKNOWN;
 
-        uint32_t policyFlags = 0;
+        ftl::Flags<PolicyFlag> policyFlags = {};
         if (getDeviceContext().isExternal()) {
-            policyFlags |= POLICY_FLAG_WAKE;
+            policyFlags |= PolicyFlag::WAKE;
         }
 
         out.push_back(
                 NotifyMotionArgs(getContext()->getNextId(), when, readTime, getDeviceId(), mSource,
-                                 mDisplayId, policyFlags, AMOTION_EVENT_ACTION_SCROLL, 0, 0,
+                                 mDisplayId, policyFlags, AMOTION_EVENT_ACTION_SCROLL, 0, {},
                                  metaState, /*buttonState=*/0, MotionClassification::NONE, 1,
                                  &pointerProperties, &pointerCoords, 0, 0,
                                  AMOTION_EVENT_INVALID_CURSOR_POSITION,

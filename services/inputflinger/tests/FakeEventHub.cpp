@@ -133,7 +133,7 @@ void FakeEventHub::setAbsoluteAxisValue(RawDeviceId deviceId, int32_t axis, int3
 }
 
 void FakeEventHub::addKey(RawDeviceId deviceId, int32_t scanCode, int32_t usageCode,
-                          int32_t keyCode, uint32_t flags) {
+                          int32_t keyCode, ftl::Flags<PolicyFlag> flags) {
     Device* device = getDevice(deviceId);
     KeyInfo info;
     info.keyCode = keyCode;
@@ -677,6 +677,16 @@ bool FakeEventHub::fakeReadKernelWakeup(RawDeviceId deviceId) const {
         return false;
     }
     return it->second;
+}
+
+void FakeEventHub::setFakeKernelWakeupEventCount(RawDeviceId deviceId, int64_t count) {
+    Device* device = getDevice(deviceId);
+    device->fakeKernelWakeupEventCount = count;
+}
+
+std::optional<int64_t> FakeEventHub::getKernelWakeupEventCount(RawDeviceId deviceId) const {
+    Device* device = getDevice(deviceId);
+    return device ? device->fakeKernelWakeupEventCount : std::nullopt;
 }
 
 } // namespace android

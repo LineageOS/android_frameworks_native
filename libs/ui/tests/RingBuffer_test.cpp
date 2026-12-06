@@ -31,40 +31,40 @@ TEST(RingBuffer, basic) {
     ASSERT_EQ(2, rb.size());
     ASSERT_EQ(2, rb.back());
     ASSERT_EQ(1, rb.front());
-    ASSERT_EQ(1, rb[-1]);
+    ASSERT_EQ(1, rb[rb.size() - 2]);
 
     rb.next() = 3;
     ASSERT_EQ(3, rb.size());
     ASSERT_EQ(3, rb.back());
     ASSERT_EQ(1, rb.front());
-    ASSERT_EQ(2, rb[-1]);
-    ASSERT_EQ(1, rb[-2]);
+    ASSERT_EQ(2, rb[rb.size() - 2]);
+    ASSERT_EQ(1, rb[rb.size() - 3]);
 
     rb.next() = 4;
     ASSERT_EQ(4, rb.size());
     ASSERT_EQ(4, rb.back());
     ASSERT_EQ(1, rb.front());
-    ASSERT_EQ(3, rb[-1]);
-    ASSERT_EQ(2, rb[-2]);
-    ASSERT_EQ(1, rb[-3]);
+    ASSERT_EQ(3, rb[rb.size() - 2]);
+    ASSERT_EQ(2, rb[rb.size() - 3]);
+    ASSERT_EQ(1, rb[rb.size() - 4]);
 
     rb.next() = 5;
     ASSERT_EQ(5, rb.size());
     ASSERT_EQ(5, rb.back());
     ASSERT_EQ(1, rb.front());
-    ASSERT_EQ(4, rb[-1]);
-    ASSERT_EQ(3, rb[-2]);
-    ASSERT_EQ(2, rb[-3]);
-    ASSERT_EQ(1, rb[-4]);
+    ASSERT_EQ(4, rb[rb.size() - 2]);
+    ASSERT_EQ(3, rb[rb.size() - 3]);
+    ASSERT_EQ(2, rb[rb.size() - 4]);
+    ASSERT_EQ(1, rb[rb.size() - 5]);
 
     rb.next() = 6;
     ASSERT_EQ(5, rb.size());
     ASSERT_EQ(6, rb.back());
     ASSERT_EQ(2, rb.front());
-    ASSERT_EQ(5, rb[-1]);
-    ASSERT_EQ(4, rb[-2]);
-    ASSERT_EQ(3, rb[-3]);
-    ASSERT_EQ(2, rb[-4]);
+    ASSERT_EQ(5, rb[rb.size() - 2]);
+    ASSERT_EQ(4, rb[rb.size() - 3]);
+    ASSERT_EQ(3, rb[rb.size() - 4]);
+    ASSERT_EQ(2, rb[rb.size() - 5]);
 }
 
 } // namespace android::ui

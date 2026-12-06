@@ -30,6 +30,7 @@
 #include <android_companion_virtualdevice_flags.h>
 #include <android_hardware_flags.h>
 #include <android_os.h>
+#include <android_view_flags.h>
 #include <com_android_graphics_libgui_flags.h>
 #include <com_android_graphics_surfaceflinger_flags.h>
 #include <com_android_server_display_feature_flags.h>
@@ -114,6 +115,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_SYSPROP_FLAG(force_agtm_without_luts);
     DUMP_SYSPROP_FLAG(invalid_hdr_type_for_force_sdr_optin);
     DUMP_SYSPROP_FLAG(productionize_readback_screenshot);
+    DUMP_SYSPROP_FLAG(renderengine_gpu_stats);
     DUMP_SYSPROP_FLAG(stable_edid_ids_for_external_displays_optin);
 
     /// Legacy server flags ///
@@ -123,49 +125,68 @@ void FlagManager::dump(std::string& result) const {
 
     /// Trunk stable server (R/W) flags ///
     /// IMPORTANT - please keep alphabetize to reduce merge conflicts
-    DUMP_ACONFIG_FLAG(adpf_gpu_sf);
-    DUMP_ACONFIG_FLAG(align_adpf_with_sf_opt_policy);
-    DUMP_ACONFIG_FLAG(bugfix_virtual_display_refresh_rate);
+    DUMP_ACONFIG_FLAG(adpf_timeline_api);
+    DUMP_ACONFIG_FLAG(blur_outline_regions);
+    DUMP_ACONFIG_FLAG(bugfix_apply_selected_mode_on_hotplug);
+    DUMP_ACONFIG_FLAG(bugfix_clear_content_requirements);
+    DUMP_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off);
+    DUMP_ACONFIG_FLAG(bugfix_force_recompute_content_requirements);
+    DUMP_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id);
+    DUMP_ACONFIG_FLAG(bugfix_vsync_predictor_phase_mismatch);
     DUMP_ACONFIG_FLAG(color_transform_translation);
     DUMP_ACONFIG_FLAG(color_transform_box_shadows_and_border);
-    DUMP_ACONFIG_FLAG(configure_work_duration);
     DUMP_ACONFIG_FLAG(debug_gpu_present_times);
     DUMP_ACONFIG_FLAG(disable_transparent_region_hint);
+    DUMP_ACONFIG_FLAG(enable_always_on_layer_tracing);
     DUMP_ACONFIG_FLAG(enable_color_correction_bugfix);
+    DUMP_ACONFIG_FLAG(early_rt_boost);
+    DUMP_ACONFIG_FLAG(exempt_cursor_layer_caching);
+    DUMP_ACONFIG_FLAG(extended_jank_api);
     DUMP_ACONFIG_FLAG(force_sdr_invalid_hdr_type);
     DUMP_ACONFIG_FLAG(frontend_caching_v0);
-    DUMP_ACONFIG_FLAG(frametimeline_boottime_in_lambda);
     DUMP_ACONFIG_FLAG(get_display_known_vsync_sample_enabled);
     DUMP_ACONFIG_FLAG(graphite_renderengine_preview_rollout);
     DUMP_ACONFIG_FLAG(graphite_renderengine_preview2_rollout);
     DUMP_ACONFIG_FLAG(graphite_renderengine_desktop_rollout);
     DUMP_ACONFIG_FLAG(hwc_buffer_override_skip);
+    DUMP_ACONFIG_FLAG(improve_color_correction_non_desktop);
+    DUMP_ACONFIG_FLAG(isolate_display_refresh);
+    DUMP_ACONFIG_FLAG(late_vsync_dispatch_immediate_wakeup);
+    DUMP_ACONFIG_FLAG(layer_caching_defer_low_priority);
+    DUMP_ACONFIG_FLAG(layer_caching_desktop_rollout);
+    DUMP_ACONFIG_FLAG(lower_blur_fps);
     DUMP_ACONFIG_FLAG(luts_api);
-    DUMP_ACONFIG_FLAG(md_degrade_hdr);
+    DUMP_ACONFIG_FLAG(migrate_display_events_to_binder);
     DUMP_ACONFIG_FLAG(mirror_uid_filtering);
     DUMP_ACONFIG_FLAG(mirror_with_crop);
     DUMP_ACONFIG_FLAG(monitor_buffer_fences);
-    DUMP_ACONFIG_FLAG(mrr_full_frame_rate_list);
+    DUMP_ACONFIG_FLAG(no_release_on_noop_setbuffer);
+    DUMP_ACONFIG_FLAG(no_more_resync);
     DUMP_ACONFIG_FLAG(offload_gpu_composition);
+    DUMP_ACONFIG_FLAG(optimize_region_sampling);
+    DUMP_ACONFIG_FLAG(optimize_signaled_fence);
     DUMP_ACONFIG_FLAG(readback_screenshot);
     DUMP_ACONFIG_FLAG(re_powered_off_displays_inform_cache_budgets);
-    DUMP_ACONFIG_FLAG(refresh_rate_overlay_on_external_display);
+    DUMP_ACONFIG_FLAG(renderengine_gpu_stats_desktop_rollout);
+    DUMP_ACONFIG_FLAG(renderengine_track_vulkan_gpu_memory);
+    DUMP_ACONFIG_FLAG(renderengine_vulkan_single_device_with_multi_queue);
+    DUMP_ACONFIG_FLAG(rounded_corner_opaque_optimization);
     DUMP_ACONFIG_FLAG(set_power_mode_async);
-    DUMP_ACONFIG_FLAG(use_content_priority_for_jank_classification);
-    DUMP_ACONFIG_FLAG(use_experimental_jank_classification);
     DUMP_ACONFIG_FLAG(use_last_vsync_predict);
+    DUMP_ACONFIG_FLAG(use_last_vsync_predict_v2);
     DUMP_ACONFIG_FLAG(vd_aware_scheduler);
+    DUMP_ACONFIG_FLAG(recompute_vsync_before_dispatch);
+    DUMP_ACONFIG_FLAG(use_experimental_work_duration);
+    DUMP_ACONFIG_FLAG(workload_hints_disabled);
 
     /// Trunk stable readonly flags ///
     /// IMPORTANT - please keep alphabetize to reduce merge conflicts
-    DUMP_ACONFIG_FLAG(bugfix_layer_caching_color_inversion_flickering);
     DUMP_ACONFIG_FLAG(bugfix_resize_virtual_display_surfaces);
     DUMP_ACONFIG_FLAG(cache_when_source_crop_layer_only_moved);
     DUMP_ACONFIG_FLAG(connected_display_hdr_v2);
     DUMP_ACONFIG_FLAG(connected_display_hdr_v3);
     DUMP_ACONFIG_FLAG(correct_dpi_with_display_size);
     DUMP_ACONFIG_FLAG(display_command_modeset);
-    DUMP_ACONFIG_FLAG(enable_user_preferred_hdr_mode);
     DUMP_ACONFIG_FLAG(fence_handling);
     DUMP_ACONFIG_FLAG(follower_arbitrary_refresh_rate_selection);
     DUMP_ACONFIG_FLAG(follower_arbitrary_refresh_rate_selection_platform);
@@ -174,26 +195,22 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(force_slower_follower_gpu_composition);
     DUMP_ACONFIG_FLAG(force_slower_follower_gpu_composition_platform);
     DUMP_ACONFIG_FLAG(frame_rate_category_mrr);
-    DUMP_ACONFIG_FLAG(graphite_renderengine);
-    DUMP_ACONFIG_FLAG(local_tonemap_screenshots);
+    DUMP_ACONFIG_FLAG(kawase2_off_critical_path);
+    DUMP_ACONFIG_FLAG(layer_caching_allow_excluded_protected_layers);
+    DUMP_ACONFIG_FLAG(layer_caching_geometry_changes);
+    DUMP_ACONFIG_FLAG(layer_caching_new_layer_exclusion);
+    DUMP_ACONFIG_FLAG(main_thread_idle_timer);
     DUMP_ACONFIG_FLAG(modeset_multi_display);
-    DUMP_ACONFIG_FLAG(modeset_state_machine);
     DUMP_ACONFIG_FLAG(no_vsyncs_on_screen_off);
     DUMP_ACONFIG_FLAG(parse_edid_version_and_input_type_v2);
     DUMP_ACONFIG_FLAG(protected_if_client);
     DUMP_ACONFIG_FLAG(renderable_buffer_usage);
-    DUMP_ACONFIG_FLAG(restore_blur_step);
-    DUMP_ACONFIG_FLAG(shader_disk_cache);
     DUMP_ACONFIG_FLAG(small_blur_region_improvements);
     DUMP_ACONFIG_FLAG(skip_invisible_windows_in_input);
-    DUMP_ACONFIG_FLAG(stable_edid_ids);
     DUMP_ACONFIG_FLAG(synced_resolution_switch);
-    DUMP_ACONFIG_FLAG(true_hdr_screenshots);
     DUMP_ACONFIG_FLAG(virtual_display_content_filtering);
-    DUMP_ACONFIG_FLAG(vulkan_renderengine);
     DUMP_ACONFIG_FLAG(wb_framebuffersurface2);
     DUMP_ACONFIG_FLAG(wb_virtualdisplay2);
-    DUMP_ACONFIG_FLAG(window_blur_kawase2_preallocate_buffers);
     /// IMPORTANT - please keep alphabetize to reduce merge conflicts
 
 #undef DUMP_ACONFIG_FLAG
@@ -231,12 +248,12 @@ bool FlagManager::getServerConfigurableFlag(const char* experimentFlagName) cons
 #define FLAG_MANAGER_ACONFIG_INTERNAL(name, syspropOverride, owner)                            \
     bool FlagManager::name() const {                                                           \
         static const std::optional<bool> debugOverride = getBoolProperty(syspropOverride);     \
-        static const bool value = getFlagValue([] { return owner ::name(); }, debugOverride);  \
+        static const bool value = getFlagValue([] { return owner::name(); }, debugOverride);   \
         if (mUnitTestMode) {                                                                   \
             /*                                                                                 \
              * When testing, we don't want to rely on the cached `value` or the debugOverride. \
              */                                                                                \
-            return owner ::name();                                                             \
+            return owner::name();                                                              \
         }                                                                                      \
         return value;                                                                          \
     }
@@ -257,6 +274,7 @@ FLAG_MANAGER_SYSPROP_FLAG(disable_sched_fifo_composer_callback, /* default */ fa
 FLAG_MANAGER_SYSPROP_FLAG(force_agtm_without_luts, /* default */ false)
 FLAG_MANAGER_SYSPROP_FLAG(invalid_hdr_type_for_force_sdr_optin, /* default */ false);
 FLAG_MANAGER_SYSPROP_FLAG(productionize_readback_screenshot, /* default */ false)
+FLAG_MANAGER_SYSPROP_FLAG(renderengine_gpu_stats, /* default */ false)
 FLAG_MANAGER_SYSPROP_FLAG(stable_edid_ids_for_external_displays_optin, /* default */ false)
 
 /// Legacy server flags ///
@@ -287,43 +305,45 @@ FLAG_MANAGER_ACONFIG_FLAG(force_slower_follower_gpu_composition,
 FLAG_MANAGER_ACONFIG_FLAG(force_slower_follower_gpu_composition_platform,
                           "debug.sf.force_slower_follower_gpu_composition_platform");
 FLAG_MANAGER_ACONFIG_FLAG(frame_rate_category_mrr, "debug.sf.frame_rate_category_mrr")
-FLAG_MANAGER_ACONFIG_FLAG(frametimeline_boottime_in_lambda, "");
-FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine, "debug.renderengine.graphite")
-FLAG_MANAGER_ACONFIG_FLAG(local_tonemap_screenshots, "debug.sf.local_tonemap_screenshots");
+FLAG_MANAGER_ACONFIG_FLAG(kawase2_off_critical_path,
+                          "debug.renderengine.kawase2_off_critical_path");
+FLAG_MANAGER_ACONFIG_FLAG(layer_caching_allow_excluded_protected_layers, "")
+FLAG_MANAGER_ACONFIG_FLAG(layer_caching_geometry_changes, "")
+FLAG_MANAGER_ACONFIG_FLAG(layer_caching_new_layer_exclusion, "")
+FLAG_MANAGER_ACONFIG_FLAG(main_thread_idle_timer, "");
 FLAG_MANAGER_ACONFIG_FLAG(modeset_multi_display, "");
-FLAG_MANAGER_ACONFIG_FLAG(modeset_state_machine, "");
 FLAG_MANAGER_ACONFIG_FLAG(no_vsyncs_on_screen_off, "debug.sf.no_vsyncs_on_screen_off")
 FLAG_MANAGER_ACONFIG_FLAG(parse_edid_version_and_input_type_v2,
                           "debug.sf.parse_edid_version_and_input_type_v2");
 FLAG_MANAGER_ACONFIG_FLAG(protected_if_client, "")
 FLAG_MANAGER_ACONFIG_FLAG(renderable_buffer_usage, "")
-FLAG_MANAGER_ACONFIG_FLAG(restore_blur_step, "debug.renderengine.restore_blur_step")
-FLAG_MANAGER_ACONFIG_FLAG(shader_disk_cache, "");
 FLAG_MANAGER_ACONFIG_FLAG(small_blur_region_improvements, "");
 FLAG_MANAGER_ACONFIG_FLAG(skip_invisible_windows_in_input, "");
-FLAG_MANAGER_ACONFIG_FLAG(stable_edid_ids, "debug.sf.stable_edid_ids")
 FLAG_MANAGER_ACONFIG_FLAG(synced_resolution_switch, "");
-FLAG_MANAGER_ACONFIG_FLAG(true_hdr_screenshots, "debug.sf.true_hdr_screenshots");
 FLAG_MANAGER_ACONFIG_FLAG(virtual_display_content_filtering, "");
-FLAG_MANAGER_ACONFIG_FLAG(vulkan_renderengine, "debug.renderengine.vulkan")
 FLAG_MANAGER_ACONFIG_FLAG(wb_framebuffersurface2, "");
 FLAG_MANAGER_ACONFIG_FLAG(wb_virtualdisplay2, "");
-FLAG_MANAGER_ACONFIG_FLAG(window_blur_kawase2_preallocate_buffers, "");
 
 /// Trunk stable server (R/W) flags ///
 /// IMPORTANT - please keep alphabetized to reduce merge conflicts
-FLAG_MANAGER_ACONFIG_FLAG(adpf_gpu_sf, "")
-FLAG_MANAGER_ACONFIG_FLAG(align_adpf_with_sf_opt_policy, "");
-FLAG_MANAGER_ACONFIG_FLAG(bugfix_layer_caching_color_inversion_flickering,
-                          "debug.sf.layer_caching_color_inversion_flickering_fix");
+FLAG_MANAGER_ACONFIG_FLAG(adpf_timeline_api, "");
+FLAG_MANAGER_ACONFIG_FLAG(blur_outline_regions, "");
+FLAG_MANAGER_ACONFIG_FLAG(bugfix_apply_selected_mode_on_hotplug, "");
+FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_content_requirements, "");
+FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off, "");
+FLAG_MANAGER_ACONFIG_FLAG(bugfix_force_recompute_content_requirements, "");
+FLAG_MANAGER_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_resize_virtual_display_surfaces, "");
-FLAG_MANAGER_ACONFIG_FLAG(bugfix_virtual_display_refresh_rate, "");
+FLAG_MANAGER_ACONFIG_FLAG(bugfix_vsync_predictor_phase_mismatch, "");
 FLAG_MANAGER_ACONFIG_FLAG(color_transform_box_shadows_and_border, "");
 FLAG_MANAGER_ACONFIG_FLAG(color_transform_translation, "");
-FLAG_MANAGER_ACONFIG_FLAG(configure_work_duration, "");
 FLAG_MANAGER_ACONFIG_FLAG(disable_transparent_region_hint,
                           "debug.sf.disable_transparent_region_hint");
+FLAG_MANAGER_ACONFIG_FLAG(early_rt_boost, "");
+FLAG_MANAGER_ACONFIG_FLAG(enable_always_on_layer_tracing,
+                          "debug.sf.enable_always_on_layer_tracing");
 FLAG_MANAGER_ACONFIG_FLAG(enable_color_correction_bugfix, "");
+FLAG_MANAGER_ACONFIG_FLAG(exempt_cursor_layer_caching, "");
 FLAG_MANAGER_ACONFIG_FLAG(force_sdr_invalid_hdr_type, "");
 FLAG_MANAGER_ACONFIG_FLAG(frontend_caching_v0, "");
 FLAG_MANAGER_ACONFIG_FLAG(get_display_known_vsync_sample_enabled,
@@ -332,27 +352,45 @@ FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine_preview_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine_preview2_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine_desktop_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(hwc_buffer_override_skip, "");
-FLAG_MANAGER_ACONFIG_FLAG(md_degrade_hdr, "");
+FLAG_MANAGER_ACONFIG_FLAG(improve_color_correction_non_desktop, "");
+FLAG_MANAGER_ACONFIG_FLAG(isolate_display_refresh, "debug.sf.isolate_display_refresh");
+FLAG_MANAGER_ACONFIG_FLAG(late_vsync_dispatch_immediate_wakeup,
+                          "debug.sf.late_vsync_dispatch_immediate_wakeup");
+FLAG_MANAGER_ACONFIG_FLAG(layer_caching_defer_low_priority, "");
+FLAG_MANAGER_ACONFIG_FLAG(layer_caching_desktop_rollout, "");
+FLAG_MANAGER_ACONFIG_FLAG(lower_blur_fps, "");
+FLAG_MANAGER_ACONFIG_FLAG(migrate_display_events_to_binder, "");
 FLAG_MANAGER_ACONFIG_FLAG(mirror_uid_filtering, "");
 FLAG_MANAGER_ACONFIG_FLAG(mirror_with_crop, "");
 FLAG_MANAGER_ACONFIG_FLAG(monitor_buffer_fences, "");
-FLAG_MANAGER_ACONFIG_FLAG(mrr_full_frame_rate_list, "");
+FLAG_MANAGER_ACONFIG_FLAG(no_release_on_noop_setbuffer, "");
 FLAG_MANAGER_ACONFIG_FLAG(offload_gpu_composition, "");
+FLAG_MANAGER_ACONFIG_FLAG(optimize_region_sampling, "");
+FLAG_MANAGER_ACONFIG_FLAG(optimize_signaled_fence, "");
 FLAG_MANAGER_ACONFIG_FLAG(re_powered_off_displays_inform_cache_budgets, "");
 FLAG_MANAGER_ACONFIG_FLAG(readback_screenshot, "")
-FLAG_MANAGER_ACONFIG_FLAG(refresh_rate_overlay_on_external_display, "")
+FLAG_MANAGER_ACONFIG_FLAG(renderengine_gpu_stats_desktop_rollout, "");
+FLAG_MANAGER_ACONFIG_FLAG(renderengine_track_vulkan_gpu_memory, "");
+FLAG_MANAGER_ACONFIG_FLAG(renderengine_vulkan_single_device_with_multi_queue, "");
+FLAG_MANAGER_ACONFIG_FLAG(rounded_corner_opaque_optimization,
+                          "debug.sf.rounded_corner_opaque_optimization");
 FLAG_MANAGER_ACONFIG_FLAG(set_power_mode_async, "");
-FLAG_MANAGER_ACONFIG_FLAG(use_content_priority_for_jank_classification, "");
-FLAG_MANAGER_ACONFIG_FLAG(use_experimental_jank_classification, "");
+FLAG_MANAGER_ACONFIG_FLAG(use_experimental_work_duration,
+                          "debug.sf.use_experimental_work_duration");
 FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict, "debug.sf.use_last_vsync_predict");
-FLAG_MANAGER_ACONFIG_FLAG(vd_aware_scheduler, "");
+FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict_v2, "debug.sf.use_last_vsync_predict_v2");
+FLAG_MANAGER_ACONFIG_FLAG(vd_aware_scheduler, "debug.sf.vd_aware_scheduler");
+FLAG_MANAGER_ACONFIG_FLAG(recompute_vsync_before_dispatch,
+                          "debug.sf.recompute_vsync_before_dispatch");
+FLAG_MANAGER_ACONFIG_FLAG(workload_hints_disabled, "");
 
 /// Trunk stable server (R/W) flags from outside SurfaceFlinger ///
 
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(debug_gpu_present_times, "",
                                    com::android::graphics::libgui::flags);
+FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(extended_jank_api, "", com::android::window::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(luts_api, "", android::hardware::flags);
-FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(enable_user_preferred_hdr_mode, "", com::android::window::flags);
+FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(no_more_resync, "", android::view::flags);
 
 bool FlagManager::follower_arbitrary_refresh_rate_selection_combined() const {
     return follower_arbitrary_refresh_rate_selection() ||

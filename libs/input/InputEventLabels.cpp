@@ -372,7 +372,9 @@ namespace android {
     DEFINE_KEYCODE(F24), \
     DEFINE_KEYCODE(ACCESSIBILITY), \
     DEFINE_KEYCODE(CONTEXTUAL_SEARCH), \
-    DEFINE_KEYCODE(CONTEXTUAL_INSERT)
+    DEFINE_KEYCODE(CONTEXTUAL_INSERT), \
+    DEFINE_KEYCODE(CONTEXTUAL_QUERY), \
+    DEFINE_KEYCODE(STEM_CROWN)
 
 // NOTE: If you add a new axis here you must also add it to several other files.
 //       Refer to frameworks/base/core/java/android/view/MotionEvent.java for the full list.
@@ -430,7 +432,8 @@ namespace android {
     DEFINE_AXIS(GESTURE_SCROLL_X_DISTANCE), \
     DEFINE_AXIS(GESTURE_SCROLL_Y_DISTANCE), \
     DEFINE_AXIS(GESTURE_PINCH_SCALE_FACTOR), \
-    DEFINE_AXIS(GESTURE_SWIPE_FINGER_COUNT)
+    DEFINE_AXIS(GESTURE_SWIPE_FINGER_COUNT), \
+    DEFINE_AXIS(TWIST)
 
 // NOTE: If you add new LEDs here, you must also add them to Input.h
 #define LEDS_SEQUENCE \
@@ -497,9 +500,10 @@ std::optional<std::string_view> InputEventLookup::getLabelByKeyCode(int32_t keyC
     return std::nullopt;
 }
 
-std::optional<int> InputEventLookup::getKeyFlagByLabel(const char* label) {
+std::optional<PolicyFlag> InputEventLookup::getKeyFlagByLabel(const char* label) {
     const auto& self = get();
-    return lookupValueByLabel(self.FLAGS, label);
+    auto flag = lookupValueByLabel(self.FLAGS, label);
+    return flag ? std::make_optional(static_cast<PolicyFlag>(*flag)) : std::nullopt;
 }
 
 std::optional<int> InputEventLookup::getAxisByLabel(const char* label) {

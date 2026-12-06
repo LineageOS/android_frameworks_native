@@ -112,7 +112,7 @@ BufferItemConsumer::BufferItemConsumer(uint64_t consumerUsage, int bufferCount,
                                        bool controlledByApp, bool isConsumerSurfaceFlinger)
       : ConsumerBase(controlledByApp, isConsumerSurfaceFlinger),
         mConsumerUsage(consumerUsage),
-        mBufferCount(bufferCount) {}
+        mRequestedBufferCount(bufferCount) {}
 
 BufferItemConsumer::BufferItemConsumer(const sp<IGraphicBufferProducer>& producer,
                                        const sp<IGraphicBufferConsumer>& consumer,
@@ -120,14 +120,14 @@ BufferItemConsumer::BufferItemConsumer(const sp<IGraphicBufferProducer>& produce
                                        bool controlledByApp)
       : ConsumerBase(producer, consumer, controlledByApp),
         mConsumerUsage(consumerUsage),
-        mBufferCount(bufferCount) {}
+        mRequestedBufferCount(bufferCount) {}
 
 BufferItemConsumer::BufferItemConsumer(const sp<IGraphicBufferConsumer>& consumer,
                                        uint64_t consumerUsage, int bufferCount,
                                        bool controlledByApp)
       : ConsumerBase(consumer, controlledByApp),
         mConsumerUsage(consumerUsage),
-        mBufferCount(bufferCount) {}
+        mRequestedBufferCount(bufferCount) {}
 
 void BufferItemConsumer::onFirstRef() {
     ConsumerBase::onFirstRef();
@@ -138,11 +138,22 @@ void BufferItemConsumer::initializeConsumer() {
     status_t err = mConsumer->setConsumerUsageBits(mConsumerUsage);
     LOG_ALWAYS_FATAL_IF(err != OK, "Failed to set consumer usage bits to %#" PRIx64,
                         mConsumerUsage);
-    if (mBufferCount != DEFAULT_MAX_BUFFERS) {
-        err = mConsumer->setMaxAcquiredBufferCount(mBufferCount);
-        LOG_ALWAYS_FATAL_IF(err != OK, "Failed to set max acquired buffer count to %d",
-                            mBufferCount);
+    if (mRequestedBufferCount == DEFAULT_MAX_BUFFERS) {
+        return;
     }
+
+    if (com::android::graphics::libgui::flags::bigger_imagereader()) {
+        // When bigger_imagereader is enabled, allow the BufferQueue to scale up to the maximum
+        // extended capacity so the producer maintains full dequeuing headroom without
+        // artificial ceilings.
+        int maxBuffers = BufferQueueDefs::MAX_EXTENDED_BUFFER_SLOTS;
+        err = setMaxBufferCount(maxBuffers);
+        LOG_ALWAYS_FATAL_IF(err != OK, "Failed to set max buffer count to %d", maxBuffers);
+    }
+
+    err = mConsumer->setMaxAcquiredBufferCount(mRequestedBufferCount);
+    LOG_ALWAYS_FATAL_IF(err != OK, "Failed to set max acquired buffer count to %d",
+                        mRequestedBufferCount);
 }
 
 BufferItemConsumer::~BufferItemConsumer() {}
@@ -304,7 +315,13 @@ status_t BufferItemConsumer::releaseBuffer(const sp<GraphicBuffer>& buffer,
 
     int slotIndex = getSlotForBufferLocked(buffer);
     if (slotIndex == INVALID_BUFFER_SLOT) {
-        return BAD_VALUE;
+        if (com::android::graphics::libgui::flags::wb_surfacetexture()) {
+            // If the buffer is not tracked, it has already been discarded or reallocated.
+            // We can treat releasing an untracked buffer as a benign no-op.
+            return OK;
+        } else {
+            return BAD_VALUE;
+        }
     }
 
     return releaseBufferSlotLocked(slotIndex, buffer, releaseFence, acc.getConsumerCallback());

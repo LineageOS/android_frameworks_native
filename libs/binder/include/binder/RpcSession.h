@@ -42,12 +42,8 @@ constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_NEXT = 3;
 constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_EXPERIMENTAL = 0xF0000000;
 constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION = 2;
 
-// Starting with this version:
-//
-// * RpcWireReply is larger (4 bytes -> 20).
-// * RpcWireTransaction and RpcWireReplyV1 include the parcel data size.
-constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE = 1;
-constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS = 2;
+// Versions before the MIN will be rejected.
+constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_MIN = 2;
 
 /**
  * This represents a session (group of connections) between a client
@@ -85,8 +81,8 @@ public:
      *
      * If this is called, 'shutdown' on this session must also be called.
      * Otherwise, a threadpool will leak.
-     *
-     * TODO(b/189955605): start these lazily - currently all are started
+     * Currently, all incoming threads are started eagerly rather than lazily.
+     * See b/189955605 for context.
      */
     LIBBINDER_EXPORTED void setMaxIncomingThreads(size_t threads);
     LIBBINDER_EXPORTED size_t getMaxIncomingThreads();
@@ -249,9 +245,6 @@ private:
     // internal version of setProtocolVersion that
     // optionally skips the mStartedSetup check
     [[nodiscard]] bool setProtocolVersionInternal(uint32_t version, bool checkStarted);
-
-    // for 'target', see RpcState::sendDecStrongToTarget
-    [[nodiscard]] status_t sendDecStrongToTarget(uint64_t address, size_t target);
 
     class EventListener : public virtual RefBase {
     public:

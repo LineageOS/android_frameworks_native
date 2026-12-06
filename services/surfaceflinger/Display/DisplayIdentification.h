@@ -96,12 +96,14 @@ struct Edid {
 };
 
 bool isEdid(const DisplayIdentificationData&);
-std::optional<Edid> parseEdid(const DisplayIdentificationData&);
+bool supportsEdidIds();
+std::optional<Edid> parseEdid(const DisplayIdentificationData&,
+                              bool useStableEdidIds = supportsEdidIds());
 std::optional<PnpId> getPnpId(uint16_t manufacturerId);
 
 std::optional<DisplayIdentificationInfo> parseDisplayIdentificationData(
         uint8_t port, const DisplayIdentificationData&, android::ScreenPartStatus screenPartStatus,
-        bool useStableEdidIds = true);
+        bool useStableEdidIds = supportsEdidIds());
 
 PhysicalDisplayId resolveDisplayIdCollision(PhysicalDisplayId id, uint8_t port);
 

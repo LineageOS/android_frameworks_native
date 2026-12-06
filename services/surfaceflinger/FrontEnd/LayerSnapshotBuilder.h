@@ -18,14 +18,19 @@
 
 #include <cstdint>
 
+#include <layerproto/LayerProtoHeader.h>
+
 #include "FrontEnd/DisplayInfo.h"
 #include "FrontEnd/LayerLifecycleManager.h"
 #include "LayerHierarchy.h"
 #include "LayerSnapshot.h"
 #include "RequestedLayerState.h"
 
+namespace android {
+class OoprServer;
+}
+
 namespace android::surfaceflinger {
-class RenderResourceCache;
 class ShaderRegistry;
 }
 
@@ -58,6 +63,7 @@ public:
     };
     struct Args {
         LayerHierarchy root;
+        std::optional<LayerHierarchy> offscreenRoot;
         const LayerLifecycleManager& layerLifecycleManager;
         ForceUpdateFlags forceUpdate = ForceUpdateFlags::NONE;
         bool includeMetadata = false;
@@ -65,7 +71,6 @@ public:
         // Set to true if there were display changes since last update.
         bool displayChanges = false;
         const ShadowSettings& globalShadowSettings;
-        bool supportsBlur = true;
         bool forceFullDamage = false;
         std::optional<FloatRect> parentCrop = std::nullopt;
         std::unordered_set<uint32_t> excludeLayerIds;
@@ -74,9 +79,10 @@ public:
         bool skipRoundCornersWhenProtected = false;
         LayerSnapshot rootSnapshot = getRootSnapshot();
         caching::MergeableHierarchyManager* mergeableHierarchyManager = nullptr;
-        RenderResourceCache* renderResourceCache = nullptr;
+        OoprServer* ooprServer = nullptr;
         uint32_t exclusionMask = 0;
         ShaderRegistry* shaderRegistry = nullptr;
+        bool isProtoVmTracingActive = false;
     };
     LayerSnapshotBuilder();
 
@@ -122,6 +128,11 @@ public:
     uint32_t getPrimaryDisplayRotationFlags(
             const ui::DisplayMap<ui::LayerStack, frontend::DisplayInfo>& displays) const;
 
+    void writeSnapshotsToPatch(com::android::internal::pbzero::LayersPatchProto* msg,
+                               const LayerLifecycleManager& manager, uint32_t traceFlags = 0);
+    void clearTracingState();
+    bool hasDirtySnapshots() const;
+
 private:
     friend class LayerSnapshotTest;
 
@@ -138,33 +149,15 @@ private:
             const Args&, const LayerHierarchy& hierarchy,
             const LayerHierarchy::TraversalPath& traversalPath, const LayerSnapshot& parentSnapshot,
             int depth);
+    void populateMergedSnapshots(const Args& args, const LayerHierarchy& hierarchy,
+                                 const LayerHierarchy::TraversalPath& traversalPath,
+                                 const LayerSnapshot& parentSnapshot);
     void updateSnapshot(LayerSnapshot&, const Args&, const RequestedLayerState&,
                         const LayerSnapshot& parentSnapshot, const LayerHierarchy::TraversalPath&,
                         bool forMergedSnapshot = false);
-    static void updateRelativeState(LayerSnapshot& snapshot, const LayerSnapshot& parentSnapshot,
-                                    bool parentIsRelative, const Args& args);
-    static void resetRelativeState(LayerSnapshot& snapshot);
-    static void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& layerState,
-                                    const LayerSnapshot& parentSnapshot, const Args& args);
-    static void scaleRadii(gui::CornerRadii& radii, float scaleX, float scaleY);
 
-    static bool shouldDisableCornerRounding(LayerSnapshot& snapshot,
-                                            const RequestedLayerState& requested);
-    static RoundedCornerState calculateLayerRoundedCornerSettings(
-            LayerSnapshot& snapshot, const RequestedLayerState& requested);
-    static RoundedCornerState calculateParentRoundedCornerSettings(
-            const LayerSnapshot& parentSnapshot, const LayerSnapshot& snapshot);
-    static gui::CornerRadii getClippedClientRadii(const gui::CornerRadii& requestedRadii,
-                                                  const FloatRect& layerCropRect,
-                                                  const FloatRect& layerBounds);
-    static bool childOverlapsParentCornerRegion(const FloatRect& childCropRect,
-                                                const FloatRect& parentCropRect,
-                                                const gui::CornerRadii& parentRadii);
-    static void updateBoundsForEdgeExtension(LayerSnapshot& snapshot);
     void updateLayerBounds(LayerSnapshot& snapshot, const RequestedLayerState& layerState,
                            const LayerSnapshot& parentSnapshot, uint32_t displayRotationFlags);
-    static void updateShadows(LayerSnapshot& snapshot, const RequestedLayerState& requested,
-                              const ShadowSettings& globalShadowSettings);
     void updateInput(LayerSnapshot& snapshot, const RequestedLayerState& requested,
                      const LayerSnapshot& parentSnapshot, const LayerHierarchy::TraversalPath& path,
                      const Args& args, bool forMergedSnapshot = false);
@@ -180,6 +173,9 @@ private:
     void updateTouchableRegionCrop(const Args& args);
     bool updateMirrorLayerCrops(const Args& args);
 
+    void updateVisibility(LayerSnapshot& snapshot, bool visible);
+    LayerSnapshot* getSnapshotFromClonedHierarchy(
+            uint32_t layerId, const LayerHierarchy::TraversalPath& callerPath) const;
     void applyStopLayers(const LayerHierarchy&, const LayerHierarchy::TraversalPath&);
     void applyStopLayersInternal(const LayerHierarchy&, const LayerHierarchy::TraversalPath&,
                                  ftl::SmallVector<uint32_t, 5>& stopLayers,
@@ -189,16 +185,17 @@ private:
                        LayerHierarchy::TraversalPathHash>
             mPathToSnapshot;
     std::multimap<uint32_t, LayerSnapshot*> mIdToSnapshots;
-
     // Track snapshots that needs touchable region crop from other snapshots
     std::unordered_set<LayerHierarchy::TraversalPath, LayerHierarchy::TraversalPathHash>
             mNeedsTouchableRegionCrop;
     std::vector<std::unique_ptr<LayerSnapshot>> mSnapshots;
     std::vector<std::unique_ptr<LayerSnapshot>> mMergedSnapshots;
+    std::vector<uint32_t> mDestroyedSnapshotIds;
     bool mResortSnapshots = false;
     int mNumInterestingSnapshots = 0;
     bool mHasMirrorRequests = false;
     bool mSnapshotsHaveMirrorCrop = false;
+    bool mHasDirtySnapshots = false;
 };
 
 } // namespace android::surfaceflinger::frontend

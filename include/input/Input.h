@@ -28,9 +28,11 @@
 #include <android/os/MotionEventFlag.h>
 #endif
 #include <android-base/result.h>
+#include <android/os/FocusDirection.h>
 #include <android/os/PointerCaptureMode.h>
 #include <android/os/PointerIconType.h>
 #include <ftl/flags.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdint.h>
 #include <ui/LogicalDisplayId.h>
@@ -336,6 +338,25 @@ enum class KeyboardType {
     ftl_last = ALPHABETIC,
 };
 
+/**
+ * Mouse / Cursor buttons. Values match standard Linux input event codes (e.g. BTN_LEFT, BTN_RIGHT).
+ * The values here must match the definitions in linux headers, because we are relying on these
+ * to be able to cast from raw linux values when processing input_event streams.
+ */
+enum class CursorButton {
+    LEFT = BTN_LEFT,       // 0x110
+    RIGHT = BTN_RIGHT,     // 0x111
+    MIDDLE = BTN_MIDDLE,   // 0x112
+    SIDE = BTN_SIDE,       // 0x113
+    EXTRA = BTN_EXTRA,     // 0x114
+    FORWARD = BTN_FORWARD, // 0x115
+    BACK = BTN_BACK,       // 0x116
+    TASK = BTN_TASK,       // 0x117
+
+    ftl_first = LEFT,
+    ftl_last = TASK,
+};
+
 bool isStylusToolType(ToolType toolType);
 
 struct PointerProperties;
@@ -355,33 +376,37 @@ bool isHoverAction(int32_t action);
 
 bool isMouseOrTouchpad(uint32_t sources);
 
+// Returns true if the pointer should be reported as being down given the specified
+// button states. This determines whether the event is reported as a touch event.
+bool isPointerDown(int32_t buttonState);
+
 /*
  * Flags that flow alongside events in the input dispatch system to help with certain
  * policy decisions such as waking from device sleep.
  *
  * These flags are also defined in frameworks/base/core/java/android/view/WindowManagerPolicy.java.
  */
-enum {
+enum class PolicyFlag : uint32_t {
     /* These flags originate in RawEvents and are generally set in the key map.
      * NOTE: If you want a flag to be able to set in a keylayout file, then you must add it to
      * InputEventLabels.h as well. */
 
     // Indicates that the event should wake the device.
-    POLICY_FLAG_WAKE = 0x00000001,
+    WAKE = 0x00000001,
 
     // Indicates that the key is virtual, such as a capacitive button, and should
     // generate haptic feedback.  Virtual keys may be suppressed for some time
     // after a recent touch to prevent accidental activation of virtual keys adjacent
     // to the touch screen during an edge swipe.
-    POLICY_FLAG_VIRTUAL = 0x00000002,
+    VIRTUAL = 0x00000002,
 
     // Indicates that the key is the special function modifier.
-    POLICY_FLAG_FUNCTION = 0x00000004,
+    FUNCTION = 0x00000004,
 
     // Indicates that the key represents a special gesture that has been detected by
     // the touch firmware or driver.  Causes touch events from the same device to be canceled.
     // This policy flag prevents key events from changing touch mode state.
-    POLICY_FLAG_GESTURE = 0x00000008,
+    GESTURE = 0x00000008,
 
     // Indicates that key usage mapping represents a fallback mapping.
     // Fallback mappings cannot be used to definitively determine whether a device
@@ -391,41 +416,107 @@ enum {
     // userspace through the evdev. We can use fallback mappings to convert HID
     // usage codes to Android key codes without needing to know if a device can
     // actually report the usage code.
-    POLICY_FLAG_FALLBACK_USAGE_MAPPING = 0x00000010,
+    FALLBACK_USAGE_MAPPING = 0x00000010,
 
-    POLICY_FLAG_RAW_MASK = 0x0000ffff,
-
-    POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY =
+    INJECTED_FROM_ACCESSIBILITY =
             android::os::IInputConstants::POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY,
 
-    POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL =
+    INJECTED_FROM_ACCESSIBILITY_TOOL =
             android::os::IInputConstants::POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL,
 
     /* These flags are set by the input dispatcher. */
 
     // Indicates that the input event was injected.
-    POLICY_FLAG_INJECTED = 0x01000000,
+    INJECTED = 0x01000000,
 
     // Indicates that the input event is from a trusted source such as a directly attached
     // input device or an application with system-wide event injection permission.
-    POLICY_FLAG_TRUSTED = 0x02000000,
+    TRUSTED = 0x02000000,
 
     // Indicates that the input event has passed through an input filter.
-    POLICY_FLAG_FILTERED = 0x04000000,
+    FILTERED = 0x04000000,
 
     // Disables automatic key repeating behavior.
-    POLICY_FLAG_DISABLE_KEY_REPEAT = 0x08000000,
+    DISABLE_KEY_REPEAT = 0x08000000,
 
     /* These flags are set by the input reader policy as it intercepts each event. */
 
     // Indicates that the device was in an interactive state when the
     // event was intercepted.
-    POLICY_FLAG_INTERACTIVE = 0x20000000,
+    INTERACTIVE = 0x20000000,
 
     // Indicates that the event should be dispatched to applications.
     // The input event should still be sent to the InputDispatcher so that it can see all
     // input events received include those that it will not deliver.
-    POLICY_FLAG_PASS_TO_USER = 0x40000000,
+    PASS_TO_USER = 0x40000000,
+};
+
+// TODO(b/433279190) : delete these and only use the enum class ones above.
+enum {
+    /* These flags originate in RawEvents and are generally set in the key map.
+     * NOTE: If you want a flag to be able to set in a keylayout file, then you must add it to
+     * InputEventLabels.h as well. */
+
+    // Indicates that the event should wake the device.
+    POLICY_FLAG_WAKE = static_cast<uint32_t>(PolicyFlag::WAKE),
+
+    // Indicates that the key is virtual, such as a capacitive button, and should
+    // generate haptic feedback.  Virtual keys may be suppressed for some time
+    // after a recent touch to prevent accidental activation of virtual keys adjacent
+    // to the touch screen during an edge swipe.
+    POLICY_FLAG_VIRTUAL = static_cast<uint32_t>(PolicyFlag::VIRTUAL),
+
+    // Indicates that the key is the special function modifier.
+    POLICY_FLAG_FUNCTION = static_cast<uint32_t>(PolicyFlag::FUNCTION),
+
+    // Indicates that the key represents a special gesture that has been detected by
+    // the touch firmware or driver.  Causes touch events from the same device to be canceled.
+    // This policy flag prevents key events from changing touch mode state.
+    POLICY_FLAG_GESTURE = static_cast<uint32_t>(PolicyFlag::GESTURE),
+
+    // Indicates that key usage mapping represents a fallback mapping.
+    // Fallback mappings cannot be used to definitively determine whether a device
+    // supports a key code. For example, a HID device can report a key press
+    // as a HID usage code if it is not mapped to any linux key code in the kernel.
+    // However, we cannot know which HID usage codes that device supports from
+    // userspace through the evdev. We can use fallback mappings to convert HID
+    // usage codes to Android key codes without needing to know if a device can
+    // actually report the usage code.
+    POLICY_FLAG_FALLBACK_USAGE_MAPPING = static_cast<uint32_t>(PolicyFlag::FALLBACK_USAGE_MAPPING),
+
+    POLICY_FLAG_RAW_MASK = 0x0000ffff,
+
+    POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY =
+            static_cast<uint32_t>(PolicyFlag::INJECTED_FROM_ACCESSIBILITY),
+
+    POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL =
+            static_cast<uint32_t>(PolicyFlag::INJECTED_FROM_ACCESSIBILITY_TOOL),
+
+    /* These flags are set by the input dispatcher. */
+
+    // Indicates that the input event was injected.
+    POLICY_FLAG_INJECTED = static_cast<uint32_t>(PolicyFlag::INJECTED),
+
+    // Indicates that the input event is from a trusted source such as a directly attached
+    // input device or an application with system-wide event injection permission.
+    POLICY_FLAG_TRUSTED = static_cast<uint32_t>(PolicyFlag::TRUSTED),
+
+    // Indicates that the input event has passed through an input filter.
+    POLICY_FLAG_FILTERED = static_cast<uint32_t>(PolicyFlag::FILTERED),
+
+    // Disables automatic key repeating behavior.
+    POLICY_FLAG_DISABLE_KEY_REPEAT = static_cast<uint32_t>(PolicyFlag::DISABLE_KEY_REPEAT),
+
+    /* These flags are set by the input reader policy as it intercepts each event. */
+
+    // Indicates that the device was in an interactive state when the
+    // event was intercepted.
+    POLICY_FLAG_INTERACTIVE = static_cast<uint32_t>(PolicyFlag::INTERACTIVE),
+
+    // Indicates that the event should be dispatched to applications.
+    // The input event should still be sent to the InputDispatcher so that it can see all
+    // input events received include those that it will not deliver.
+    POLICY_FLAG_PASS_TO_USER = static_cast<uint32_t>(PolicyFlag::PASS_TO_USER),
 };
 
 /**
@@ -1095,12 +1186,15 @@ public:
 
     inline bool getHasFocus() const { return mHasFocus; }
 
-    void initialize(int32_t id, bool hasFocus);
+    inline android::os::FocusDirection getDirection() const { return mDirection; }
+
+    void initialize(int32_t id, bool hasFocus, android::os::FocusDirection direction);
 
     void initialize(const FocusEvent& from);
 
 protected:
     bool mHasFocus;
+    android::os::FocusDirection mDirection;
 };
 
 /*
@@ -1137,13 +1231,17 @@ public:
 
     inline float getY() const { return mY; }
 
-    void initialize(int32_t id, float x, float y, bool isExiting);
+    inline int32_t getMetaState() const { return mMetaState; }
+
+    void initialize(int32_t id, float x, float y, bool isExiting, uint32_t source,
+                    int32_t metaState);
 
     void initialize(const DragEvent& from);
 
 protected:
     bool mIsExiting;
     float mX, mY;
+    int32_t mMetaState;
 };
 
 /*

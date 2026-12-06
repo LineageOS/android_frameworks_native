@@ -33,13 +33,10 @@
 #include <android-base/logging.h>
 #include <android-base/strings.h>
 #include <android/input.h>
-#include <com_android_input_flags.h>
 
 #include <attestation/HmacKeyManager.h>
 #include <ftl/enum.h>
 #include <input/TfLiteMotionPredictor.h>
-
-namespace input_flags = com::android::input::flags;
 
 namespace android {
 namespace {
@@ -307,10 +304,8 @@ std::unique_ptr<MotionEvent> MotionPredictor::predict(nsecs_t timestamp) {
             // device starts to speed up, but avoids producing noisy predictions as it slows down.
             break;
         }
-        if (input_flags::enable_prediction_pruning_via_jerk_thresholding()) {
-            if (i >= static_cast<size_t>(maxNumPredictions)) {
-                break;
-            }
+        if (i >= static_cast<size_t>(maxNumPredictions)) {
+            break;
         }
         // TODO(b/266747654): Stop predictions if confidence is < some
         // threshold. Currently predictions are pruned via jerk thresholding.

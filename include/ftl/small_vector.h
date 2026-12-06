@@ -25,8 +25,6 @@
 #include <variant>
 #include <vector>
 
-#include <ftl/details/type_traits.h>
-
 namespace android::ftl {
 
 template <typename>
@@ -101,7 +99,7 @@ class SmallVector final : details::ArrayTraits<T>, details::ArrayComparators<Sma
 
   // Constructs at most N elements. See StaticVector for underlying constructors.
   template <typename Arg, typename... Args,
-            typename = std::enable_if_t<!is_small_vector<details::remove_cvref_t<Arg>>{}>>
+            typename = std::enable_if_t<!is_small_vector<std::remove_cvref_t<Arg>>{}>>
   SmallVector(Arg&& arg, Args&&... args)
       : vector_(std::in_place_type<Static>, std::forward<Arg>(arg), std::forward<Args>(args)...) {}
 
@@ -123,6 +121,9 @@ class SmallVector final : details::ArrayTraits<T>, details::ArrayComparators<Sma
   DISPATCH(size_type, max_size, const)
   DISPATCH(size_type, size, const)
   DISPATCH(bool, empty, const)
+
+  DISPATCH(pointer, data, )
+  DISPATCH(const_pointer, data, const)
 
   DISPATCH(iterator, begin, )
   DISPATCH(const_iterator, begin, const)
@@ -340,6 +341,7 @@ class SmallVector<T, 0> final : details::ArrayTraits<T>,
   using Impl::empty;
   using Impl::max_size;
   using Impl::size;
+  using Impl::data;
 
   using Impl::reserve;
 

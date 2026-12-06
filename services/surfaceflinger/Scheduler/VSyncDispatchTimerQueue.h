@@ -65,7 +65,7 @@ public:
 
     // This moves the state from armed->running.
     // Store the timestamp that this was intended for as the last called timestamp.
-    nsecs_t executing();
+    nsecs_t executing(nsecs_t actualVsyncTime);
 
     // Adds a pending upload of the earliestVSync and workDuration that will be applied on the next
     // call to update()
@@ -74,6 +74,8 @@ public:
 
     // Checks if there is a pending update to the workload, returning true if so.
     bool hasPendingWorkloadUpdate() const;
+
+    nsecs_t adjustVsyncIfNeeded(VSyncTracker& tracker, nsecs_t nextVsyncTime) const;
     // End: functions that are not threadsafe.
 
     // Invoke the callback with the two given timestamps, moving the state from running->disarmed.
@@ -90,9 +92,10 @@ private:
         nsecs_t mActualReadyTime;
     };
 
-    nsecs_t adjustVsyncIfNeeded(VSyncTracker& tracker, nsecs_t nextVsyncTime) const;
     ArmingInfo getArmedInfo(VSyncTracker&, nsecs_t now, VSyncDispatch::ScheduleTiming,
                             std::optional<ArmingInfo>) const;
+
+    nsecs_t targetVsync(VSyncTracker&, nsecs_t now, VSyncDispatch::ScheduleTiming) const;
 
     const std::string mName;
     const VSyncDispatch::Callback mCallback;
@@ -123,8 +126,10 @@ public:
     //                                  should be grouped into one wakeup.
     // \param[in] minVsyncDistance      The minimum distance between two vsync estimates before the
     //                                  vsyncs are considered the same vsync event.
+    // \param[in] recomputeVsyncBeforeDispatch  Whether to recompute vsync before dispatch.
     VSyncDispatchTimerQueue(std::unique_ptr<TimeKeeper>, VsyncSchedule::TrackerPtr,
-                            nsecs_t timerSlack, nsecs_t minVsyncDistance);
+                            nsecs_t timerSlack, nsecs_t minVsyncDistance,
+                            bool recomputeVsyncBeforeDispatch);
     ~VSyncDispatchTimerQueue();
 
     CallbackToken registerCallback(Callback, std::string callbackName) final;
@@ -161,6 +166,7 @@ private:
     VsyncSchedule::TrackerPtr mTracker;
     nsecs_t const mTimerSlack;
     nsecs_t const mMinVsyncDistance;
+    const bool mRecomputeVsyncBeforeDispatch;
 
     CallbackToken mCallbackToken GUARDED_BY(mMutex);
 

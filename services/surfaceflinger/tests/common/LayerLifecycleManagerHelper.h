@@ -109,11 +109,12 @@ public:
         return transactions;
     }
 
-    void createRootLayer(uint32_t id) {
+    void createRootLayer(uint32_t id, uint32_t flags = 0) {
         std::vector<std::unique_ptr<RequestedLayerState>> layers;
-        layers.emplace_back(std::make_unique<RequestedLayerState>(
-                createArgs(/*id=*/id, /*canBeRoot=*/true, /*parent=*/UNASSIGNED_LAYER_ID,
-                           /*mirror=*/UNASSIGNED_LAYER_ID)));
+        auto args = createArgs(/*id=*/id, /*canBeRoot=*/true, /*parent=*/UNASSIGNED_LAYER_ID,
+                               /*mirror=*/UNASSIGNED_LAYER_ID);
+        args.flags |= flags;
+        layers.emplace_back(std::make_unique<RequestedLayerState>(args));
         mLifecycleManager.addLayers(std::move(layers));
     }
 
@@ -237,6 +238,51 @@ public:
 
     void setCrop(uint32_t id, const Rect& crop) { setCrop(id, crop.toFloatRect()); }
 
+    void setTransparentRegion(uint32_t id, const Region& region) {
+        ResolvedComposerState state;
+        state.layerId = id;
+        state.state.what = layer_state_t::eTransparentRegionChanged;
+        state.state.updateTransparentRegion(region);
+
+        QueuedTransactionState transaction;
+        transaction.states.push_back(std::move(state));
+
+        std::vector<QueuedTransactionState> transactions;
+        transactions.push_back(std::move(transaction));
+
+        mLifecycleManager.applyTransactions(transactions);
+    }
+
+    void setDestinationFrame(uint32_t id, const Rect& destinationFrame) {
+        ResolvedComposerState state;
+        state.layerId = id;
+        state.state.what = layer_state_t::eDestinationFrameChanged;
+        state.state.destinationFrame = destinationFrame;
+
+        QueuedTransactionState transaction;
+        transaction.states.push_back(std::move(state));
+
+        std::vector<QueuedTransactionState> transactions;
+        transactions.push_back(std::move(transaction));
+
+        mLifecycleManager.applyTransactions(transactions);
+    }
+
+    void setCornerRadii(uint32_t id, const gui::CornerRadii& radii) {
+        ResolvedComposerState state;
+        state.layerId = id;
+        state.state.what = layer_state_t::eCornerRadiusChanged;
+        state.state.cornerRadii = radii;
+
+        QueuedTransactionState transaction;
+        transaction.states.push_back(std::move(state));
+
+        std::vector<QueuedTransactionState> transactions;
+        transactions.push_back(std::move(transaction));
+
+        mLifecycleManager.applyTransactions(transactions);
+    }
+
     void setFlags(uint32_t id, uint32_t mask, uint32_t flags) {
         std::vector<QueuedTransactionState> transactions;
         transactions.emplace_back();
@@ -276,6 +322,10 @@ public:
     }
 
     void showLayer(uint32_t id) { setFlags(id, layer_state_t::eLayerHidden, 0); }
+
+    void setOpaque(uint32_t id, bool opaque) {
+        setFlags(id, layer_state_t::eLayerOpaque, opaque ? layer_state_t::eLayerOpaque : 0);
+    }
 
     void setColor(uint32_t id, half3 rgb = half3(1._hf, 1._hf, 1._hf)) {
         std::vector<QueuedTransactionState> transactions;
@@ -355,6 +405,18 @@ public:
         transactions.back().states.front().state.what = layer_state_t::eBackgroundBlurRadiusChanged;
         transactions.back().states.front().layerId = id;
         transactions.back().states.front().state.backgroundBlurRadius = backgroundBlurRadius;
+        mLifecycleManager.applyTransactions(transactions);
+    }
+
+    void setBlurThrottlingTargetFps(uint32_t id, int blurThrottlingTargetFps) {
+        std::vector<QueuedTransactionState> transactions;
+        transactions.emplace_back();
+        transactions.back().states.push_back({});
+
+        transactions.back().states.front().state.what =
+                layer_state_t::eBlurThrottlingTargetFpsChanged;
+        transactions.back().states.front().layerId = id;
+        transactions.back().states.front().state.blurThrottlingTargetFps = blurThrottlingTargetFps;
         mLifecycleManager.applyTransactions(transactions);
     }
 
@@ -488,6 +550,15 @@ public:
                   std::make_shared<renderengine::mock::
                                            FakeExternalTexture>(1U /*width*/, 1U /*height*/,
                                                                 sBufferId++,
+                                                                HAL_PIXEL_FORMAT_RGBA_8888,
+                                                                GRALLOC_USAGE_PROTECTED /*usage*/));
+    }
+
+    void setBuffer(uint32_t id, uint32_t width, uint32_t height) {
+        static uint64_t sBufferId = 1;
+        setBuffer(id,
+                  std::make_shared<renderengine::mock::
+                                           FakeExternalTexture>(width, height, sBufferId++,
                                                                 HAL_PIXEL_FORMAT_RGBA_8888,
                                                                 GRALLOC_USAGE_PROTECTED /*usage*/));
     }

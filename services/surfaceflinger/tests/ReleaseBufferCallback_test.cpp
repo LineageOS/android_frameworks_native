@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
+#include <android-base/scopeguard.h>
+#include <common/FlagManager.h>
 #include <gui/test/CallbackUtils.h>
+
 #include "LayerTransactionTest.h"
 
 using namespace std::chrono_literals;
@@ -26,7 +29,6 @@ using android::hardware::graphics::common::V1_1::BufferUsage;
 ::testing::Environment* const binderEnv =
         ::testing::AddGlobalTestEnvironment(new BinderEnvironment());
 
-// b/181132765 - disabled until cuttlefish failures are investigated
 class ReleaseBufferCallbackHelper {
 public:
     static void function(void* callbackContext, ReleaseCallbackId callbackId,
@@ -122,7 +124,7 @@ public:
     }
 };
 
-TEST_F(ReleaseBufferCallbackTest, DISABLED_PresentBuffer) {
+TEST_F(ReleaseBufferCallbackTest, PresentBuffer) {
     sp<SurfaceControl> layer = createBufferStateLayer();
     CallbackHelper transactionCallback;
     ReleaseBufferCallbackHelper* releaseCallback = getReleaseBufferCallbackHelper();
@@ -160,7 +162,7 @@ TEST_F(ReleaseBufferCallbackTest, DISABLED_PresentBuffer) {
     ASSERT_NO_FATAL_FAILURE(waitForReleaseBufferCallback(*releaseCallback, firstBufferCallbackId));
 }
 
-TEST_F(ReleaseBufferCallbackTest, DISABLED_OffScreenLayer) {
+TEST_F(ReleaseBufferCallbackTest, OffScreenLayer) {
     sp<SurfaceControl> layer = createBufferStateLayer();
 
     CallbackHelper transactionCallback;
@@ -185,7 +187,7 @@ TEST_F(ReleaseBufferCallbackTest, DISABLED_OffScreenLayer) {
                                       transactionCallback.getContext());
     t.apply();
     expected = ExpectedResult();
-    expected.addSurface(ExpectedResult::Transaction::NOT_PRESENTED, layer,
+    expected.addSurface(ExpectedResult::Transaction::PRESENTED, layer,
                         ExpectedResult::Buffer::NOT_ACQUIRED,
                         ExpectedResult::PreviousBuffer::NOT_RELEASED);
     ASSERT_NO_FATAL_FAILURE(waitForCallback(transactionCallback, expected));
@@ -200,7 +202,7 @@ TEST_F(ReleaseBufferCallbackTest, DISABLED_OffScreenLayer) {
     expected = ExpectedResult();
     expected.addSurface(ExpectedResult::Transaction::PRESENTED, layer,
                         ExpectedResult::Buffer::NOT_ACQUIRED,
-                        ExpectedResult::PreviousBuffer::NOT_RELEASED);
+                        ExpectedResult::PreviousBuffer::RELEASED);
     ASSERT_NO_FATAL_FAILURE(waitForCallback(transactionCallback, expected));
     ASSERT_NO_FATAL_FAILURE(waitForReleaseBufferCallback(*releaseCallback, firstBufferCallbackId));
 
@@ -217,7 +219,7 @@ TEST_F(ReleaseBufferCallbackTest, DISABLED_OffScreenLayer) {
     ASSERT_NO_FATAL_FAILURE(waitForReleaseBufferCallback(*releaseCallback, secondBufferCallbackId));
 }
 
-TEST_F(ReleaseBufferCallbackTest, DISABLED_LayerLifecycle_layerdestroy) {
+TEST_F(ReleaseBufferCallbackTest, LayerLifecycle_layerdestroy) {
     sp<SurfaceControl> layer = createBufferStateLayer();
     CallbackHelper* transactionCallback = new CallbackHelper();
     ReleaseBufferCallbackHelper* releaseCallback = getReleaseBufferCallbackHelper();
@@ -245,7 +247,7 @@ TEST_F(ReleaseBufferCallbackTest, DISABLED_LayerLifecycle_layerdestroy) {
 }
 
 // Destroying a never presented layer emits a callback.
-TEST_F(ReleaseBufferCallbackTest, DISABLED_LayerLifecycle_OffScreenLayerDestroy) {
+TEST_F(ReleaseBufferCallbackTest, LayerLifecycle_OffScreenLayerDestroy) {
     sp<SurfaceControl> layer = createBufferStateLayer();
 
     // make layer offscreen
@@ -288,7 +290,7 @@ TEST_F(ReleaseBufferCallbackTest, DISABLED_LayerLifecycle_OffScreenLayerDestroy)
     ASSERT_NO_FATAL_FAILURE(waitForReleaseBufferCallback(*releaseCallback, secondBufferCallbackId));
 }
 
-TEST_F(ReleaseBufferCallbackTest, DISABLED_FrameDropping) {
+TEST_F(ReleaseBufferCallbackTest, FrameDropping) {
     sp<SurfaceControl> layer = createBufferStateLayer();
     CallbackHelper transactionCallback;
     ReleaseBufferCallbackHelper* releaseCallback = getReleaseBufferCallbackHelper();
@@ -332,7 +334,11 @@ TEST_F(ReleaseBufferCallbackTest, DISABLED_FrameDropping) {
     ASSERT_NO_FATAL_FAILURE(waitForReleaseBufferCallback(*releaseCallback, firstBufferCallbackId));
 }
 
-TEST_F(ReleaseBufferCallbackTest, DISABLED_Merge_Different_Processes) {
+TEST_F(ReleaseBufferCallbackTest, Merge_Different_Processes) {
+    auto originalListener = TransactionCompletedListener::getInstance();
+    base::ScopeGuard restoreListener(
+            [&] { TransactionCompletedListener::setInstance(originalListener); });
+
     sp<TransactionCompletedListener> firstCompletedListener =
             sp<TransactionCompletedListener>::make();
     sp<TransactionCompletedListener> secondCompletedListener =
@@ -388,7 +394,7 @@ TEST_F(ReleaseBufferCallbackTest, DISABLED_Merge_Different_Processes) {
     ASSERT_NO_FATAL_FAILURE(waitForReleaseBufferCallback(*releaseCallback, firstBufferCallbackId));
 }
 
-TEST_F(ReleaseBufferCallbackTest, DISABLED_SetBuffer_OverwriteBuffers) {
+TEST_F(ReleaseBufferCallbackTest, SetBuffer_OverwriteBuffers) {
     sp<SurfaceControl> layer = createBufferStateLayer();
     ReleaseBufferCallbackHelper* releaseCallback = getReleaseBufferCallbackHelper();
 
@@ -410,7 +416,7 @@ TEST_F(ReleaseBufferCallbackTest, DISABLED_SetBuffer_OverwriteBuffers) {
     ASSERT_NO_FATAL_FAILURE(waitForReleaseBufferCallback(*releaseCallback, firstBufferCallbackId));
 }
 
-TEST_F(ReleaseBufferCallbackTest, DISABLED_Merge_Transactions_OverwriteBuffers) {
+TEST_F(ReleaseBufferCallbackTest, Merge_Transactions_OverwriteBuffers) {
     sp<SurfaceControl> layer = createBufferStateLayer();
     ReleaseBufferCallbackHelper* releaseCallback = getReleaseBufferCallbackHelper();
 
@@ -435,7 +441,10 @@ TEST_F(ReleaseBufferCallbackTest, DISABLED_Merge_Transactions_OverwriteBuffers) 
     ASSERT_NO_FATAL_FAILURE(waitForReleaseBufferCallback(*releaseCallback, firstBufferCallbackId));
 }
 
-TEST_F(ReleaseBufferCallbackTest, DISABLED_MergeBuffers_Different_Processes) {
+TEST_F(ReleaseBufferCallbackTest, MergeBuffers_Different_Processes) {
+    auto originalListener = TransactionCompletedListener::getInstance();
+    base::ScopeGuard restoreListener(
+            [&] { TransactionCompletedListener::setInstance(originalListener); });
     sp<TransactionCompletedListener> firstCompletedListener =
             sp<TransactionCompletedListener>::make();
     sp<TransactionCompletedListener> secondCompletedListener =
@@ -533,6 +542,51 @@ TEST_F(ReleaseBufferCallbackTest, CacheBufferOverwriteTransaction) {
     captureArgs.layerHandle = layer->getHandle();
     ScreenCapture::captureLayers(&capture, captureArgs);
     capture->expectColor(Rect(0, 0, 32, 32), Color::BLUE);
+}
+
+TEST_F(ReleaseBufferCallbackTest, SetBuffer_RepeatedSameBufferAndFrameNumber) {
+    if (!FlagManager::getInstance().no_release_on_noop_setbuffer()) {
+        GTEST_SKIP() << "Skipping test because no_release_on_noop_setbuffer is disabled";
+    }
+    sp<SurfaceControl> layer = createBufferStateLayer();
+    ReleaseBufferCallbackHelper* releaseCallback = getReleaseBufferCallbackHelper();
+
+    sp<GraphicBuffer> firstBuffer = getBuffer();
+    ReleaseCallbackId firstBufferCallbackId(firstBuffer->getId(), generateFrameNumber());
+
+    // Apply the same buffer and frame number 100 times in a loop.
+    for (int i = 0; i < 100; i++) {
+        Transaction transaction;
+        transaction.setBuffer(layer, firstBuffer, std::nullopt, firstBufferCallbackId.framenumber,
+                              0 /* producerId */, releaseCallback->getCallback());
+        transaction.apply();
+    }
+
+    // Verify we haven't received a release callback yet.
+    EXPECT_NO_FATAL_FAILURE(releaseCallback->verifyNoCallbacks());
+
+    // Call setBuffer with a new buffer and frame number.
+    sp<GraphicBuffer> secondBuffer = getBuffer();
+    ReleaseCallbackId secondBufferCallbackId(secondBuffer->getId(), generateFrameNumber());
+
+    CallbackHelper transactionCallback;
+    submitBuffer(layer, secondBuffer, Fence::NO_FENCE, transactionCallback, secondBufferCallbackId,
+                 *releaseCallback);
+
+    ExpectedResult expected;
+    expected.addSurface(ExpectedResult::Transaction::PRESENTED, layer,
+                        ExpectedResult::Buffer::NOT_ACQUIRED,
+                        ExpectedResult::PreviousBuffer::RELEASED);
+    ASSERT_NO_FATAL_FAILURE(waitForCallback(transactionCallback, expected));
+
+    // Verify all 100 release callbacks for the first buffer have been called.
+    for (int i = 0; i < 100; i++) {
+        ReleaseCallbackId actualReleaseBufferId;
+        releaseCallback->getCallbackData(&actualReleaseBufferId);
+        EXPECT_EQ(firstBufferCallbackId, actualReleaseBufferId);
+    }
+
+    EXPECT_NO_FATAL_FAILURE(releaseCallback->verifyNoCallbacks());
 }
 
 } // namespace android

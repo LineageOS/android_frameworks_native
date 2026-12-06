@@ -19,10 +19,15 @@
 #include <functional>
 #include <string_view>
 
-#include <ftl/details/type_traits.h>
 #include <ftl/string.h>
 
 namespace android::ftl::details {
+
+template <typename T>
+constexpr bool is_bool_v = std::is_same_v<std::remove_cvref_t<T>, bool>;
+
+template <typename T>
+constexpr bool is_char_v = std::is_same_v<std::remove_cvref_t<T>, char>;
 
 template <typename T, typename = void>
 struct StaticString;
@@ -50,9 +55,9 @@ struct StaticString<T, std::enable_if_t<is_char_v<T>>> {
 
 // Integers, including the integer value of other character types like char32_t.
 template <typename T>
-struct StaticString<
-    T, std::enable_if_t<std::is_integral_v<remove_cvref_t<T>> && !is_bool_v<T> && !is_char_v<T>>> {
-  using U = remove_cvref_t<T>;
+struct StaticString<T, std::enable_if_t<std::is_integral_v<std::remove_cvref_t<T>> &&
+                                        !is_bool_v<T> && !is_char_v<T>>> {
+  using U = std::remove_cvref_t<T>;
   static constexpr std::size_t N = to_chars_length_v<U>;
 
   // TODO: Mark this and to_chars as `constexpr` in C++23.

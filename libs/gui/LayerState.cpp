@@ -26,6 +26,7 @@
 #include <gui/FrameRateUtils.h>
 #include <gui/IGraphicBufferProducer.h>
 #include <gui/LayerState.h>
+#include <gui/OoprQueue.h>
 #include <gui/SurfaceControl.h>
 #include <gui/view/Surface.h>
 #include <private/gui/ParcelUtils.h>
@@ -81,6 +82,7 @@ layer_state_t::layer_state_t()
         clientDrawnCornerRadii(gui::CornerRadii(0.0f)),
         clientDrawnCornerRadiusCrop({0, 0, 0, 0}),
         backgroundBlurRadius(0),
+        blurThrottlingTargetFps(0),
         backgroundBlurScale{1.0f},
         color(0),
         bufferTransform(0),
@@ -118,6 +120,7 @@ layer_state_t::layer_state_t()
 status_t layer_state_t::write(Parcel& output) const
 {
     SAFE_PARCEL(output.writeStrongBinder, surface);
+    SAFE_PARCEL(output.writeStrongBinder, parentToken);
     SAFE_PARCEL(output.writeInt32, layerId);
     SAFE_PARCEL(output.write, what.data(), what.dataSize());
     SAFE_PARCEL(output.writeFloat, x);
@@ -163,6 +166,7 @@ status_t layer_state_t::write(Parcel& output) const
     SAFE_PARCEL(output.writeFloat, clientDrawnCornerRadiusCrop.bottom);
     SAFE_PARCEL(output.writeFloat, clientDrawnCornerRadiusCrop.right);
     SAFE_PARCEL(output.writeUint32, backgroundBlurRadius);
+    SAFE_PARCEL(output.writeInt32, blurThrottlingTargetFps);
     SAFE_PARCEL(output.writeFloat, backgroundBlurScale);
     SAFE_PARCEL(output.writeParcelable, metadata);
     SAFE_PARCEL(output.writeFloat, bgColor.r);
@@ -208,6 +212,7 @@ status_t layer_state_t::write(Parcel& output) const
         SAFE_PARCEL(output.writeInt32, region.top);
         SAFE_PARCEL(output.writeInt32, region.right);
         SAFE_PARCEL(output.writeInt32, region.bottom);
+        SAFE_PARCEL(output.writeByteVector, region.pathData);
     }
 
     SAFE_PARCEL(output.write, stretchEffect);
@@ -272,12 +277,18 @@ status_t layer_state_t::write(Parcel& output) const
         SAFE_PARCEL(output.writeBool, false);
     }
 
+    if (what & eSurfaceControlsToVerifyTransparencyChanged) {
+        SAFE_PARCEL(output.writeParcelableVector, surfaceControlsToVerifyTransparency);
+    }
+
+    SAFE_PARCEL(output.writeInt32, focusGroup);
     return NO_ERROR;
 }
 
 status_t layer_state_t::read(const Parcel& input)
 {
     SAFE_PARCEL(input.readNullableStrongBinder, &surface);
+    SAFE_PARCEL(input.readNullableStrongBinder, &parentToken);
     SAFE_PARCEL(input.readInt32, &layerId);
     SAFE_PARCEL(input.read, what.data(), what.dataSize());
     SAFE_PARCEL(input.readFloat, &x);
@@ -338,6 +349,7 @@ status_t layer_state_t::read(const Parcel& input)
     SAFE_PARCEL(input.readFloat, &clientDrawnCornerRadiusCrop.bottom);
     SAFE_PARCEL(input.readFloat, &clientDrawnCornerRadiusCrop.right);
     SAFE_PARCEL(input.readUint32, &backgroundBlurRadius);
+    SAFE_PARCEL(input.readInt32, &blurThrottlingTargetFps);
     SAFE_PARCEL(input.readFloat, &backgroundBlurScale);
     SAFE_PARCEL(input.readParcelable, &metadata);
 
@@ -399,6 +411,7 @@ status_t layer_state_t::read(const Parcel& input)
         SAFE_PARCEL(input.readInt32, &region.top);
         SAFE_PARCEL(input.readInt32, &region.right);
         SAFE_PARCEL(input.readInt32, &region.bottom);
+        SAFE_PARCEL(input.readByteVector, &region.pathData);
         blurRegions.push_back(region);
     }
 
@@ -486,6 +499,11 @@ status_t layer_state_t::read(const Parcel& input)
         SAFE_PARCEL(input.readByteVector, postProcessUniforms.get());
     }
 
+    if (what & eSurfaceControlsToVerifyTransparencyChanged) {
+        SAFE_PARCEL(input.readParcelableVector, &surfaceControlsToVerifyTransparency);
+    }
+
+    SAFE_PARCEL(input.readInt32, &focusGroup);
     return NO_ERROR;
 }
 
@@ -510,6 +528,7 @@ status_t DisplayState::write(Parcel& output) const {
     SAFE_PARCEL(output.write, orientedDisplaySpaceRect);
     SAFE_PARCEL(output.writeUint32, width);
     SAFE_PARCEL(output.writeUint32, height);
+    SAFE_PARCEL(output.writeUint32, exclusionMask);
     return NO_ERROR;
 }
 
@@ -530,6 +549,7 @@ status_t DisplayState::read(const Parcel& input) {
     SAFE_PARCEL(input.read, orientedDisplaySpaceRect);
     SAFE_PARCEL(input.readUint32, &width);
     SAFE_PARCEL(input.readUint32, &height);
+    SAFE_PARCEL(input.readUint32, &exclusionMask);
     return NO_ERROR;
 }
 
@@ -557,6 +577,10 @@ void DisplayState::merge(const DisplayState& other) {
         width = other.width;
         height = other.height;
     }
+    if (other.what & eExclusionMaskChanged) {
+        what |= eExclusionMaskChanged;
+        exclusionMask = other.exclusionMask;
+    }
 }
 
 void DisplayState::sanitize(int32_t permissions) {
@@ -576,6 +600,12 @@ void DisplayState::sanitize(int32_t permissions) {
         if (!(permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER)) {
             what &= ~DisplayState::eSurfaceChanged;
             ALOGE("Stripped attempt to set eSurfaceChanged in sanitize");
+        }
+    }
+    if (what & DisplayState::eExclusionMaskChanged) {
+        if (!(permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER)) {
+            what &= ~DisplayState::eExclusionMaskChanged;
+            ALOGE("Stripped attempt to set eExclusionMaskChanged in sanitize");
         }
     }
 }
@@ -657,15 +687,29 @@ void layer_state_t::sanitize(int32_t permissions) {
             what &= ~eFrameRateChanged; // logged in ValidateFrameRate
         }
     }
+
     if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
-        if ((what & eRenderCommandBufferChanged) || (what & eRenderCommandBufferFrameIdChanged)) {
-            if (!(permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER)) {
+        if (!(permissions & Permission::ACCESS_OUT_OF_PROCESS_RENDERING)) {
+            if (what & layer_state_t::eRenderCommandBufferChanged) {
                 what &= ~eRenderCommandBufferChanged;
-                what &= ~eRenderCommandBufferFrameIdChanged;
+                renderCommandBufferProducer.reset();
+                renderCommandBufferConsumer.reset();
                 ALOGE("Stripped attempt to set eRenderCommandBufferChanged in sanitize");
+            }
+            if (what & layer_state_t::eRenderCommandBufferFrameIdChanged) {
+                what &= ~eRenderCommandBufferFrameIdChanged;
+                renderCommandBufferFrameId = 0;
+                renderCommandBufferFrameIdQueueTime = 0;
+                ALOGE("Stripped attempt to set eRenderCommandBufferFrameIdChanged in sanitize");
+            }
+            if (what & layer_state_t::eRenderResourceTokenChanged) {
+                what &= ~eRenderResourceTokenChanged;
+                renderResourceToken.clear();
+                ALOGE("Stripped attempt to set eRenderResourceTokenChanged in sanitize");
             }
         }
     }
+
     if (what & layer_state_t::eCompositionFilterFlagChanged) {
         if (!(permissions & Permission::ACCESS_SURFACE_FLINGER)) {
             what &= ~eCompositionFilterFlagChanged;
@@ -697,6 +741,10 @@ void layer_state_t::merge(const layer_state_t& other) {
         what |= eTransparentRegionChanged;
         mNotDefCmpState.transparentRegion = other.mNotDefCmpState.transparentRegion;
     }
+    if (other.what & eSurfaceControlsToVerifyTransparencyChanged) {
+        what |= eSurfaceControlsToVerifyTransparencyChanged;
+        surfaceControlsToVerifyTransparency = other.surfaceControlsToVerifyTransparency;
+    }
     if (other.what & eFlagsChanged) {
         what |= eFlagsChanged;
         flags &= ~other.mask;
@@ -719,6 +767,10 @@ void layer_state_t::merge(const layer_state_t& other) {
     if (other.what & eBackgroundBlurRadiusChanged) {
         what |= eBackgroundBlurRadiusChanged;
         backgroundBlurRadius = other.backgroundBlurRadius;
+    }
+    if (other.what & eBlurThrottlingTargetFpsChanged) {
+        what |= eBlurThrottlingTargetFpsChanged;
+        blurThrottlingTargetFps = other.blurThrottlingTargetFps;
     }
     if (other.what & eBackgroundBlurScaleChanged) {
         what |= eBackgroundBlurScaleChanged;
@@ -951,6 +1003,14 @@ void layer_state_t::merge(const layer_state_t& other) {
         postProcessUniforms = other.postProcessUniforms;
         postProcessTarget = other.postProcessTarget;
     }
+    if (other.what & eFocusGroupChanged) {
+        what |= eFocusGroupChanged;
+        focusGroup = other.focusGroup;
+    }
+    if (other.what & eParentTokenChanged) {
+        what |= eParentTokenChanged;
+        parentToken = other.parentToken;
+    }
     if ((other.what & what) != other.what) {
         ALOGE("Unmerged SurfaceComposer Transaction properties. LayerState::merge needs updating? "
               "unmerged flags=%s",
@@ -972,6 +1032,10 @@ layer_state_t::LayerChangedSet layer_state_t::diff(const layer_state_t& other) c
                 other.mNotDefCmpState.transparentRegion))) {
         diff |= eTransparentRegionChanged;
     }
+    if (other.what & eSurfaceControlsToVerifyTransparencyChanged &&
+        (surfaceControlsToVerifyTransparency != other.surfaceControlsToVerifyTransparency)) {
+        diff |= eSurfaceControlsToVerifyTransparencyChanged;
+    }
     if (other.what & eFlagsChanged) {
         uint64_t changedFlags = (flags & other.mask) ^ (other.flags & other.mask);
         if (changedFlags) diff |= eFlagsChanged;
@@ -981,6 +1045,7 @@ layer_state_t::LayerChangedSet layer_state_t::diff(const layer_state_t& other) c
     CHECK_DIFF(diff, eClientDrawnCornerRadiusChanged, other, clientDrawnCornerRadii);
     CHECK_DIFF(diff, eClientDrawnCornerRadiusChanged, other, clientDrawnCornerRadiusCrop);
     CHECK_DIFF(diff, eBackgroundBlurRadiusChanged, other, backgroundBlurRadius);
+    CHECK_DIFF(diff, eBlurThrottlingTargetFpsChanged, other, blurThrottlingTargetFps);
     CHECK_DIFF(diff, eBackgroundBlurScaleChanged, other, backgroundBlurScale);
     if (other.what & eBlurRegionsChanged) diff |= eBlurRegionsChanged;
     if (other.what & eRelativeLayerChanged) {
@@ -1053,12 +1118,29 @@ layer_state_t::LayerChangedSet layer_state_t::diff(const layer_state_t& other) c
     }
     CHECK_DIFF(diff, eCompositionFilterFlagChanged, other, compositionFilterFlag);
     if (other.what & ePostProcessChanged) diff |= ePostProcessChanged;
+    CHECK_DIFF(diff, eFocusGroupChanged, other, focusGroup);
+    CHECK_DIFF(diff, eParentTokenChanged, other, parentToken);
 
     return diff;
 }
 
 bool layer_state_t::hasBufferChanges() const {
     return what & layer_state_t::eBufferChanged;
+}
+
+std::optional<uint64_t> layer_state_t::getFrameNumber() const {
+    if (hasBufferChanges() && hasValidBuffer()) {
+        // BLASTBufferQueue always includes a frame number. For non-BBQ buffer transactions
+        // without an explicit frame number, return max uint64 so barrier checks are satisfied
+        // while still recording that a buffer update is present for backpressure logic.
+        return bufferData->flags.test(BufferData::BufferDataChange::frameNumberChanged)
+                ? bufferData->frameNumber
+                : std::numeric_limits<uint64_t>::max();
+    }
+    if (what & layer_state_t::eRenderCommandBufferFrameIdChanged) {
+        return renderCommandBufferFrameId;
+    }
+    return std::nullopt;
 }
 
 bool layer_state_t::hasValidBuffer() const {
@@ -1084,6 +1166,12 @@ void layer_state_t::updateTransparentRegion(const Region& transparentRegion) {
     what |= eTransparentRegionChanged;
     mNotDefCmpState.transparentRegion = transparentRegion;
 }
+void layer_state_t::updateSurfaceControlsToVerifyTransparency(
+        const std::vector<TransparencyVerificationRequest>& requests) {
+    what |= eSurfaceControlsToVerifyTransparencyChanged;
+    surfaceControlsToVerifyTransparency = requests;
+}
+
 void layer_state_t::updateSurfaceDamageRegion(const Region& surfaceDamageRegion) {
     what |= eSurfaceDamageRegionChanged;
     mNotDefCmpState.surfaceDamageRegion = surfaceDamageRegion;
@@ -1257,6 +1345,18 @@ status_t TrustedPresentationListener::readFromParcel(const Parcel* parcel) {
         mState.callbackInterface = checked_interface_cast<ITransactionCompletedListener>(tmpBinder);
     }
     SAFE_PARCEL(parcel->readInt32, &mState.callbackId);
+    return NO_ERROR;
+}
+
+status_t TransparencyVerificationRequest::writeToParcel(Parcel* parcel) const {
+    SAFE_PARCEL(SurfaceControl::writeNullableToParcel, *parcel, surfaceControl);
+    SAFE_PARCEL(parcel->writeBool, dispatchInput);
+    return NO_ERROR;
+}
+
+status_t TransparencyVerificationRequest::readFromParcel(const Parcel* parcel) {
+    SAFE_PARCEL(SurfaceControl::readNullableFromParcel, *parcel, &surfaceControl);
+    SAFE_PARCEL(parcel->readBool, &dispatchInput);
     return NO_ERROR;
 }
 

@@ -454,7 +454,6 @@ static bool IsFencePending(int fd) {
 }
 
 void ReleaseSwapchainImage(VkDevice device,
-                           bool shared_present,
                            ANativeWindow* window,
                            int release_fence,
                            Swapchain::Image& image,
@@ -486,8 +485,7 @@ void ReleaseSwapchainImage(VkDevice device,
         }
         image.dequeue_fence = -1;
 
-        // It's invalid to call cancelBuffer on a shared buffer
-        if (window && !shared_present) {
+        if (window) {
             window->cancelBuffer(window, image.buffer.get(), release_fence);
         } else {
             if (release_fence >= 0) {
@@ -522,8 +520,8 @@ void OrphanSwapchain(VkDevice device, Swapchain* swapchain) {
         return;
     for (uint32_t i = 0; i < swapchain->num_images; i++) {
         if (!swapchain->images[i].dequeued) {
-            ReleaseSwapchainImage(device, swapchain->shared, nullptr, -1,
-                                  swapchain->images[i], true);
+            ReleaseSwapchainImage(device, nullptr, -1, swapchain->images[i],
+                                  true);
         }
     }
     swapchain->surface.swapchain_handle = VK_NULL_HANDLE;
@@ -1032,24 +1030,22 @@ VkResult GetPhysicalDeviceSurfaceFormatsKHR(VkPhysicalDevice pdev,
         add_color_spaces(format, colorSpaceSupportedByVkEXTSwapchainColorspace);
     }
 
-    if (flags::swapchain_r8g8b8_format()) {
-        // R8G8B8 is not supported everywhere, check for UNORM and SRGB.
-        desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8_UNORM;
-        if (AHardwareBuffer_isSupported(&desc)) {
-            format = VK_FORMAT_R8G8B8_UNORM;
-            if (SupportsSurfaceFormat(driver, pdev, format)) {
-                all_formats.emplace_back(VkSurfaceFormatKHR{
-                    format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
-                add_color_spaces(format,
-                                 colorSpaceSupportedByVkEXTSwapchainColorspace);
-            }
-            format = VK_FORMAT_R8G8B8_SRGB;
-            if (SupportsSurfaceFormat(driver, pdev, format)) {
-                all_formats.emplace_back(VkSurfaceFormatKHR{
-                    format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
-                add_color_spaces(format,
-                                 colorSpaceSupportedByVkEXTSwapchainColorspace);
-            }
+    // R8G8B8 is not supported everywhere, check for UNORM and SRGB.
+    desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8_UNORM;
+    if (AHardwareBuffer_isSupported(&desc)) {
+        format = VK_FORMAT_R8G8B8_UNORM;
+        if (SupportsSurfaceFormat(driver, pdev, format)) {
+            all_formats.emplace_back(VkSurfaceFormatKHR{
+                format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
+            add_color_spaces(format,
+                             colorSpaceSupportedByVkEXTSwapchainColorspace);
+        }
+        format = VK_FORMAT_R8G8B8_SRGB;
+        if (SupportsSurfaceFormat(driver, pdev, format)) {
+            all_formats.emplace_back(VkSurfaceFormatKHR{
+                format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
+            add_color_spaces(format,
+                             colorSpaceSupportedByVkEXTSwapchainColorspace);
         }
     }
 
@@ -1624,9 +1620,14 @@ static void DestroySwapchainInternal(VkDevice device,
         native_window_enable_frame_timestamps(window, false);
     }
 
+    // We need to disable shared buffer mode before we disconnect so that we can
+    // cancel the buffers and not leak them.
+    if (window && swapchain->shared) {
+        native_window_set_shared_buffer_mode(window, false);
+    }
+
     for (uint32_t i = 0; i < swapchain->num_images; i++) {
-        ReleaseSwapchainImage(device, swapchain->shared, window, -1,
-                              swapchain->images[i], false);
+        ReleaseSwapchainImage(device, window, -1, swapchain->images[i], false);
     }
 
     if (active) {
@@ -2668,6 +2669,7 @@ static VkResult WorstPresentResult(VkResult a, VkResult b) {
         VK_ERROR_DEVICE_LOST,
         VK_ERROR_SURFACE_LOST_KHR,
         VK_ERROR_OUT_OF_DATE_KHR,
+        VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT,
         VK_ERROR_OUT_OF_DEVICE_MEMORY,
         VK_ERROR_OUT_OF_HOST_MEMORY,
         VK_SUBOPTIMAL_KHR,
@@ -2919,8 +2921,7 @@ static VkResult PresentOneSwapchain(VkQueue queue,
                 WorstPresentResult(swapchain_result, VK_SUBOPTIMAL_KHR);
         }
     } else {
-        ReleaseSwapchainImage(device, swapchain.shared, nullptr, fence,
-                              img, true);
+        ReleaseSwapchainImage(device, nullptr, fence, img, true);
         swapchain_result = VK_ERROR_OUT_OF_DATE_KHR;
     }
 

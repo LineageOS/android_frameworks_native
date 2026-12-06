@@ -1,0 +1,180 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// JNI libraries are root modules for zygote dependencies even though they should not be bundled
+// because of JNI_OnLoad symbol conflicts.
+JNI_LIBRARIES = [
+    "libaudioeffect_jni",
+    "libdrmframework_jni",
+    "libfilterfw",
+    "libmedia_jni",
+    "libperfetto_framework_jni",
+    "librtp_jni",
+    "libsoundpool",
+    "libvintf_jni",
+    "libwebviewchromium_loader",
+    "libwebviewchromium_plat_support", // JNI library, but listed in public.libraries.txt
+] + select(arch(), {
+    "riscv64": [],
+    default: [
+        "librs_jni",
+    ],
+})
+
+// Public libraries (e.g. public.libraries.txt) are another root modules for zygote dependencies and
+// they should be excluded from bundling because otherwise they'll be leaked across linker namespaces.
+// However, most public libraries provide the stubs (APEX/LLNDK/NDK) and the build system automatically
+// excludes them.
+PUBLIC_LIBRARIES = [
+    "libaaudio",
+]
+
+// LLNDK libraries are entrypoints of vendor processes any of which
+// can start before APEXes.
+// Official LLNDK libraries from system/etc/llndk.libraries.txt
+LLNDK_LIBRARIES = [
+    "libEGL",
+    "libGLESv1_CM",
+    "libGLESv2",
+    "libGLESv3",
+    "libandroid_net",
+    "libapexsupport",
+    "libavf",
+    "libbinder_ndk",
+    "libc",
+    "libcamera_metadata",
+    "libcgrouprc",
+    "libclang_rt.asan",
+    // libclang_rt.hwasan is a sanitizer library available only on arm64 and disabled on non-arm64 targets (e.g. x86_64).
+    // Since it has no additional deps and only used as "exclude" while LLNDK libraries are automatically excluded,
+    // let's simply ignore it from LLNDK libraries instead of complex conditionals.
+    // "libclang_rt.hwasan",
+    "libcom.android.tethering.connectivity_native",
+    "libdl",
+    "libft2",
+    "liblog",
+    "libm",
+    "libmediandk",
+    "libnativewindow",
+    "libneuralnetworks",
+    "libnpumanager",
+    "libselinux",
+    "libsync",
+    "libvendorsupport",
+    "libvndksupport",
+    "libvulkan",
+    "libwrapfd",
+] + select(arch(), {
+    "riscv64": [],
+    default: [
+        "libRS",
+    ],
+})
+
+// Starts early before zygote processes
+EARLY_PROCESSES = [
+    // bootstrap: true. starts before bootstrap apexes (early-init & first-stage)
+    "apexd",
+    "e2fsck",
+    "fsck.f2fs",
+    "init_second_stage",
+    "modprobe",
+    "secilc",
+
+    // starts before normal apexes (init ~ late-fs ~ early post-fs-data)
+    "android.system.suspend-service",
+    "keystore2",
+    "lmkd",
+    "logd",
+    "servicemanager",
+    "tombstoned",
+    "vold",
+
+    // TODO(b/543366456) Remove these. These are post-apex & pre-zygote processes. These
+    // are excluded because of boot-time regression when they use the bundle.
+    "audioserver",
+    "cameraserver",
+    "netd",
+    "statsd",
+    "surfaceflinger",
+]
+
+// libzygote_bundle is to provide a consolidated library for zygote-forked processes.
+cc_library_bundle {
+    name: "libzygote_bundle",
+
+    // /TODO(b/514160704): generate this automatically
+    // version_script: "libzygote_bundle.map",
+    // ldflags: [
+    //     "-Wl,--undefined-version",
+    // ],
+
+    root_modules: [
+        "app_process",
+    ] + JNI_LIBRARIES + PUBLIC_LIBRARIES,
+
+    // The zygote bundle can't have any libs used by early processes or LLNDK libs.
+    // Otherwise, they will depend on the zygote bundle and crash when they start
+    // before APEXes are mounted.
+
+    exclude_root_modules: [
+        // Always opened by libc.so, bundling this or its dependencies will cause "all" processes
+        // to depend on the bundle.
+        "libnetd_client",
+        // TODO(b/542489323) Exclude dependencies of test binaries of vts_ltp_test that fail with the bundle
+        "ltp_execveat03",
+        "ltp_fork14",
+        "ltp_pids_task1",
+    ] + LLNDK_LIBRARIES + select(soong_config_variable("ANDROID", "TARGET_DYNAMIC_64_32_MEDIASERVER"), {
+        "true": ["mediaserver"],
+        default: [],
+    }),
+
+    multilib: {
+        first: {
+            // Early processes run before APEX activation on primary platform architecture
+            exclude_root_modules: EARLY_PROCESSES,
+        },
+        prefer32: {
+            exclude_root_modules: ["mediaserver"],
+        },
+    },
+
+    exclude_bundled_libs: [
+        "ld-android",
+        "libdl_android",
+        "libc++",
+
+        // Inject_bssl_hash libs
+        "libcrypto",
+
+        // Libs with symbol conflicts
+        "libharfbuzz_subset", // libharfbuzz_ng
+        "libmedia_jni_utils", // libandroid_runtime
+        "libprotobuf-cpp-full", // libprotobuf-cpp-lite
+        "libmediadrmmetrics_full", // libmediadrmmetrics_lite
+
+        // TODO(b/522196294) linking hwasan-disabled modules (e.g. libdng_sdk) fails on a hwasan build.
+        // Remove these when Soong can exclude those libs automatically
+        "libcompiler_rt",
+        "libdng_sdk",
+
+        // TODO(b/545009439) support "rust" binaries so that "keystore2" can exclude this
+        "libsqlite",
+
+        // TODO(b/551866657) app-compat issues
+        "libandroid_runtime",
+        "libandroidfw",
+    ] + JNI_LIBRARIES + PUBLIC_LIBRARIES,
+}

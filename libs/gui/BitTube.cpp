@@ -46,7 +46,7 @@ BitTube::BitTube(const Parcel& data) {
 
 void BitTube::init(size_t rcvbuf, size_t sndbuf) {
     int sockets[2];
-    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sockets) == 0) {
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets) == 0) {
         size_t size = DEFAULT_SOCKET_BUFFER_SIZE;
         setsockopt(sockets[0], SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
         setsockopt(sockets[1], SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
@@ -128,14 +128,15 @@ status_t BitTube::writeToParcel(Parcel* reply) const {
 }
 
 status_t BitTube::readFromParcel(const Parcel* parcel) {
-    mReceiveFd.reset(dup(parcel->readFileDescriptor()));
+    // Use F_DUPFD_CLOEXEC to avoid leaking file descriptors to child processes
+    mReceiveFd.reset(fcntl(parcel->readFileDescriptor(), F_DUPFD_CLOEXEC, 0));
     if (mReceiveFd < 0) {
         mReceiveFd.reset();
         int error = errno;
         ALOGE("BitTube::readFromParcel: can't dup file descriptor (%s)", strerror(error));
         return -error;
     }
-    mSendFd.reset(dup(parcel->readFileDescriptor()));
+    mSendFd.reset(fcntl(parcel->readFileDescriptor(), F_DUPFD_CLOEXEC, 0));
     if (mSendFd < 0) {
         mSendFd.reset();
         int error = errno;

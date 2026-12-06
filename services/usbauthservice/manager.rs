@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::Notify;
+use tokio::sync::mpsc::{Receiver, Sender};
 use ueventd::device::Device;
 
 /// Represents the possible errors that can occur in the `UsbDeviceAuthManager`.
@@ -41,9 +42,6 @@ pub enum Error {
     /// An I/O error occurred while interacting with the file system.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    /// An error occurred during device authorization.
-    #[error("Authorization error: {0}")]
-    Authorization(#[from] crate::device_info::AuthorizationError),
     /// An error occurred while parsing the USB authorization policy.
     #[error("Policy parsing error: {0}")]
     Parse(#[from] PolicyLoadError),
@@ -94,6 +92,18 @@ const USB_ROOT_HUB_REGEX: &str = r"usb[0-9]+";
 
 // Placeholder for the list of internal devices.
 struct InternalDevices;
+
+/// Actions that do IO and that will need to run in a dedicated thread.
+pub enum IoAction {
+    /// Set authorization value for given device + policy action + state.
+    AuthorizeViaSysfs(UsbAuthDeviceInfo, Action, UsbAuthorizationSystemState),
+
+    /// Handle an add device uevent.
+    /// Args:
+    ///     * device: Device - Uevent device object.
+    ///     * retries: u8 - Number of retries attempted.
+    AddUsbDevice(Device, u8),
+}
 
 /// Callback for auth events if any are ready to be sent.
 pub trait AuthEventsCallback: Any + Send {
@@ -148,6 +158,8 @@ pub struct UsbDeviceAuthManager {
     callbacks: Vec<Box<dyn AuthEventsCallback>>,
     /// Notifier to wake up the pending device processing loop.
     notify: Arc<Notify>,
+    /// Flag indicating whether we are using async IO.
+    flag_async_io: bool,
 }
 
 impl UsbDeviceAuthManager {
@@ -195,8 +207,21 @@ impl UsbDeviceAuthManager {
     }
 
     /// Creates a new `UsbDeviceAuthManager` and performs initial setup.
-    pub fn new(use_interactive_policy: bool, debuggable: bool) -> Result<Self, Error> {
-        Self::with_paths("/sys", "/etc", "/proc", use_interactive_policy, debuggable)
+    pub fn new(
+        use_interactive_policy: bool,
+        debuggable: bool,
+        flag_async_io: bool,
+        tx: Sender<IoAction>,
+    ) -> Result<Self, Error> {
+        Self::with_paths(
+            "/sys",
+            "/etc",
+            "/proc",
+            use_interactive_policy,
+            debuggable,
+            flag_async_io,
+            tx,
+        )
     }
 
     /// Creates a new `UsbDeviceAuthManager` with specified root directories and performs initial setup.
@@ -207,9 +232,11 @@ impl UsbDeviceAuthManager {
         root_proc_dir_path: P,
         use_interactive_policy: bool,
         debuggable: bool,
+        flag_async_io: bool,
+        tx: Sender<IoAction>,
     ) -> Result<Self, Error> {
         let mut manager = Self {
-            authorizer: Authorizer::new(),
+            authorizer: Authorizer::new(tx, flag_async_io),
             processed_devices: Vec::new(),
             deferred_devices: Vec::new(),
             ask_devices: Vec::new(),
@@ -222,6 +249,7 @@ impl UsbDeviceAuthManager {
             policy: create_default_policy(),
             callbacks: Vec::new(),
             notify: Arc::new(Notify::new()),
+            flag_async_io,
         };
         debug!("Setting initial USB authorization state to deny all devices.");
         manager.set_default_to_deny_for_new_devices()?;
@@ -415,7 +443,9 @@ impl UsbDeviceAuthManager {
             parser.parse_from_file(&policy_file_path)?;
             self.policy = parser.policy().clone();
         } else {
-            debug!("Policy file not found. Creating default policy to allow HID, HUB and ethernet devices.");
+            debug!(
+                "Policy file not found. Creating default policy to allow HID, HUB and ethernet devices."
+            );
             self.policy = create_default_policy();
         }
         Ok(())
@@ -518,6 +548,17 @@ impl UsbDeviceAuthManager {
         self.reevaluate_allow_persisted_devices();
     }
 
+    fn send_status_change(
+        &mut self,
+        device: &UsbAuthDeviceInfo,
+        status: &UsbAuthorizationStatus,
+        state: &UsbAuthorizationSystemState,
+    ) {
+        for cb in &mut self.callbacks {
+            cb.send_status_change(device, status, state);
+        }
+    }
+
     /// Processes a newly added USB device, determines its authorization state, and adds it to the
     /// appropriate list within the `UsbDeviceManager`.
     pub fn process_usb_device(&mut self, mut device_with_state: UsbDeviceInfoWithState) {
@@ -525,20 +566,22 @@ impl UsbDeviceAuthManager {
             self.authorizer.authorize_device(&device_with_state, &self.policy, self.system_state);
         device_with_state.authorized = action == Action::Allow;
         device_with_state.is_deferred = action == Action::Defer;
+        let system_state = self.system_state;
+
         match action {
             Action::Defer => {
                 self.deferred_devices.push(device_with_state.clone());
 
                 // We also send callbacks when deferring and we notify the client
                 // of the underlying authorization state.
-                for cb in &mut self.callbacks {
+                if !self.flag_async_io {
                     let status = if device_with_state.authorized {
                         UsbAuthorizationStatus::AUTHORIZED
                     } else {
                         UsbAuthorizationStatus::DENIED_AND_DEFERRED
                     };
 
-                    cb.send_status_change(&device_with_state.info, &status, &self.system_state);
+                    self.send_status_change(&device_with_state.info, &status, &system_state);
                 }
             }
             Action::Ask => {
@@ -555,30 +598,43 @@ impl UsbDeviceAuthManager {
             }
             _ => {
                 self.processed_devices.push(device_with_state.clone());
-                for cb in &mut self.callbacks {
+
+                if !self.flag_async_io {
                     let status = if device_with_state.authorized {
                         UsbAuthorizationStatus::AUTHORIZED
                     } else {
                         UsbAuthorizationStatus::DENIED
                     };
 
-                    cb.send_status_change(&device_with_state.info, &status, &self.system_state);
+                    self.send_status_change(&device_with_state.info, &status, &system_state);
                 }
             }
         }
     }
 
-    fn set_authorized_and_send_status_change(
+    fn set_authorized_status(
         &mut self,
         mut device_with_state: UsbDeviceInfoWithState,
         status: UsbAuthorizationStatus,
     ) -> Result<(), Error> {
-        let authorized: bool = status == UsbAuthorizationStatus::AUTHORIZED;
-        self.authorizer.authorize_device_via_sysfs(&device_with_state.info.syspath, authorized)?;
-        device_with_state.authorized = authorized;
+        let action = match status {
+            UsbAuthorizationStatus::AUTHORIZED => Action::Allow,
+            UsbAuthorizationStatus::DENIED_AND_DEFERRED => Action::Defer,
+            UsbAuthorizationStatus::DENIED => Action::Deny,
+            _ => Action::Deny,
+        };
 
-        for cb in &mut self.callbacks {
-            cb.send_status_change(&device_with_state.info, &status, &self.system_state);
+        self.authorizer.authorize_device_via_sysfs(
+            device_with_state.info.clone(),
+            action,
+            self.system_state,
+        );
+        device_with_state.authorized = status == UsbAuthorizationStatus::AUTHORIZED;
+
+        // For async IO, we only send the status change callback AFTER the IO completes.
+        if !self.flag_async_io {
+            let system_state = self.system_state;
+            self.send_status_change(&device_with_state.info, &status, &system_state);
         }
 
         match status {
@@ -617,7 +673,7 @@ impl UsbDeviceAuthManager {
         };
         if let Some(pos) = self.ask_devices.iter().position(|d| d.info.syspath == device_syspath) {
             let device_with_state = self.ask_devices.remove(pos);
-            self.set_authorized_and_send_status_change(device_with_state, status)
+            self.set_authorized_status(device_with_state, status)
         } else if let Some(pos) =
             self.allow_persisted_devices.iter().position(|d| d.info.syspath == device_syspath)
         {
@@ -627,12 +683,12 @@ impl UsbDeviceAuthManager {
             if !authorized {
                 status = UsbAuthorizationStatus::DENIED_AND_DEFERRED;
             }
-            self.set_authorized_and_send_status_change(device_with_state, status)
+            self.set_authorized_status(device_with_state, status)
         } else if let Some(pos) =
             self.processed_devices.iter().position(|d| d.info.syspath == device_syspath)
         {
             let device_with_state = self.processed_devices.remove(pos);
-            self.set_authorized_and_send_status_change(device_with_state, status)
+            self.set_authorized_status(device_with_state, status)
         } else {
             Err(Error::DeviceNotFound(device_syspath.to_string()))
         }
@@ -753,9 +809,8 @@ impl UsbDeviceAuthManager {
                 let device_with_state = self.processed_devices.remove(pos);
                 if device_with_state.authorized {
                     let status = UsbAuthorizationStatus::DENIED;
-                    for cb in &mut self.callbacks {
-                        cb.send_status_change(&device_with_state.info, &status, &self.system_state);
-                    }
+                    let system_state = self.system_state;
+                    self.send_status_change(&device_with_state.info, &status, &system_state);
                 }
             }
             Ok(())
@@ -785,6 +840,67 @@ impl UsbDeviceAuthManager {
     /// Unregisters a callback if it was previously registered.
     pub fn unregister_callback(&mut self, callback: Box<dyn AuthEventsCallback>) {
         self.callbacks.retain(|v| !v.equals(callback.as_ref()))
+    }
+
+    /// Queue all IO actions in a single receiver in order to avoid blocking binder calls.
+    pub async fn handle_io(
+        mut rx: Receiver<IoAction>,
+        tx: Sender<IoAction>,
+        manager: Arc<Mutex<UsbDeviceAuthManager>>,
+    ) {
+        loop {
+            if let Some(v) = rx.recv().await {
+                match v {
+                    IoAction::AuthorizeViaSysfs(device, action, state) => {
+                        Authorizer::do_authorize_device_io(device.clone(), action.clone());
+                        let status = match action {
+                            Action::Allow => UsbAuthorizationStatus::AUTHORIZED,
+                            Action::Defer => UsbAuthorizationStatus::DENIED_AND_DEFERRED,
+                            _ => UsbAuthorizationStatus::DENIED,
+                        };
+                        manager.lock().unwrap().send_status_change(&device, &status, &state);
+                    }
+
+                    IoAction::AddUsbDevice(device, retries) => {
+                        if retries < MAX_RETRY_ATTEMPTS {
+                            debug!("Add USB device: {:?}", device.name());
+
+                            // If syspath doesn't exist, try again later.
+                            if !device.syspath().exists() {
+                                debug!(
+                                    "Device syspath {:?} does not exist, retrying later",
+                                    device.syspath()
+                                );
+                                let txl = tx.clone();
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(PENDING_DEVICE_CHECK_INTERVAL).await;
+                                    let _ =
+                                        txl.send(IoAction::AddUsbDevice(device, retries + 1)).await;
+                                });
+                            } else {
+                                match UsbDeviceInfoWithState::from_device(&device) {
+                                    Ok(device_with_state) => {
+                                        manager
+                                            .lock()
+                                            .unwrap()
+                                            .process_usb_device(device_with_state);
+                                    }
+                                    Err(e) => {
+                                        debug!("Failed to get UsbDeviceInfoWithState: {}", e);
+                                    }
+                                }
+                            }
+                        } else {
+                            debug!(
+                                "Failed to add USB device after {} retries: {:?}",
+                                MAX_RETRY_ATTEMPTS,
+                                device.name()
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -841,6 +957,7 @@ mod tests {
     use std::collections::HashMap;
     use std::fs;
     use tempfile::tempdir;
+    use tokio::sync::mpsc;
     use ueventd::mock_sysfs::{MockSysfs, SysfsFile};
 
     fn init_logger() {
@@ -976,20 +1093,82 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
         .unwrap()
     }
 
-    #[test]
-    fn with_paths_sets_deny_and_creates_default_policy() {
+    fn create_manager(sys: &Path, etc: &Path, proc: &Path) -> Arc<Mutex<UsbDeviceAuthManager>> {
+        // Arbitrary size channel with unused receiver for testing.
+        let (tx, rx) = mpsc::channel::<IoAction>(32);
+        let flag_async_io = true;
+        let manager = UsbDeviceAuthManager::with_paths(
+            sys,
+            etc,
+            proc,
+            false,
+            false,
+            flag_async_io,
+            tx.clone(),
+        )
+        .unwrap();
+        let with_mutex = Arc::new(Mutex::new(manager));
+        tokio::spawn(UsbDeviceAuthManager::handle_io(rx, tx, with_mutex.clone()));
+
+        with_mutex
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum CallbackData {
+        Status(UsbAuthDeviceInfo, UsbAuthorizationStatus, UsbAuthorizationSystemState),
+    }
+
+    #[derive(Debug)]
+    struct TestCallbacks {
+        index: usize,
+        statuses: Arc<Mutex<Vec<CallbackData>>>,
+    }
+
+    impl TestCallbacks {
+        fn new(index: usize, statuses: Arc<Mutex<Vec<CallbackData>>>) -> Self {
+            Self { index, statuses }
+        }
+    }
+
+    impl AuthEventsCallback for TestCallbacks {
+        fn send_ask(&mut self, _device: &UsbAuthDeviceInfo) {}
+
+        fn send_allow_persisted(&mut self, _device: &UsbAuthDeviceInfo) {}
+
+        fn send_status_change(
+            &mut self,
+            device: &UsbAuthDeviceInfo,
+            status: &UsbAuthorizationStatus,
+            system_state: &UsbAuthorizationSystemState,
+        ) {
+            self.statuses.lock().unwrap().push(CallbackData::Status(
+                device.clone(),
+                *status,
+                *system_state,
+            ));
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+
+        fn equals(&self, other: &dyn AuthEventsCallback) -> bool {
+            if let Some(container) = other.as_any().downcast_ref::<TestCallbacks>() {
+                return self.index == container.index;
+            }
+
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn with_paths_sets_deny_and_creates_default_policy() {
         init_logger();
         let mock_sys = create_mock_sysfs_for_init();
         let mock_etc = tempdir().unwrap();
         let mock_proc = tempdir().unwrap();
-        let manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let manager_locked = create_manager(mock_sys.path(), mock_etc.path(), mock_proc.path());
+        let manager = manager_locked.lock().unwrap();
 
         let authorized_default_path = mock_sys.path().join(USBCORE_AUTHORIZED_DEFAULT_PATH);
         assert_eq!(fs::read_to_string(authorized_default_path).unwrap(), "0");
@@ -1003,8 +1182,8 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
         assert_eq!(manager.policy.all_rules.len(), 2);
     }
 
-    #[test]
-    fn with_paths_loads_static_policy() {
+    #[tokio::test]
+    async fn with_paths_loads_static_policy() {
         init_logger();
         let mock_sys = create_mock_sysfs_for_init();
         let mock_etc = tempdir().unwrap();
@@ -1014,33 +1193,21 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
         let policy_file = policy_dir.join("policy.conf");
         fs::write(&policy_file, "allow with-interface any-of { 03:*:* }").unwrap();
 
-        let manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let manager_locked = create_manager(mock_sys.path(), mock_etc.path(), mock_proc.path());
+        let manager = manager_locked.lock().unwrap();
 
         assert_eq!(manager.policy.all_rules.len(), 1);
         assert_eq!(manager.policy.all_rules[0].action, Action::Allow);
     }
 
-    #[test]
-    fn test_get_authorized_devices() {
+    #[tokio::test]
+    async fn test_get_authorized_devices() {
         init_logger();
         let mock_sys = create_mock_sysfs_for_init();
         let mock_etc = tempdir().unwrap();
         let mock_proc = tempdir().unwrap();
-        let mut manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let manager_locked = create_manager(mock_sys.path(), mock_etc.path(), mock_proc.path());
+        let mut manager = manager_locked.lock().unwrap();
 
         manager.processed_devices.push(UsbDeviceInfoWithState {
             info: UsbAuthDeviceInfo { syspath: "authorized".to_string(), ..Default::default() },
@@ -1060,8 +1227,8 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
         assert_eq!(authorized_devices[0].syspath, "authorized");
     }
 
-    #[test]
-    fn test_process_usb_device_moves_to_correct_list() {
+    #[tokio::test]
+    async fn test_process_usb_device_moves_to_correct_list() {
         init_logger();
         let mock_sys = create_mock_sysfs_for_init();
         let mock_etc = tempdir().unwrap();
@@ -1072,16 +1239,8 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
         // Defer everything in BOOTED state
         fs::write(&policy_file, "defer when Booted").unwrap();
 
-        let mut manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
-        assert_eq!(manager.policy.all_rules.len(), 1);
-
+        let manager_locked = create_manager(mock_sys.path(), mock_etc.path(), mock_proc.path());
+        let statuses: Arc<Mutex<Vec<CallbackData>>> = Arc::new(Mutex::new(Vec::new()));
         let device = UsbDeviceInfoWithState {
             info: UsbAuthDeviceInfo { syspath: "test_device".to_string(), ..Default::default() },
             interfaces: vec![],
@@ -1089,29 +1248,49 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
             is_deferred: false,
         };
 
-        manager.handle_system_state_change(UsbAuthorizationSystemState::BOOTED);
-        manager.process_usb_device(device);
+        // Locked processing prevents callbacks
+        {
+            let mut manager = manager_locked.lock().unwrap();
+            assert_eq!(manager.policy.all_rules.len(), 1);
 
-        assert!(manager.processed_devices().is_empty());
-        assert_eq!(manager.deferred_devices().len(), 1);
-        assert!(manager.ask_devices().is_empty());
-        assert_eq!(manager.deferred_devices()[0].info.syspath, "test_device");
+            let callbacks = Box::new(TestCallbacks::new(121, statuses.clone()));
+            manager.register_callback(callbacks);
+            manager.handle_system_state_change(UsbAuthorizationSystemState::BOOTED);
+            manager.process_usb_device(device.clone());
+
+            assert!(manager.processed_devices().is_empty());
+            assert_eq!(manager.deferred_devices().len(), 1);
+            assert!(manager.ask_devices().is_empty());
+            assert_eq!(manager.deferred_devices()[0].info.syspath, "test_device");
+
+            assert_eq!(statuses.lock().unwrap().len(), 0);
+        }
+
+        // Make sure to yield here to let the io worker run.
+        tokio::task::yield_now().await;
+
+        // When we resume execution here, the background tasks should have completed and
+        // we should have gotten a callback after the IO completes.
+        assert_eq!(statuses.lock().unwrap().len(), 1);
+        assert_eq!(
+            statuses.lock().unwrap().first().unwrap(),
+            &CallbackData::Status(
+                device.info,
+                UsbAuthorizationStatus::DENIED_AND_DEFERRED,
+                UsbAuthorizationSystemState::BOOTED
+            )
+        );
     }
 
-    #[test]
-    fn test_protect_boot_disk() {
+    #[tokio::test]
+    async fn test_protect_boot_disk() {
         init_logger();
         let mock_sys = create_mock_sysfs_for_init();
         let mock_etc = tempdir().unwrap();
         let mock_proc = create_mock_proc_for_init();
-        let mut manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+
+        let manager_locked = create_manager(mock_sys.path(), mock_etc.path(), mock_proc.path());
+        let mut manager = manager_locked.lock().unwrap();
 
         let path = manager.protect_boot_disk();
         let device = create_boot_usb_device(mock_sys.path());

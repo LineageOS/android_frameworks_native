@@ -1121,24 +1121,15 @@ static void showHelp(const char *cmd)
 
 bool findTraceFiles()
 {
-    static const std::string debugfs_path = "/sys/kernel/debug/tracing/";
     static const std::string tracefs_path = "/sys/kernel/tracing/";
     static const std::string trace_file = "trace_marker";
 
-    bool tracefs = access((tracefs_path + trace_file).c_str(), F_OK) != -1;
-    bool debugfs = access((debugfs_path + trace_file).c_str(), F_OK) != -1;
-
-    if (!tracefs && !debugfs) {
+    if (access((tracefs_path + trace_file).c_str(), F_OK) == -1) {
         fprintf(stderr, "Error: Did not find trace folder\n");
         return false;
     }
 
-    if (tracefs) {
-        g_traceFolder = tracefs_path;
-    } else {
-        g_traceFolder = debugfs_path;
-    }
-
+    g_traceFolder = tracefs_path;
     return true;
 }
 

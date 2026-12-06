@@ -58,16 +58,18 @@ private:
 
 VsyncSchedule::VsyncSchedule(ftl::NonNull<DisplayModePtr> modePtr, FeatureFlags features,
                              RequestHardwareVsync requestHardwareVsync)
-      : mId(modePtr->getPhysicalDisplayId()),
+      : mId(modePtr->getDisplayIdVariant()),
         mRequestHardwareVsync(std::move(requestHardwareVsync)),
         mTracker(createTracker(modePtr, features)),
-        mDispatch(createDispatch(mTracker)),
-        mController(createController(modePtr->getPhysicalDisplayId(), *mTracker, features)),
+        mDispatch(createDispatch(mTracker,
+                                 FlagManager::getInstance().recompute_vsync_before_dispatch() &&
+                                         modePtr->getVrrConfig().has_value())),
+        mController(createController(modePtr->getDisplayIdVariant(), *mTracker, features)),
         mTracer(features.test(Feature::kTracePredictedVsync)
                         ? std::make_unique<PredictedVsyncTracer>(mDispatch)
                         : nullptr) {}
 
-VsyncSchedule::VsyncSchedule(PhysicalDisplayId id, TrackerPtr tracker, DispatchPtr dispatch,
+VsyncSchedule::VsyncSchedule(DisplayIdVariant id, TrackerPtr tracker, DispatchPtr dispatch,
                              ControllerPtr controller, RequestHardwareVsync requestHardwareVsync)
       : mId(id),
         mRequestHardwareVsync(std::move(requestHardwareVsync)),
@@ -117,15 +119,23 @@ VsyncSchedule::TrackerPtr VsyncSchedule::createTracker(ftl::NonNull<DisplayModeP
     size_t minSamples = 6;
     const bool isVrr = modePtr->getVrrConfig().has_value();
     const bool hasPresentFences = features.test(Feature::kPresentFences);
-    if (FlagManager::getInstance().use_last_vsync_predict() && isVrr && hasPresentFences) {
-        ALOGI("%s: Using one sample prediction mode for display %s", __func__,
-              to_string(modePtr->getPhysicalDisplayId()).c_str());
-        historySize = 1;
-        minSamples = 1;
-    } else {
-        ALOGI("%s: Using default prediction mode for display %s", __func__,
-              to_string(modePtr->getPhysicalDisplayId()).c_str());
+
+    if (isVrr && hasPresentFences) {
+        if (FlagManager::getInstance().use_last_vsync_predict_v2()) {
+            // Establish a stable baseline by requiring at least 2 samples, handling potential
+            // drift from idle while maintaining the one-sample prediction algorithm.
+            historySize = 2;
+            minSamples = 2;
+        } else if (FlagManager::getInstance().use_last_vsync_predict()) {
+            historySize = 1;
+            minSamples = 1;
+        }
     }
+
+    const bool isOneSampleMode = historySize <= 2;
+    ALOGI("%s: Using %s prediction mode for display %s", __func__,
+          isOneSampleMode ? "one sample" : "default",
+          to_string(modePtr->getDisplayIdVariant()).c_str());
 
     constexpr uint32_t kDiscardOutlierPercent = 20;
 
@@ -133,7 +143,8 @@ VsyncSchedule::TrackerPtr VsyncSchedule::createTracker(ftl::NonNull<DisplayModeP
                                             minSamples, kDiscardOutlierPercent);
 }
 
-VsyncSchedule::DispatchPtr VsyncSchedule::createDispatch(TrackerPtr tracker) {
+VsyncSchedule::DispatchPtr VsyncSchedule::createDispatch(TrackerPtr tracker,
+                                                         bool recomputeVsyncBeforeDispatch) {
     using namespace std::chrono_literals;
 
     // TODO(b/144707443): Tune constants.
@@ -142,10 +153,11 @@ VsyncSchedule::DispatchPtr VsyncSchedule::createDispatch(TrackerPtr tracker) {
 
     return std::make_unique<VSyncDispatchTimerQueue>(std::make_unique<Timer>(), std::move(tracker),
                                                      kGroupDispatchWithin.count(),
-                                                     kSnapToSameVsyncWithin.count());
+                                                     kSnapToSameVsyncWithin.count(),
+                                                     recomputeVsyncBeforeDispatch);
 }
 
-VsyncSchedule::ControllerPtr VsyncSchedule::createController(PhysicalDisplayId id,
+VsyncSchedule::ControllerPtr VsyncSchedule::createController(DisplayIdVariant id,
                                                              VsyncTracker& tracker,
                                                              FeatureFlags features) {
     // TODO(b/144707443): Tune constants.
@@ -162,7 +174,14 @@ VsyncSchedule::ControllerPtr VsyncSchedule::createController(PhysicalDisplayId i
 void VsyncSchedule::onDisplayModeChanged(ftl::NonNull<DisplayModePtr> modePtr, bool force) {
     std::lock_guard<std::mutex> lock(mHwVsyncLock);
     mController->onDisplayModeChanged(modePtr, force);
-    enableHardwareVsyncLocked();
+    // During pacesetter promotion (inside promotePacesetterDisplay), this is called
+    // for the elected pacesetter. If the pacesetter is a Virtual Display, it is
+    // synthetic and does not support hardware VSYNC. We must bypass enabling
+    // hardware VSYNC to prevent a fatal assertion abort inside enableHardwareVsyncLocked(),
+    // while still allowing the VsyncController to update its logical rate model.
+    if (asPhysicalDisplayId(mId).has_value()) {
+        enableHardwareVsyncLocked();
+    }
 }
 
 bool VsyncSchedule::addResyncSample(TimePoint timestamp, ftl::Optional<Period> hwcVsyncPeriod,
@@ -193,19 +212,28 @@ void VsyncSchedule::enableHardwareVsync() {
 
 void VsyncSchedule::enableHardwareVsyncLocked() {
     SFTRACE_CALL();
+    const auto physicalIdOpt = asPhysicalDisplayId(mId);
+    LOG_ALWAYS_FATAL_IF(!physicalIdOpt.has_value(), "%s must be called on physical display!",
+                        __func__);
+
     if (mHwVsyncState == HwVsyncState::Disabled) {
         mController->resetModel();
-        mRequestHardwareVsync(mId, true);
+        mRequestHardwareVsync(*physicalIdOpt, true);
         mHwVsyncState = HwVsyncState::Enabled;
     }
 }
 
 void VsyncSchedule::disableHardwareVsync(bool disallow) {
     SFTRACE_CALL();
+    const auto physicalIdOpt = asPhysicalDisplayId(mId);
+
+    LOG_ALWAYS_FATAL_IF(!physicalIdOpt.has_value(), "%s must be called on physical display!",
+                        __func__);
+
     std::lock_guard<std::mutex> lock(mHwVsyncLock);
     switch (mHwVsyncState) {
         case HwVsyncState::Enabled:
-            mRequestHardwareVsync(mId, false);
+            mRequestHardwareVsync(*physicalIdOpt, false);
             [[fallthrough]];
         case HwVsyncState::Disabled:
             mHwVsyncState = disallow ? HwVsyncState::Disallowed : HwVsyncState::Disabled;

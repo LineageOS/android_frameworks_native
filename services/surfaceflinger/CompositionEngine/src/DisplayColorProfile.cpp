@@ -40,16 +40,18 @@ using ui::Dataspace;
 using ui::RenderIntent;
 
 // ordered list of known SDR color modes
-const std::array<ColorMode, 3> sSdrColorModes = {
+const std::array<ColorMode, 4> sSdrColorModes = {
         ColorMode::DISPLAY_BT2020,
         ColorMode::DISPLAY_P3,
         ColorMode::SRGB,
+        ColorMode::NATIVE,
 };
 
 // ordered list of known HDR color modes
-const std::array<ColorMode, 2> sHdrColorModes = {
+const std::array<ColorMode, 3> sHdrColorModes = {
         ColorMode::BT2100_PQ,
         ColorMode::BT2100_HLG,
+        ColorMode::NATIVE,
 };
 
 // ordered list of known SDR render intents
@@ -63,6 +65,12 @@ const std::array<RenderIntent, 2> sHdrRenderIntents = {
         RenderIntent::TONE_MAP_ENHANCE,
         RenderIntent::TONE_MAP_COLORIMETRIC,
 };
+
+// Returns true if the given colorMode is considered an SDR color mode
+bool isSdrColorMode(const ColorMode colorMode) {
+    return std::any_of(std::begin(sSdrColorModes), std::end(sSdrColorModes),
+                       [colorMode](ColorMode sdrColorMode) { return sdrColorMode == colorMode; });
+}
 
 // Returns true if the given colorMode is considered an HDR color mode
 bool isHdrColorMode(const ColorMode colorMode) {
@@ -263,10 +271,11 @@ void DisplayColorProfile::populateColorModes(
     // collect all known SDR render intents
     std::unordered_set<RenderIntent> sdrRenderIntents(sSdrRenderIntents.begin(),
                                                       sSdrRenderIntents.end());
-    auto iter = hwcColorModes.find(ColorMode::SRGB);
-    if (iter != hwcColorModes.end()) {
-        for (auto intent : iter->second) {
-            sdrRenderIntents.insert(intent);
+    for (const auto& [mode, intents] : hwcColorModes) {
+        if (isSdrColorMode(mode)) {
+            for (auto intent : intents) {
+                sdrRenderIntents.insert(intent);
+            }
         }
     }
 
@@ -280,10 +289,11 @@ void DisplayColorProfile::populateColorModes(
     // collect all known HDR render intents
     std::unordered_set<RenderIntent> hdrRenderIntents(sHdrRenderIntents.begin(),
                                                       sHdrRenderIntents.end());
-    iter = hwcColorModes.find(ColorMode::BT2100_PQ);
-    if (iter != hwcColorModes.end()) {
-        for (auto intent : iter->second) {
-            hdrRenderIntents.insert(intent);
+    for (const auto& [mode, intents] : hwcColorModes) {
+        if (isHdrColorMode(mode)) {
+            for (auto intent : intents) {
+                hdrRenderIntents.insert(intent);
+            }
         }
     }
 
@@ -322,10 +332,12 @@ void DisplayColorProfile::addColorMode(
 }
 
 bool DisplayColorProfile::hasRenderIntent(RenderIntent intent) const {
-    // assume a render intent is supported when SRGB supports it; we should
-    // get rid of that assumption.
-    auto iter = mColorModes.find(getColorModeKey(Dataspace::V0_SRGB, intent));
-    return iter != mColorModes.end() && iter->second.renderIntent == intent;
+    for (const auto& [key, value] : mColorModes) {
+        if (value.renderIntent == intent) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool DisplayColorProfile::hasLegacyHdrSupport(Dataspace dataspace) const {

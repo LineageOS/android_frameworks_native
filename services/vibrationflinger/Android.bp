@@ -36,7 +36,7 @@ cc_library_shared {
         "liblog",
         "libutils",
         "libcutils",
-        "android.hardware.vibrator-V4-ndk",
+        "android.hardware.vibrator-V5-ndk",
         "android.hardware.common.fmq-V1-ndk",
     ],
 

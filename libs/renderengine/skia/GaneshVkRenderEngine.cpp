@@ -26,18 +26,18 @@
 #include <common/trace.h>
 #include <log/log_main.h>
 #include <sync/sync.h>
+#include <vulkan/vulkan_core.h>
 
 namespace android::renderengine::skia {
 
 using base::StringAppendF;
-using uirenderer::skiapipeline::ShaderCache;
 
 std::unique_ptr<GaneshVkRenderEngine> GaneshVkRenderEngine::create(
         const RenderEngineCreationArgs& args) {
     std::unique_ptr<GaneshVkRenderEngine> engine(new GaneshVkRenderEngine(args));
     engine->ensureContextsCreated();
 
-    if (getVulkanInterface(false).isInitialized()) {
+    if (engine->getVulkanDevice(false).isInitialized()) {
         ALOGD("GaneshVkRenderEngine::%s: successfully initialized GaneshVkRenderEngine", __func__);
         return engine;
     } else {
@@ -56,64 +56,66 @@ static void unref_semaphore(void* semaphore) {
 }
 
 std::unique_ptr<SkiaGpuContext> GaneshVkRenderEngine::createContext(
-        VulkanInterface& vulkanInterface) {
-    auto driverVersion = vulkanInterface.driverVersion();
+        VulkanDevice& vulkanDevice, bool makeProtected) {
+    auto driverVersion = vulkanDevice.driverVersion();
     GrContextOptions::PersistentCache& cache =
             ganeshPersistentCache(&driverVersion, sizeof(driverVersion));
     return SkiaGpuContext::MakeVulkan_Ganesh(
-        vulkanInterface.createSkiaVulkanBackendContext(/*threadSafeVMA=*/false),
-        cache);
+        vulkanDevice.createSkiaVulkanBackendContext(/*threadSafeVMA=*/false, makeProtected), cache);
 }
 
-void GaneshVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd) {
-    if (fenceFd.get() < 0) return;
-
-    const int dupedFd = dup(fenceFd.get());
-    if (dupedFd < 0) {
-        ALOGE("failed to create duplicate fence fd: %d", dupedFd);
-        sync_wait(fenceFd.get(), -1);
-        return;
+void GaneshVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                                         const ftl::Flags<DrawingOptions> /*options*/) {
+    VkSemaphore waitSemaphore = importSemaphoreOrSyncWait(getVulkanDevice(context), fenceFd);
+    if (waitSemaphore != VK_NULL_HANDLE) {
+        GrBackendSemaphore beSemaphore = GrBackendSemaphores::MakeVk(waitSemaphore);
+        constexpr bool kDeleteAfterWait = true;
+        context->grDirectContext()->wait(1, &beSemaphore, kDeleteAfterWait);
     }
-
-    base::unique_fd fenceDup(dupedFd);
-    VkSemaphore waitSemaphore =
-            getVulkanInterface(isProtected()).importSemaphoreFromSyncFd(fenceDup.release());
-    GrBackendSemaphore beSemaphore = GrBackendSemaphores::MakeVk(waitSemaphore);
-    constexpr bool kDeleteAfterWait = true;
-    context->grDirectContext()->wait(1, &beSemaphore, kDeleteAfterWait);
 }
 
-base::unique_fd GaneshVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
-                                                     sk_sp<SkSurface> dstSurface) {
+base::expected<base::unique_fd, status_t> GaneshVkRenderEngine::flushAndSubmit(
+        SkiaGpuContext* context, const std::string& outputName,
+        const ftl::Flags<DrawingOptions> /*options*/) {
     sk_sp<GrDirectContext> grContext = context->grDirectContext();
-    {
-        SFTRACE_NAME("flush surface");
-        // TODO: Investigate feasibility of combining this "surface flush" into the "context flush"
-        // below.
-        auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_flush);
-        context->grDirectContext()->flush(dstSurface.get());
+    VulkanDevice& vulkanDevice = getVulkanDevice(isProtected());
+
+    // Ensures previously collected (non-zero) memory stats are present in traces.
+    // Specifically called *before* other non-trivial submit work to establish a baseline, so that
+    // subsequent incremental changes can be correlated against trace slices. Always trace stats for
+    // both contexts (if supported), as unfreed remnants of e.g. past protected usage may still be
+    // contributing to memory usage.
+    getVulkanDevice(/*protectedContext=*/false).traceMemoryStats();
+    if (supportsProtectedContent()) {
+        getVulkanDevice(/*protectedContext=*/true).traceMemoryStats();
     }
 
-    VulkanInterface& vi = getVulkanInterface(isProtected());
-    VkSemaphore semaphore = vi.createExportableSemaphore();
+    VkSemaphore semaphore = vulkanDevice.createExportableSemaphore();
     GrBackendSemaphore backendSemaphore = GrBackendSemaphores::MakeVk(semaphore);
 
     GrFlushInfo flushInfo;
     DestroySemaphoreInfo* destroySemaphoreInfo = nullptr;
     if (semaphore != VK_NULL_HANDLE) {
-        destroySemaphoreInfo = new DestroySemaphoreInfo(vi, semaphore);
+        destroySemaphoreInfo = new DestroySemaphoreInfo(vulkanDevice, semaphore, outputName);
         flushInfo.fNumSemaphores = 1;
         flushInfo.fSignalSemaphores = &backendSemaphore;
         flushInfo.fFinishedProc = unref_semaphore;
         flushInfo.fFinishedContext = destroySemaphoreInfo;
     }
-    auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_submit);
-    GrSemaphoresSubmitted submitted = grContext->flush(flushInfo);
-    grContext->submit(GrSyncCpu::kNo);
+    GrSemaphoresSubmitted submitted;
+    {
+        SFTRACE_NAME("flush context");
+        auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_flush);
+        submitted = grContext->flush(flushInfo);
+    }
+    {
+        auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_submit);
+        grContext->submit(GrSyncCpu::kNo);
+    }
     int drawFenceFd = -1;
     if (semaphore != VK_NULL_HANDLE) {
         if (GrSemaphoresSubmitted::kYes == submitted) {
-            drawFenceFd = vi.exportSemaphoreSyncFd(semaphore);
+            drawFenceFd = vulkanDevice.exportSemaphoreSyncFd(semaphore);
         }
         // Now that drawFenceFd has been created, we can delete our reference to this semaphore
         flushInfo.fFinishedProc(destroySemaphoreInfo);
@@ -123,9 +125,10 @@ base::unique_fd GaneshVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
     return res;
 }
 
-void GaneshVkRenderEngine::appendBackendSpecificInfoToDump(std::string& result) {
+void GaneshVkRenderEngine::appendBackendSpecificInfoToDump(std::string& result,
+                                                           const ftl::Flags<DumpOptions> options) {
     StringAppendF(&result, "\n ------------RE Vulkan (Ganesh)----------\n");
-    SkiaVkRenderEngine::appendBackendSpecificInfoToDump(result);
+    SkiaVkRenderEngine::appendBackendSpecificInfoToDump(result, options);
 }
 
 } // namespace android::renderengine::skia

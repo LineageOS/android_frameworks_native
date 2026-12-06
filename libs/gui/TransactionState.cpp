@@ -15,6 +15,7 @@
  */
 
 #define LOG_TAG "TransactionState"
+#include <com_android_graphics_libgui_flags.h>
 #include <gui/LayerState.h>
 #include <gui/SurfaceComposerClient.h>
 #include <gui/TransactionState.h>
@@ -56,6 +57,36 @@ status_t TransactionListenerCallbacks::readFromParcel(const Parcel* parcel) {
     return NO_ERROR;
 }
 
+status_t TransactionScreenCaptureRequest::writeToParcel(Parcel* parcel) const {
+    const bool isDisplayCapture = std::holds_alternative<gui::DisplayCaptureArgs>(args);
+    SAFE_PARCEL(parcel->writeBool, isDisplayCapture);
+    if (isDisplayCapture) {
+        SAFE_PARCEL(parcel->writeParcelable, std::get<gui::DisplayCaptureArgs>(args));
+    } else {
+        SAFE_PARCEL(parcel->writeParcelable, std::get<gui::LayerCaptureArgs>(args));
+    }
+    SAFE_PARCEL(parcel->writeStrongBinder, IInterface::asBinder(listener));
+    return NO_ERROR;
+}
+
+status_t TransactionScreenCaptureRequest::readFromParcel(const Parcel* parcel) {
+    bool isDisplayCapture = false;
+    SAFE_PARCEL(parcel->readBool, &isDisplayCapture);
+    if (isDisplayCapture) {
+        gui::DisplayCaptureArgs displayArgs;
+        SAFE_PARCEL(parcel->readParcelable, &displayArgs);
+        args = std::move(displayArgs);
+    } else {
+        gui::LayerCaptureArgs layerArgs;
+        SAFE_PARCEL(parcel->readParcelable, &layerArgs);
+        args = std::move(layerArgs);
+    }
+    sp<IBinder> binder;
+    SAFE_PARCEL(parcel->readStrongBinder, &binder);
+    listener = interface_cast<gui::IScreenCaptureListener>(binder);
+    return NO_ERROR;
+}
+
 status_t TransactionState::writeToParcel(Parcel* parcel) const {
     SAFE_PARCEL(parcel->writeUint64, mId);
     SAFE_PARCEL(parcel->writeUint32, mFlags);
@@ -88,6 +119,11 @@ status_t TransactionState::writeToParcel(Parcel* parcel) const {
     }
 
     SAFE_PARCEL(parcel->writeParcelableVector, mBarriers);
+    if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
+        SAFE_PARCEL(parcel->writeParcelableVector, mOoprTransactions);
+    }
+    SAFE_PARCEL(parcel->writeInt32, mOriginPidForFrameTimeline.val());
+    SAFE_PARCEL(parcel->writeParcelableVector, mScreenCaptureRequests);
 
     return NO_ERROR;
 }
@@ -147,11 +183,24 @@ status_t TransactionState::readFromParcel(const Parcel* parcel) {
 
     mBarriers.clear();
     SAFE_PARCEL(parcel->readParcelableVector, &mBarriers);
+    if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
+        SAFE_PARCEL(parcel->readParcelableVector, &mOoprTransactions);
+    }
+    int32_t originPid;
+    SAFE_PARCEL(parcel->readInt32, &originPid);
+    mOriginPidForFrameTimeline = gui::Pid(originPid);
+
+    mScreenCaptureRequests.clear();
+    SAFE_PARCEL(parcel->readParcelableVector, &mScreenCaptureRequests);
+
     return NO_ERROR;
 }
 
 void TransactionState::merge(TransactionState&& other,
                              const std::function<void(const layer_state_t&)>& onBufferOverwrite) {
+    if (this == &other) {
+        return;
+    }
     // TODO(b/385156191) Consider merging desired present time.
     mFlags |= other.mFlags;
     while (mMergedTransactionIds.size() + other.mMergedTransactionIds.size() >
@@ -159,6 +208,7 @@ void TransactionState::merge(TransactionState&& other,
            mMergedTransactionIds.size() > 0) {
         mMergedTransactionIds.pop_back();
     }
+    mMergedTransactionIds.reserve(MAX_MERGE_HISTORY_LENGTH + 1);
     if (other.mMergedTransactionIds.size() == MAX_MERGE_HISTORY_LENGTH) {
         mMergedTransactionIds.insert(mMergedTransactionIds.begin(),
                                      other.mMergedTransactionIds.begin(),
@@ -169,18 +219,21 @@ void TransactionState::merge(TransactionState&& other,
                                      other.mMergedTransactionIds.end());
     }
 
-    for (auto& cacheId : other.mUncacheBuffers) {
-        mUncacheBuffers.emplace_back(std::move(cacheId));
-    }
+    mUncacheBuffers.reserve(mUncacheBuffers.size() + other.mUncacheBuffers.size());
+    mUncacheBuffers.insert(mUncacheBuffers.end(),
+                           std::make_move_iterator(other.mUncacheBuffers.begin()),
+                           std::make_move_iterator(other.mUncacheBuffers.end()));
 
     mergeFrameTimelineInfo(other.mFrameTimelineInfo);
 
     mInputWindowCommands.merge(other.mInputWindowCommands);
 
-    for (gui::EarlyWakeupInfo& op : other.mEarlyWakeupInfos) {
-        mEarlyWakeupInfos.emplace_back(std::move(op));
-    }
+    mEarlyWakeupInfos.reserve(mEarlyWakeupInfos.size() + other.mEarlyWakeupInfos.size());
+    mEarlyWakeupInfos.insert(mEarlyWakeupInfos.end(),
+                             std::make_move_iterator(other.mEarlyWakeupInfos.begin()),
+                             std::make_move_iterator(other.mEarlyWakeupInfos.end()));
 
+    mComposerStates.reserve(mComposerStates.size() + other.mComposerStates.size());
     for (auto& otherState : other.mComposerStates) {
         if (auto it = std::find_if(mComposerStates.begin(), mComposerStates.end(),
                                    [&otherState](const auto& composerState) {
@@ -197,6 +250,7 @@ void TransactionState::merge(TransactionState&& other,
         }
     }
 
+    mDisplayStates.reserve(mDisplayStates.size() + other.mDisplayStates.size());
     for (auto& state : other.mDisplayStates) {
         if (auto it = std::find_if(mDisplayStates.begin(), mDisplayStates.end(),
                                    [&state](const auto& displayState) {
@@ -211,8 +265,13 @@ void TransactionState::merge(TransactionState&& other,
 
     mMergedTransactionIds.insert(mMergedTransactionIds.begin(), other.mId);
 
+    mBarriers.reserve(mBarriers.size() + other.mBarriers.size());
     mBarriers.insert(mBarriers.end(), std::make_move_iterator(other.mBarriers.begin()),
                      std::make_move_iterator(other.mBarriers.end()));
+    mOoprTransactions.reserve(mOoprTransactions.size() + other.mOoprTransactions.size());
+    mOoprTransactions.insert(mOoprTransactions.end(),
+                             std::make_move_iterator(other.mOoprTransactions.begin()),
+                             std::make_move_iterator(other.mOoprTransactions.end()));
     if (mBarriers.size() > MAX_BARRIERS_LENGTH) {
         int numToRemove = mBarriers.size() - MAX_BARRIERS_LENGTH;
         std::string droppedBarriers =
@@ -221,10 +280,16 @@ void TransactionState::merge(TransactionState&& other,
                                    const gui::TransactionBarrier& barrier) -> std::string {
                                     s += barrier.toString() + ",";
                                     return s;
-                                });
+                                    });
         ALOGE("Dropping %d transaction barriers: %s", numToRemove, droppedBarriers.c_str());
         mBarriers.erase(mBarriers.begin(), mBarriers.begin() + numToRemove);
     }
+
+    mScreenCaptureRequests.reserve(mScreenCaptureRequests.size() +
+                                   other.mScreenCaptureRequests.size());
+    mScreenCaptureRequests.insert(mScreenCaptureRequests.end(),
+                                  std::make_move_iterator(other.mScreenCaptureRequests.begin()),
+                                  std::make_move_iterator(other.mScreenCaptureRequests.end()));
 
     other.clear();
 }
@@ -242,6 +307,28 @@ void TransactionState::mergeFrameTimelineInfo(const FrameTimelineInfo& other) {
     }
 }
 
+void TransactionState::sanitize(uint32_t permissions) {
+    for (auto& composerState : mComposerStates) {
+        composerState.state.sanitize(permissions);
+    }
+    for (DisplayState& display : mDisplayStates) {
+        display.sanitize(permissions);
+    }
+    for (auto& ooprTransaction : mOoprTransactions) {
+        ooprTransaction.sanitize(permissions);
+    }
+    if (!mInputWindowCommands.empty() &&
+        (permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER) == 0) {
+        ALOGE("Only privileged callers are allowed to send input commands.");
+        mInputWindowCommands.clear();
+    }
+    if (!mScreenCaptureRequests.empty() &&
+        (permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER) == 0) {
+        ALOGE("Only privileged callers are allowed to send screenshot requests.");
+        mScreenCaptureRequests.clear();
+    }
+}
+
 void TransactionState::clear() {
     mId = 0;
     mFlags = 0;
@@ -256,6 +343,9 @@ void TransactionState::clear() {
     mComposerStates.clear();
     mDisplayStates.clear();
     mBarriers.clear();
+    mOriginPidForFrameTimeline = gui::Pid::INVALID;
+    mScreenCaptureRequests.clear();
+    mOoprTransactions.clear();
 }
 
 layer_state_t* TransactionState::getLayerState(const sp<SurfaceControl>& sc) {

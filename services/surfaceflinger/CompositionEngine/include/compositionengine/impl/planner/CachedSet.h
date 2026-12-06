@@ -48,6 +48,7 @@ public:
             return mState->getOutputLayer()->getLayerFE().getCompositionState()->buffer;
         }
         int64_t getFramesSinceBufferUpdate() const { return mState->getFramesSinceBufferUpdate(); }
+        int32_t getSystemContentPriority() const { return mState->getSystemContentPriority(); }
         NonBufferHash getHash() const { return mHash; }
         std::chrono::steady_clock::time_point getLastUpdate() const { return mLastUpdate; }
 
@@ -86,8 +87,28 @@ public:
     size_t getDisplayCost() const;
 
     bool hasBufferUpdate() const;
+    bool hasOnlyLowPriorityBufferUpdate() const;
+    bool canDeferLowPriorityUpdate(size_t maxDeferralAttempts) const;
     bool hasRenderedBuffer() const { return mTexture != nullptr; }
     bool hasReadyBuffer() const;
+
+    // Whether this CachedSet contains outdated content due to a deferred low-priority layer update.
+    bool isStale() const { return mIsStale; }
+    void setStale(bool stale) { mIsStale = stale; }
+
+    void resetLowPriorityDeferralCount() { mLowPriorityDeferralCount = 0; }
+    size_t getLowPriorityDeferralCount() const { return mLowPriorityDeferralCount; }
+
+    void deferLowPriorityUpdate() {
+        ++mLowPriorityDeferralCount;
+        mIsStale = true;
+    }
+
+    void clearTexture() {
+        mTexture.reset();
+        mDrawFence = nullptr;
+        mOutputDataspace = ui::Dataspace::UNKNOWN;
+    }
 
     // Decomposes this CachedSet into a vector of its layers as individual CachedSets
     std::vector<CachedSet> decompose() const;
@@ -102,6 +123,9 @@ public:
         mBlurLayer = nullptr;
         mHolePunchLayer = nullptr;
         mSkipCount = 0;
+        // Reset stale and deferral state when combining sets to form a new cached candidate.
+        mIsStale = false;
+        mLowPriorityDeferralCount = 0;
 
         mLayers.insert(mLayers.end(), other.mLayers.cbegin(), other.mLayers.cend());
         Region boundingRegion;
@@ -124,6 +148,8 @@ public:
     // If it is, we may be able to draw it by placing it behind another
     // CachedSet and punching a hole.
     bool requiresHolePunch() const;
+
+    void resetHolePunchLayer();
 
     // True if any constituent layer is configured to blur any layers behind.
     bool hasBlurBehind() const;
@@ -171,10 +197,16 @@ private:
     std::shared_ptr<TexturePool::AutoTexture> mTexture;
     sp<Fence> mDrawFence;
     ProjectionSpace mOutputSpace;
-    ui::Dataspace mOutputDataspace;
+    ui::Dataspace mOutputDataspace = ui::Dataspace::UNKNOWN;
     ui::Transform::RotationFlags mOrientation = ui::Transform::ROT_0;
 
     bool mForceHolePunch = false;
+    // True if this cached set's rendered buffer is outdated due to a deferred
+    // low-priority layer update. Stale cached sets can still be used for composition
+    // while a new cache is built asynchronously.
+    bool mIsStale = false;
+    // The number of consecutive frames for which a low-priority buffer update has been deferred.
+    size_t mLowPriorityDeferralCount = 0;
 
     static const bool sDebugHighlighLayers;
 };

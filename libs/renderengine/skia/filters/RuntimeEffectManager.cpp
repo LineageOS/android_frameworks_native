@@ -143,6 +143,17 @@ void RuntimeEffectManager::createAndStoreKnownEffects() {
             .fakeOutputDataspace = ui::Dataspace::UNKNOWN,
             .type = shaders::LinearEffect::SkSLType::Shader,
     });
+
+    mKnownEffects[kBT2020_ITU_PQ__DISPLAY_P3__false__0x90a0000__Shader] =
+            getOrCreateLinearRuntimeEffect({
+                    .inputDataspace =
+                            ui::Dataspace::BT2020_ITU_PQ,         // BT2020 SMPTE 2084 Limited range
+                    .outputDataspace = ui::Dataspace::DISPLAY_P3, // DCI-P3 sRGB Full range
+                    .undoPremultipliedAlpha = false,
+                    .fakeOutputDataspace =
+                            static_cast<ui::Dataspace>(0x90a0000), // DCI-P3 gamma 2.2 Full range
+                    .type = shaders::LinearEffect::SkSLType::Shader,
+            });
 }
 
 void RuntimeEffectManager::dump(std::string& result) {

@@ -27,6 +27,7 @@ package {
 filegroup {
     name: "inputconstants_aidl",
     srcs: [
+        "android/os/FocusDirection.aidl",
         "android/os/IInputConstants.aidl",
         "android/os/InputConfig.aidl",
         "android/os/InputEventInjectionResult.aidl",
@@ -35,6 +36,11 @@ filegroup {
         "android/os/PointerCaptureMode.aidl",
         "android/os/PointerIconType.aidl",
     ],
+}
+
+aidl_library {
+    name: "libinput_aidl_constants",
+    hdrs: [":inputconstants_aidl"],
 }
 
 /////////////////////////////////////////////////
@@ -177,6 +183,7 @@ cc_library_static {
         "libbinder",
     ],
     whole_static_libs: [
+        "inputconstants-cpp",
         "libgui_window_info_static",
     ],
     aidl: {
@@ -239,7 +246,9 @@ cc_library {
         "InputConsumer.cpp",
         "InputConsumerNoResampling.cpp",
         "InputDevice.cpp",
+        "InputDeviceUsageSource.cpp",
         "InputEventLabels.cpp",
+        "InputJankTracker.cpp",
         "InputTransport.cpp",
         "InputVerifier.cpp",
         "KeyCharacterMap.cpp",
@@ -269,6 +278,7 @@ cc_library {
     export_header_lib_headers: [
         "jni_headers",
         "libeigen",
+        "tensorflow_headers",
     ],
 
     generated_headers: [
@@ -302,7 +312,6 @@ cc_library {
     },
 
     static_libs: [
-        "inputconstants-cpp",
         "libPlatformProperties",
         "libkernelconfigs",
         "libtflite_static",
@@ -317,6 +326,7 @@ cc_library {
     ],
 
     export_static_lib_headers: [
+        "libtflite_static",
         "libui-types",
     ],
 
@@ -375,6 +385,16 @@ cc_fuzz {
         "PropertyMap.cpp",
         "PropertyMap_fuzz.cpp",
     ],
+    fuzz_config: {
+        cc: ["android-framework-input@google.com"],
+        componentid: 136048,
+        hotlists: ["4593311"],
+        description: "The fuzzer targets PropertyMap in libinput",
+        vector: "local_no_privileges_required",
+        service_privilege: "privileged",
+        users: "multi_user",
+        fuzzed_code_usage: "shipped",
+    },
 }
 
 cc_atomslog_library_static {

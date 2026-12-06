@@ -22,9 +22,10 @@
 #include <utils/RefBase.h>
 #include <utils/StrongPointer.h>
 
-#include <functional>
+#include <flat_set>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include "InputTracingBackendInterface.h"
 #include "RawEvent.h"
@@ -37,45 +38,56 @@ namespace android {
 class InputReaderTracer {
 public:
     explicit InputReaderTracer(std::shared_ptr<input_trace::InputTracingBackendInterface> backend);
-    ~InputReaderTracer();
     InputReaderTracer(const InputReaderTracer&) = delete;
     InputReaderTracer& operator=(const InputReaderTracer&) = delete;
 
     void traceRawEvent(const RawEvent& event);
     void traceDeviceAddition(nsecs_t timestamp, const input_trace::TracedEvdevDevice& device);
     void traceDeviceRemoval(nsecs_t timestamp, RawDeviceId deviceId);
+    void traceDevicesSnapshot(
+            nsecs_t timestamp,
+            std::unique_ptr<const std::vector<input_trace::TracedEvdevDevice>> devices);
 
-protected:
-    using WindowListenerRegisterConsumer = std::function<std::vector<gui::WindowInfo>(
-            const sp<android::gui::WindowInfosListener>&)>;
-    using WindowListenerUnregisterConsumer =
-            std::function<void(const sp<android::gui::WindowInfosListener>&)>;
-    InputReaderTracer(std::shared_ptr<input_trace::InputTracingBackendInterface> backend,
-                      const WindowListenerRegisterConsumer& registerListener,
-                      const WindowListenerUnregisterConsumer& unregisterListener);
+    void onWindowInfosChanged(const gui::WindowInfosUpdate& update);
+
+    /** Informs the tracer of a change in IME connection state, to be recorded in trace metadata. */
+    void setImeConnectionActive(bool active);
+
+    using IncrementalStateClearedCallback =
+            input_trace::InputTracingBackendInterface::IncrementalStateClearedCallback;
+
+    /**
+     * Registers a callback to be called whenever incremental state is cleared.
+     *
+     * When this happens, any data that's needed to correctly interpret subsequent traced events
+     * (such as descriptions of evdev devices, which are important context for raw events) should be
+     * retraced.
+     *
+     * The callbacks are run on a Perfetto background thread while holding an internal lock in the
+     * backend. To avoid deadlocks:
+     * - The callback must not call registerIncrementalStateClearedCallback or
+     *   deregisterIncrementalStateClearedCallback.
+     * - The callback must not acquire any locks that are held by callers of
+     *   deregisterIncrementalStateClearedCallback.
+     *
+     * @param owner A pointer to the object owning the callback, used to identify it for
+     * deregistration.
+     */
+    void registerIncrementalStateClearedCallback(void* owner,
+                                                 IncrementalStateClearedCallback callback);
+
+    /** Deregisters a previously registered callback. */
+    void deregisterIncrementalStateClearedCallback(void* owner);
 
 private:
+    input_trace::TracedEventMetadata makeMetadata(nsecs_t timestamp);
+
     std::shared_ptr<input_trace::InputTracingBackendInterface> mBackend;
-
-    class WindowListener : public gui::WindowInfosListener {
-    public:
-        explicit WindowListener(InputReaderTracer& tracer) : mTracer(tracer) {};
-        void onWindowInfosChanged(const gui::WindowInfosUpdate&) override;
-
-        bool mTracerDestroyed = false;
-
-    private:
-        InputReaderTracer& mTracer;
-    };
-    sp<WindowListener> mWindowListener;
 
     std::mutex mLock;
     bool mSecureWindowVisible GUARDED_BY(mLock) = false;
-
-    const WindowListenerRegisterConsumer mRegisterListener;
-    const WindowListenerUnregisterConsumer mUnregisterListener;
-
-    void setSecureWindowVisible(bool visible);
+    bool mImeConnectionActive GUARDED_BY(mLock) = false;
+    std::flat_set<gui::Uid> mInputWindowUids GUARDED_BY(mLock);
 };
 
 } // namespace android

@@ -16,10 +16,17 @@
 
 #pragma once
 
+#include <android/gui/DisplayCaptureArgs.h>
 #include <android/gui/FrameTimelineInfo.h>
+#include <android/gui/IScreenCaptureListener.h>
+#include <android/gui/LayerCaptureArgs.h>
 #include <android/gui/TransactionBarrier.h>
 #include <binder/Parcelable.h>
 #include <gui/LayerState.h>
+#include <gui/OoprTransaction.h>
+#include <gui/PidUid.h>
+#include <unistd.h>
+#include <variant>
 
 namespace android {
 
@@ -36,17 +43,40 @@ struct TransactionListenerCallbacks {
     bool operator!=(const TransactionListenerCallbacks& rhs) const = default;
 };
 
+struct TransactionScreenCaptureRequest : public Parcelable {
+    TransactionScreenCaptureRequest() = default;
+    TransactionScreenCaptureRequest(
+            std::variant<gui::DisplayCaptureArgs, gui::LayerCaptureArgs> args,
+            sp<gui::IScreenCaptureListener> listener)
+          : args(std::move(args)), listener(std::move(listener)) {}
+
+    std::variant<gui::DisplayCaptureArgs, gui::LayerCaptureArgs> args;
+    sp<gui::IScreenCaptureListener> listener;
+
+    status_t writeToParcel(Parcel* parcel) const override;
+    status_t readFromParcel(const Parcel* parcel) override;
+
+    bool operator==(const TransactionScreenCaptureRequest& rhs) const {
+        return args == rhs.args && 
+            IInterface::asBinder(listener) == IInterface::asBinder(rhs.listener);
+    }
+};
+
 // Class to store all the transaction data and the parcelling logic
 class TransactionState {
 public:
-    explicit TransactionState() = default;
+    TransactionState() : mOriginPidForFrameTimeline(gui::Pid::INVALID) {}
+    explicit TransactionState(gui::Pid originPidForFrameTimeline)
+          : mOriginPidForFrameTimeline(originPidForFrameTimeline) {}
     TransactionState(TransactionState const& other) = default;
     TransactionState(TransactionState&& other) = default;
-    TransactionState(uint64_t id, uint32_t flags, int64_t desiredPresentTime, bool isAutoTimestamp)
+    TransactionState(uint64_t id, uint32_t flags, int64_t desiredPresentTime, bool isAutoTimestamp,
+                     gui::Pid originPidForFrameTimeline)
           : mId(id),
             mFlags(flags),
             mDesiredPresentTime(desiredPresentTime),
-            mIsAutoTimestamp(isAutoTimestamp) {}
+            mIsAutoTimestamp(isAutoTimestamp),
+            mOriginPidForFrameTimeline(originPidForFrameTimeline) {}
 
     TransactionState& operator=(TransactionState const& other) = default;
     TransactionState& operator=(TransactionState&& other) = default;
@@ -66,6 +96,7 @@ public:
     // copied from FrameTimelineInfo::merge()
     void mergeFrameTimelineInfo(const FrameTimelineInfo& other);
 
+    void sanitize(uint32_t permissions);
     void clear();
     bool operator==(const TransactionState& rhs) const = default;
     bool operator!=(const TransactionState& rhs) const = default;
@@ -99,6 +130,12 @@ public:
     std::vector<ComposerState> mComposerStates = {};
     std::vector<DisplayState> mDisplayStates = {};
     std::vector<gui::TransactionBarrier> mBarriers = {};
+    std::vector<gui::OoprTransaction> mOoprTransactions = {};
+    // This is a client-provided PID. It should only be used for FrameTimeline
+    // because it can be spoofed by the client.
+    gui::Pid mOriginPidForFrameTimeline = gui::Pid::INVALID;
+
+    std::vector<TransactionScreenCaptureRequest> mScreenCaptureRequests;
 
     // Keep track of the last MAX_BARRIERS_LENGTH transaction barriers.
     // Ordered most recently merged to least recently merged.

@@ -253,6 +253,58 @@ TEST_F(CursorInputMapperUnitTest, HoverAndLeftButtonPress) {
     mFakeListener.expectMotion(WithMotionAction(HOVER_MOVE));
 }
 
+TEST_F(CursorInputMapperUnitTest, ChangeAssociatedDisplayIdWhenButtonIsPressed) {
+    SCOPED_FLAG_OVERRIDE(fix_mouse_pointer_capture_consistency, true);
+    // Set up the mDevice to be associated with primaryViewport first
+    DisplayViewport primaryViewport = createPrimaryViewport(ui::Rotation::Rotation0);
+    mReaderConfiguration.setDisplayViewports({primaryViewport});
+    EXPECT_CALL((*mDevice), getAssociatedViewport).WillRepeatedly(Return(primaryViewport));
+
+    createMapper();
+    // Move the cursor a little to start tracking. Since the device is associated with a display,
+    // mouse/cursor events use the associated display ID (DISPLAY_ID).
+    process(EV_REL, REL_X, 10);
+    process(EV_REL, REL_Y, 20);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(AllOf(WithMotionAction(HOVER_MOVE), WithDisplayId(DISPLAY_ID)));
+
+    // Press the mouse button
+    setScanCodeState(KeyState::DOWN, {BTN_LEFT});
+    process(EV_KEY, BTN_LEFT, 1);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(AllOf(WithMotionAction(ACTION_DOWN), WithDisplayId(DISPLAY_ID)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_PRESS),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                                     WithDisplayId(DISPLAY_ID)));
+
+    // Now change the associated viewport to SECONDARY_DISPLAY_ID
+    DisplayViewport secondaryViewport = createSecondaryViewport();
+    mReaderConfiguration.setDisplayViewports({primaryViewport, secondaryViewport});
+    EXPECT_CALL((*mDevice), getAssociatedViewport).WillRepeatedly(Return(secondaryViewport));
+    reconfigureMapper(ARBITRARY_TIME, mReaderConfiguration,
+                      InputReaderConfiguration::Change::DISPLAY_INFO);
+
+    // Consume the queued events from mFakeListener
+    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_RELEASE), WithDisplayId(DISPLAY_ID)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_CANCEL), WithDisplayId(DISPLAY_ID)));
+
+    // Move the cursor on the new display. Since the button state was cleared during the
+    // reconfigure's reset, we expect a HOVER_MOVE event on the new display even though
+    // the physical button is still held down.
+    process(EV_REL, REL_X, 10);
+    process(EV_REL, REL_Y, 20);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(HOVER_MOVE), WithDisplayId(SECONDARY_DISPLAY_ID)));
+
+    // Release the button. Since the button state was cleared on reset, this has no effect.
+    setScanCodeState(KeyState::UP, {BTN_LEFT});
+    process(EV_KEY, BTN_LEFT, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.assertNoEvents();
+}
+
 TEST_F(CursorInputMapperUnitTest, MoveAndButtonChangeInSameFrame) {
     createMapper();
 
@@ -407,6 +459,93 @@ TEST_F(CursorInputMapperUnitTest, ProcessPointerCapture) {
                                      WithPositiveAxis(AMOTION_EVENT_AXIS_RELATIVE_Y)));
 }
 
+/**
+ * Test that pointer capture keeps the event stream consistent if a button is pressed when
+ * capture is requested.
+ */
+TEST_F(CursorInputMapperUnitTest, ProcessPointerCaptureWithButtonsPressed) {
+    SCOPED_FLAG_OVERRIDE(fix_mouse_pointer_capture_consistency, true);
+    createMapper();
+
+    // Press some mouse buttons.
+    setScanCodeState(KeyState::DOWN, {BTN_LEFT, BTN_RIGHT});
+    process(EV_KEY, BTN_LEFT, 1);
+    process(EV_KEY, BTN_RIGHT, 1);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(WithMotionAction(ACTION_DOWN));
+    mFakeListener.expectMotion(WithMotionAction(BUTTON_PRESS));
+    mFakeListener.expectMotion(WithMotionAction(BUTTON_PRESS));
+
+    // Enter pointer capture.
+    mReaderConfiguration.pointerCaptureRequest.window = sp<BBinder>::make();
+    mReaderConfiguration.pointerCaptureRequest.mode = PointerCaptureMode::RELATIVE;
+    mReaderConfiguration.pointerCaptureRequest.seq = 1;
+    reconfigureMapper(ARBITRARY_TIME, mReaderConfiguration,
+                      InputReaderConfiguration::Change::POINTER_CAPTURE);
+
+    // Check that BUTTON_RELEASE and UP events are emitted before the device resets.
+    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_RELEASE),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_SECONDARY),
+                                     WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY),
+                                     WithFlags(MotionFlag::CANCELED),
+                                     WithSource(AINPUT_SOURCE_MOUSE)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_RELEASE),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                                     WithButtonState(0), WithFlags(MotionFlag::CANCELED),
+                                     WithSource(AINPUT_SOURCE_MOUSE)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_CANCEL),
+                                     WithButtonState(0), WithSource(AINPUT_SOURCE_MOUSE)));
+    mFakeListener.expectDeviceReset(AllOf(WithDeviceId(DEVICE_ID), WithEventTime(ARBITRARY_TIME)));
+
+    // Move the mouse. Since the buttons were cleared on reset, we only expect an ACTION_MOVE
+    // event with no button state.
+    process(EV_REL, REL_X, 10);
+    process(EV_REL, REL_Y, 20);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(AllOf(WithMotionAction(ACTION_MOVE),
+                                     WithSource(AINPUT_SOURCE_MOUSE_RELATIVE), WithButtonState(0)));
+
+    // Release the buttons. Since the button state was cleared, these have no effect.
+    setScanCodeState(KeyState::UP, {BTN_RIGHT});
+    process(EV_KEY, BTN_RIGHT, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    setScanCodeState(KeyState::UP, {BTN_LEFT});
+    process(EV_KEY, BTN_LEFT, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.assertNoEvents();
+}
+
+TEST_F(CursorInputMapperUnitTest, ProcessPointerCaptureWithButtonKeyPressed) {
+    SCOPED_FLAG_OVERRIDE(fix_mouse_pointer_capture_consistency, true);
+    createMapper();
+
+    process(EV_KEY, BTN_SIDE, 1);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectKey(
+            AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_BACK)));
+    mFakeListener.expectMotion(WithMotionAction(BUTTON_PRESS));
+
+    // Enter pointer capture.
+    mReaderConfiguration.pointerCaptureRequest.window = sp<BBinder>::make();
+    mReaderConfiguration.pointerCaptureRequest.mode = PointerCaptureMode::RELATIVE;
+    mReaderConfiguration.pointerCaptureRequest.seq = 1;
+    reconfigureMapper(ARBITRARY_TIME, mReaderConfiguration,
+                      InputReaderConfiguration::Change::POINTER_CAPTURE);
+
+    // Check that the corresponding key event is also emitted before the device resets.
+    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_RELEASE),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_SIDE),
+                                     WithButtonState(0), WithFlags(MotionFlag::CANCELED),
+                                     WithSource(AINPUT_SOURCE_MOUSE)));
+    mFakeListener.expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_BACK),
+                                  WithFlags(AKEY_EVENT_FLAG_CANCELED)));
+    mFakeListener.expectDeviceReset(AllOf(WithDeviceId(DEVICE_ID), WithEventTime(ARBITRARY_TIME)));
+}
+
 TEST_F(CursorInputMapperUnitTest, PopulateDeviceInfoReturnsScaledRangeInNavigationMode) {
     mPropertyMap.addProperty("cursor.mode", "navigation");
     createMapper();
@@ -437,7 +576,7 @@ TEST_F(CursorInputMapperUnitTest, ProcessShouldSetAllFieldsAndIncludeGlobalMetaS
     process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
     auto commonMatcher =
             AllOf(WithDeviceId(DEVICE_ID), WithSource(AINPUT_SOURCE_TRACKBALL),
-                  WithFlags(ftl::Flags<MotionFlag>()), WithPolicyFlags(0),
+                  WithFlags(ftl::Flags<MotionFlag>()), WithPolicyFlags(ftl::Flags<PolicyFlag>{}),
                   WithMetaState(AMETA_SHIFT_LEFT_ON | AMETA_SHIFT_ON), WithPointerCount(1),
                   WithPointerId(0, 0), WithToolType(ToolType::MOUSE), WithCoords(0.0f, 0.0f),
                   WithPrecision(TRACKBALL_MOVEMENT_THRESHOLD, TRACKBALL_MOVEMENT_THRESHOLD),
@@ -761,8 +900,8 @@ TEST_P(CursorInputMapperButtonKeyTest, ProcessShouldHandleButtonKeyWithZeroCoord
 
 INSTANTIATE_TEST_SUITE_P(
         SideExtraBackAndForward, CursorInputMapperButtonKeyTest,
-        testing::Values(std::make_tuple(BTN_SIDE, AMOTION_EVENT_BUTTON_BACK, AKEYCODE_BACK),
-                        std::make_tuple(BTN_EXTRA, AMOTION_EVENT_BUTTON_FORWARD, AKEYCODE_FORWARD),
+        testing::Values(std::make_tuple(BTN_SIDE, AMOTION_EVENT_BUTTON_SIDE, AKEYCODE_BACK),
+                        std::make_tuple(BTN_EXTRA, AMOTION_EVENT_BUTTON_EXTRA, AKEYCODE_FORWARD),
                         std::make_tuple(BTN_BACK, AMOTION_EVENT_BUTTON_BACK, AKEYCODE_BACK),
                         std::make_tuple(BTN_FORWARD, AMOTION_EVENT_BUTTON_FORWARD,
                                         AKEYCODE_FORWARD)));

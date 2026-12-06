@@ -2,11 +2,23 @@ package {
     default_applicable_licenses: ["frameworks_native_license"],
 }
 
+genrule {
+    name: "evemu-record_evdev_constants",
+    tool_files: ["generate_evdev_constants_rs.py"],
+    cmd: "$(location) $(in) >$(out)",
+    srcs: [":kernel_input_headers"],
+    out: ["evdev_constants.rs"],
+}
+
 rust_binary {
     name: "evemu-record",
-    srcs: ["main.rs"],
+    srcs: [
+        "main.rs",
+        ":evemu-record_evdev_constants",
+    ],
     rustlibs: [
         "libclap",
+        "liblazy_static",
         "liblibc",
         "libnix",
     ],

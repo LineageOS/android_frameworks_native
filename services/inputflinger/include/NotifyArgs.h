@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 
+#include <android/gui/WindowInfosUpdate.h>
+#include <input/DisplayTopologyGraph.h>
 #include <input/Input.h>
 #include <input/InputDevice.h>
 #include <input/TouchVideoFrame.h>
@@ -40,6 +42,21 @@ struct NotifyInputDevicesChangedArgs {
     NotifyInputDevicesChangedArgs& operator=(const NotifyInputDevicesChangedArgs&) = default;
 };
 
+/* Describes a window infos change. */
+struct NotifyWindowInfosArgs {
+    int32_t id;
+    gui::WindowInfosUpdate update;
+
+    inline NotifyWindowInfosArgs() {}
+
+    NotifyWindowInfosArgs(int32_t id, gui::WindowInfosUpdate update);
+
+    bool operator==(const NotifyWindowInfosArgs& rhs) const = default;
+
+    NotifyWindowInfosArgs(const NotifyWindowInfosArgs& other) = default;
+    NotifyWindowInfosArgs& operator=(const NotifyWindowInfosArgs&) = default;
+};
+
 /* Describes a key event. */
 struct NotifyKeyArgs {
     int32_t id;
@@ -48,7 +65,7 @@ struct NotifyKeyArgs {
     DeviceId deviceId;
     uint32_t source;
     ui::LogicalDisplayId displayId{ui::LogicalDisplayId::INVALID};
-    uint32_t policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags;
     int32_t action;
     int32_t flags;
     int32_t keyCode;
@@ -60,9 +77,9 @@ struct NotifyKeyArgs {
     inline NotifyKeyArgs() {}
 
     NotifyKeyArgs(int32_t id, nsecs_t eventTime, nsecs_t readTime, DeviceId deviceId,
-                  uint32_t source, ui::LogicalDisplayId displayId, uint32_t policyFlags,
-                  int32_t action, int32_t flags, int32_t keyCode, int32_t scanCode,
-                  int32_t metaState, nsecs_t downTime);
+                  uint32_t source, ui::LogicalDisplayId displayId,
+                  ftl::Flags<PolicyFlag> policyFlags, int32_t action, int32_t flags,
+                  int32_t keyCode, int32_t scanCode, int32_t metaState, nsecs_t downTime);
 
     bool operator==(const NotifyKeyArgs& rhs) const = default;
 
@@ -78,10 +95,10 @@ struct NotifyMotionArgs {
     DeviceId deviceId;
     uint32_t source;
     ui::LogicalDisplayId displayId{ui::LogicalDisplayId::INVALID};
-    uint32_t policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags;
     int32_t action;
     int32_t actionButton;
-    int32_t flags;
+    ftl::Flags<MotionFlag> flags;
     int32_t metaState;
     int32_t buttonState;
     /**
@@ -108,12 +125,13 @@ struct NotifyMotionArgs {
     inline NotifyMotionArgs() {}
 
     NotifyMotionArgs(int32_t id, nsecs_t eventTime, nsecs_t readTime, DeviceId deviceId,
-                     uint32_t source, ui::LogicalDisplayId displayId, uint32_t policyFlags,
-                     int32_t action, int32_t actionButton, int32_t flags, int32_t metaState,
-                     int32_t buttonState, MotionClassification classification,
-                     uint32_t pointerCount, const PointerProperties* pointerProperties,
-                     const PointerCoords* pointerCoords, float xPrecision, float yPrecision,
-                     float xCursorPosition, float yCursorPosition, nsecs_t downTime,
+                     uint32_t source, ui::LogicalDisplayId displayId,
+                     ftl::Flags<PolicyFlag> policyFlags, int32_t action, int32_t actionButton,
+                     ftl::Flags<MotionFlag> flags, int32_t metaState, int32_t buttonState,
+                     MotionClassification classification, uint32_t pointerCount,
+                     const PointerProperties* pointerProperties, const PointerCoords* pointerCoords,
+                     float xPrecision, float yPrecision, float xCursorPosition,
+                     float yCursorPosition, nsecs_t downTime,
                      const std::vector<TouchVideoFrame>& videoFrames);
 
     NotifyMotionArgs(const NotifyMotionArgs& other) = default;
@@ -154,14 +172,14 @@ struct NotifySwitchArgs {
     int32_t id;
     nsecs_t eventTime;
 
-    uint32_t policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags;
     uint32_t switchValues;
     uint32_t switchMask;
 
     inline NotifySwitchArgs() {}
 
-    NotifySwitchArgs(int32_t id, nsecs_t eventTime, uint32_t policyFlags, uint32_t switchValues,
-                     uint32_t switchMask);
+    NotifySwitchArgs(int32_t id, nsecs_t eventTime, ftl::Flags<PolicyFlag> policyFlags,
+                     uint32_t switchValues, uint32_t switchMask);
 
     NotifySwitchArgs(const NotifySwitchArgs& other) = default;
     NotifySwitchArgs& operator=(const NotifySwitchArgs&) = default;
@@ -218,10 +236,30 @@ struct NotifyVibratorStateArgs {
     NotifyVibratorStateArgs& operator=(const NotifyVibratorStateArgs&) = default;
 };
 
-using NotifyArgs =
-        std::variant<NotifyInputDevicesChangedArgs, NotifyKeyArgs, NotifyMotionArgs,
-                     NotifySensorArgs, NotifySwitchArgs, NotifyDeviceResetArgs,
-                     NotifyPointerCaptureChangedArgs, NotifyVibratorStateArgs>;
+/*
+ * Describes a display topology change. The order of this event relative to a potentially
+ * corresponding NotifyWindowInfosArgs is not guaranteed.
+ */
+struct NotifyDisplayTopologyArgs {
+    int32_t id;
+    nsecs_t eventTime;
+
+    DisplayTopologyGraph topologyGraph;
+
+    inline NotifyDisplayTopologyArgs() {}
+
+    NotifyDisplayTopologyArgs(int32_t id, nsecs_t eventTime, DisplayTopologyGraph topologyGraph);
+
+    bool operator==(const NotifyDisplayTopologyArgs& rhs) const = default;
+
+    NotifyDisplayTopologyArgs(const NotifyDisplayTopologyArgs& other) = default;
+    NotifyDisplayTopologyArgs& operator=(const NotifyDisplayTopologyArgs&) = default;
+};
+
+using NotifyArgs = std::variant<NotifyInputDevicesChangedArgs, NotifyWindowInfosArgs, NotifyKeyArgs,
+                                NotifyMotionArgs, NotifySensorArgs, NotifySwitchArgs,
+                                NotifyDeviceResetArgs, NotifyPointerCaptureChangedArgs,
+                                NotifyVibratorStateArgs, NotifyDisplayTopologyArgs>;
 
 const std::string toString(const NotifyArgs& args);
 
