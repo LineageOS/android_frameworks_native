@@ -121,6 +121,8 @@ private:
     uint32_t mPrevMscTime;
 
     bool mDeviceEnabled;
+    // The device reports nothing but sensor events.
+    bool mSensorOnly = false;
     // Does device support MSC_TIMESTAMP
     bool mHasHardwareTimestamp;
 

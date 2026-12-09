@@ -152,6 +152,19 @@ std::list<NotifyArgs> SensorInputMapper::reconfigure(nsecs_t when,
                 }
             }
         }
+
+        // A device whose events are only sensor data, such as the motion sensors of a
+        // game controller, is read only while one of its sensors is enabled. Otherwise
+        // its events keep the system from suspending. Battery and light classes come
+        // from sysfs, not from events.
+        ftl::Flags<InputDeviceClass> sensorClasses{InputDeviceClass::SENSOR,
+                                                   InputDeviceClass::BATTERY,
+                                                   InputDeviceClass::LIGHT,
+                                                   InputDeviceClass::EXTERNAL};
+        mSensorOnly = !getDeviceContext().getDeviceClasses().any(~sensorClasses);
+        if (mSensorOnly) {
+            mDeviceEnabled = false;
+        }
     }
     return out;
 }
@@ -189,6 +202,11 @@ std::list<NotifyArgs> SensorInputMapper::reset(nsecs_t when) {
     }
     mHardwareTimestamp = 0;
     mPrevMscTime = 0;
+    // Enabling the input device also enables this subdevice; keep it closed until a
+    // sensor is enabled.
+    if (mSensorOnly && !mDeviceEnabled && getDeviceContext().isDeviceEnabled()) {
+        getDeviceContext().disableDevice();
+    }
     return InputMapper::reset(when);
 }
 
@@ -359,11 +377,13 @@ void SensorInputMapper::disableSensor(InputDeviceSensorType sensorType) {
         return;
     }
 
-    // Disable device
+    // Disable device. Its other input classes still need it open.
     if (!mDeviceEnabled) {
         mHardwareTimestamp = 0;
         mPrevMscTime = 0;
-        getDeviceContext().disableDevice();
+        if (mSensorOnly) {
+            getDeviceContext().disableDevice();
+        }
     }
 }
 

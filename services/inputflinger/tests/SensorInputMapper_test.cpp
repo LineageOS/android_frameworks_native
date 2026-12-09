@@ -37,6 +37,7 @@
 
 namespace android {
 
+using namespace ftl::flag_operators;
 using testing::AllOf;
 using testing::ElementsAre;
 using testing::Return;
@@ -166,6 +167,54 @@ TEST_F(SensorInputMapperTest, ProcessGyroscopeSensor) {
                                           WithSensorTimestamp(ARBITRARY_TIME),
                                           WithSensorValues(values)));
     mMapper->flushSensor(InputDeviceSensorType::GYROSCOPE);
+}
+
+TEST_F(SensorInputMapperTest, SensorOnlyDeviceClosedUntilSensorEnabled) {
+    setupSensor(ABS_X, InputDeviceSensorType::ACCELEROMETER, /*sensorDataIndex=*/0);
+    setupSensor(ABS_Y, InputDeviceSensorType::ACCELEROMETER, /*sensorDataIndex=*/1);
+    setupSensor(ABS_Z, InputDeviceSensorType::ACCELEROMETER, /*sensorDataIndex=*/2);
+    setupAxis(ABS_X, /*valid=*/true, ACCEL_RAW_MIN, ACCEL_RAW_MAX, ACCEL_RAW_RESOLUTION,
+              ACCEL_RAW_FLAT, ACCEL_RAW_FUZZ);
+    setupAxis(ABS_Y, /*valid=*/true, ACCEL_RAW_MIN, ACCEL_RAW_MAX, ACCEL_RAW_RESOLUTION,
+              ACCEL_RAW_FLAT, ACCEL_RAW_FUZZ);
+    setupAxis(ABS_Z, /*valid=*/true, ACCEL_RAW_MIN, ACCEL_RAW_MAX, ACCEL_RAW_RESOLUTION,
+              ACCEL_RAW_FLAT, ACCEL_RAW_FUZZ);
+    mMapper = createInputMapper<SensorInputMapper>(*mDeviceContext,
+                                                   mFakePolicy->getReaderConfiguration());
+
+    // Enabling the input device opened the event node; reset closes it again.
+    EXPECT_CALL(mMockEventHub, isDeviceEnabled(EVENTHUB_ID)).WillRepeatedly(Return(true));
+    EXPECT_CALL(mMockEventHub, disableDevice(EVENTHUB_ID));
+    std::list<NotifyArgs> unused = mMapper->reset(ARBITRARY_TIME);
+
+    EXPECT_CALL(mMockEventHub, enableDevice(EVENTHUB_ID));
+    ASSERT_TRUE(mMapper->enableSensor(InputDeviceSensorType::ACCELEROMETER,
+                                      std::chrono::microseconds(10000),
+                                      std::chrono::microseconds(0)));
+
+    EXPECT_CALL(mMockEventHub, disableDevice(EVENTHUB_ID));
+    mMapper->disableSensor(InputDeviceSensorType::ACCELEROMETER);
+}
+
+TEST_F(SensorInputMapperTest, DeviceWithOtherClassesStaysOpen) {
+    EXPECT_CALL(mMockEventHub, getDeviceClasses(EVENTHUB_ID))
+            .WillRepeatedly(Return(InputDeviceClass::SENSOR | InputDeviceClass::KEYBOARD));
+    setupSensor(ABS_X, InputDeviceSensorType::ACCELEROMETER, /*sensorDataIndex=*/0);
+    setupAxis(ABS_X, /*valid=*/true, ACCEL_RAW_MIN, ACCEL_RAW_MAX, ACCEL_RAW_RESOLUTION,
+              ACCEL_RAW_FLAT, ACCEL_RAW_FUZZ);
+    mMapper = createInputMapper<SensorInputMapper>(*mDeviceContext,
+                                                   mFakePolicy->getReaderConfiguration());
+
+    EXPECT_CALL(mMockEventHub, isDeviceEnabled(EVENTHUB_ID)).WillRepeatedly(Return(true));
+    EXPECT_CALL(mMockEventHub, disableDevice(EVENTHUB_ID)).Times(0);
+    std::list<NotifyArgs> unused = mMapper->reset(ARBITRARY_TIME);
+
+    // Disabling the last sensor must not close the device's other input.
+    EXPECT_CALL(mMockEventHub, enableDevice(EVENTHUB_ID));
+    ASSERT_TRUE(mMapper->enableSensor(InputDeviceSensorType::ACCELEROMETER,
+                                      std::chrono::microseconds(10000),
+                                      std::chrono::microseconds(0)));
+    mMapper->disableSensor(InputDeviceSensorType::ACCELEROMETER);
 }
 
 } // namespace android
