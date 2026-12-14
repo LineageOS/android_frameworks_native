@@ -1359,6 +1359,14 @@ void SurfaceFlinger::setDesiredMode(display::DisplayModeRequest&& desiredMode) {
 
     SFTRACE_NAME(ftl::Concat(__func__, ' ', displayId.value).c_str());
 
+    if (const auto display = getDisplayDeviceLocked(displayId);
+        !display ||
+        display->holdRefreshRateSelector() != mDisplayModeController.selectorPtrFor(displayId)) {
+        ALOGW("%s: Ignoring stale mode request for display %s during hotplug reconnect",
+              __func__, to_string(displayId).c_str());
+        return;
+    }
+
     const bool emitEvent = desiredMode.emitEvent;
 
     using DesiredModeAction = display::DisplayModeController::DesiredModeAction;
