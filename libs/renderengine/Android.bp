@@ -31,7 +31,10 @@ cc_defaults {
     cflags: [
         "-DGL_GLEXT_PROTOTYPES",
         "-DEGL_EGLEXT_PROTOTYPES",
-    ],
+    ] + select(soong_config_variable("surfaceflinger", "mtk_dim_layer"), {
+        any @ layer_name: ["-DMTK_DIM_LAYER_NAME=\"" + layer_name + "\""],
+        default: [],
+    }),
     shared_libs: [
         "libbase",
         "libcrypto",
@@ -115,6 +118,7 @@ filegroup {
         "skia/filters/MouriMap.cpp",
         "skia/filters/RuntimeEffectManager.cpp",
         "skia/filters/StretchShaderFactory.cpp",
+        "skia/filters/UdfpsDimDither.cpp",
     ],
 }
 

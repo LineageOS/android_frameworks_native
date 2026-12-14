@@ -96,6 +96,7 @@
 #include "skia/debug/SkiaCapture.h"
 #include "skia/debug/SkiaMemoryReporter.h"
 #include "skia/filters/StretchShaderFactory.h"
+#include "skia/filters/UdfpsDimDither.h"
 #include "system/graphics-base-v1.0.h"
 
 namespace {
@@ -1027,6 +1028,7 @@ void SkiaRenderEngine::drawLayersInternal(
     if (kPrintLayerSettings) {
         logSettings(display);
     }
+    UdfpsDimDither udfpsDimDither(layers);
     for (const auto& layer : layers) {
         SFTRACE_FORMAT("DrawLayer: %s", layer.name.c_str());
 
@@ -1518,6 +1520,11 @@ void SkiaRenderEngine::drawLayersInternal(
                 }
                 paint.setColorFilter(
                         SkColorFilters::Matrix(colorMatrix, kDisplayColorTransformClamp));
+            }
+
+            if (udfpsDimDither.consumeLayer(layer, shader, paint, canvas, activeSurface, bounds,
+                                            isProtected())) {
+                continue;
             }
         } else {
             SFTRACE_NAME("DrawColor");
