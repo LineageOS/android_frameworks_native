@@ -371,6 +371,16 @@ private:
     virtual void fadePointer() {}
 };
 
+// A sensor mapper with no sensor enabled.
+class IdleSensorInputMapper : public FakeInputMapper {
+public:
+    IdleSensorInputMapper(InputDeviceContext& deviceContext,
+                          const InputReaderConfiguration& readerConfig)
+          : FakeInputMapper(deviceContext, readerConfig, AINPUT_SOURCE_SENSOR) {}
+
+    bool needsEvents() const override { return false; }
+};
+
 // --- InputReaderPolicyTest ---
 class InputReaderPolicyTest : public testing::Test {
 protected:
@@ -1100,6 +1110,28 @@ TEST_F(InputReaderTest, WhenEnabledChanges_AllSubdevicesAreUpdated) {
     ASSERT_TRUE(device->isEnabled());
     ASSERT_TRUE(mFakeEventHub->isDeviceEnabled(eventHubIds[0]));
     ASSERT_TRUE(mFakeEventHub->isDeviceEnabled(eventHubIds[1]));
+}
+
+TEST_F(InputReaderTest, DisplayChangeDoesNotReopenIdleSensorSubdevice) {
+    constexpr int32_t deviceId = END_RESERVED_ID + 1000;
+    constexpr int32_t touchpadId = END_RESERVED_ID;
+    constexpr int32_t sensorId = END_RESERVED_ID + 1;
+    std::shared_ptr<InputDevice> device = mReader->newDevice(deviceId, "controller");
+    device->addMapper<FakeInputMapper>(touchpadId, mFakePolicy->getReaderConfiguration(),
+                                       AINPUT_SOURCE_MOUSE | AINPUT_SOURCE_TOUCHPAD);
+    device->addMapper<IdleSensorInputMapper>(sensorId, mFakePolicy->getReaderConfiguration());
+    mReader->pushNextDevice(device);
+    mReader->pushNextDevice(device);
+    ASSERT_NO_FATAL_FAILURE(addDevice(touchpadId, "touchpad",
+                                      InputDeviceClass::TOUCHPAD | InputDeviceClass::CURSOR));
+    ASSERT_NO_FATAL_FAILURE(addDevice(sensorId, "sensors", InputDeviceClass::SENSOR));
+    ASSERT_FALSE(mFakeEventHub->isDeviceEnabled(sensorId));
+
+    mReader->requestRefreshConfiguration(InputReaderConfiguration::Change::DISPLAY_INFO);
+    mReader->loopOnce();
+
+    ASSERT_FALSE(mFakeEventHub->isDeviceEnabled(sensorId));
+    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasNotCalled());
 }
 
 TEST_F(InputReaderTest, GetKeyCodeState_ForwardsRequestsToSubdeviceMappers) {

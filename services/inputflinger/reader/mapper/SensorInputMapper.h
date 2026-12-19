@@ -45,6 +45,7 @@ public:
                       std::chrono::microseconds maxBatchReportLatency) override;
     void disableSensor(InputDeviceSensorType sensorType) override;
     void flushSensor(InputDeviceSensorType sensorType) override;
+    bool needsEvents() const override;
 
 private:
     struct Axis {
