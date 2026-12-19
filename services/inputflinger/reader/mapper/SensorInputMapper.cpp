@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <algorithm>
 #include <locale>
 
 #include <ftl/enum.h>
@@ -307,6 +308,12 @@ bool SensorInputMapper::setSensorEnabled(InputDeviceSensorType sensorType, bool 
         }
     }
     return true;
+}
+
+bool SensorInputMapper::needsEvents() const {
+    // The device is only read while one of its sensors is enabled.
+    return std::any_of(mSensors.begin(), mSensors.end(),
+                       [](const auto& entry) { return entry.second.enabled; });
 }
 
 void SensorInputMapper::flushSensor(InputDeviceSensorType sensorType) {

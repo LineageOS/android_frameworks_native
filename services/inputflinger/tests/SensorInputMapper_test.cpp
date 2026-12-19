@@ -168,4 +168,44 @@ TEST_F(SensorInputMapperTest, ProcessGyroscopeSensor) {
     mMapper->flushSensor(InputDeviceSensorType::GYROSCOPE);
 }
 
+TEST_F(SensorInputMapperTest, NeedsEventsWhileAnySensorIsEnabled) {
+    setupSensor(ABS_X, InputDeviceSensorType::ACCELEROMETER, /*sensorDataIndex=*/0);
+    setupSensor(ABS_RX, InputDeviceSensorType::GYROSCOPE, /*sensorDataIndex=*/0);
+    setupAxis(ABS_X, /*valid=*/true, ACCEL_RAW_MIN, ACCEL_RAW_MAX, ACCEL_RAW_RESOLUTION,
+              ACCEL_RAW_FLAT, ACCEL_RAW_FUZZ);
+    setupAxis(ABS_RX, /*valid=*/true, GYRO_RAW_MIN, GYRO_RAW_MAX, GYRO_RAW_RESOLUTION,
+              GYRO_RAW_FLAT, GYRO_RAW_FUZZ);
+    mMapper = createInputMapper<SensorInputMapper>(*mDeviceContext,
+                                                   mFakePolicy->getReaderConfiguration());
+    ASSERT_FALSE(mMapper->needsEvents());
+
+    ASSERT_TRUE(mMapper->enableSensor(InputDeviceSensorType::ACCELEROMETER,
+                                      std::chrono::microseconds(10000),
+                                      std::chrono::microseconds(0)));
+    ASSERT_TRUE(mMapper->enableSensor(InputDeviceSensorType::GYROSCOPE,
+                                      std::chrono::microseconds(10000),
+                                      std::chrono::microseconds(0)));
+    mMapper->disableSensor(InputDeviceSensorType::ACCELEROMETER);
+    ASSERT_TRUE(mMapper->needsEvents());
+    mMapper->disableSensor(InputDeviceSensorType::GYROSCOPE);
+    ASSERT_FALSE(mMapper->needsEvents());
+}
+
+TEST_F(SensorInputMapperTest, EnabledSensorSurvivesFullReconfiguration) {
+    setupSensor(ABS_X, InputDeviceSensorType::ACCELEROMETER, /*sensorDataIndex=*/0);
+    setupAxis(ABS_X, /*valid=*/true, ACCEL_RAW_MIN, ACCEL_RAW_MAX, ACCEL_RAW_RESOLUTION,
+              ACCEL_RAW_FLAT, ACCEL_RAW_FUZZ);
+    mMapper = createInputMapper<SensorInputMapper>(*mDeviceContext,
+                                                   mFakePolicy->getReaderConfiguration());
+    ASSERT_TRUE(mMapper->enableSensor(InputDeviceSensorType::ACCELEROMETER,
+                                      std::chrono::microseconds(10000),
+                                      std::chrono::microseconds(0)));
+
+    // Adding another sub device to the input device reconfigures all of its mappers from scratch.
+    std::list<NotifyArgs> unused =
+            mMapper->reconfigure(ARBITRARY_TIME, mFakePolicy->getReaderConfiguration(),
+                                 /*changes=*/{});
+    ASSERT_TRUE(mMapper->needsEvents());
+}
+
 } // namespace android

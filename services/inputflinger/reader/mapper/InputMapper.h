@@ -104,6 +104,9 @@ public:
                               std::chrono::microseconds maxBatchReportLatency);
     virtual void disableSensor(InputDeviceSensorType sensorType);
     virtual void flushSensor(InputDeviceSensorType sensorType);
+    // Whether this mapper currently needs the events of its EventHub device. A closed sub device
+    // is not opened again while none of its mappers needs its events.
+    virtual bool needsEvents() const { return true; }
 
     virtual std::optional<int32_t> getBatteryCapacity() { return std::nullopt; }
     virtual std::optional<int32_t> getBatteryStatus() { return std::nullopt; }

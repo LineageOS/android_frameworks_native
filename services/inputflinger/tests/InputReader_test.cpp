@@ -16,6 +16,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <thread>
 
 #include <CursorInputMapper.h>
@@ -369,6 +370,34 @@ private:
     }
 
     virtual void fadePointer() {}
+};
+
+// --- FakeSensorInputMapper ---
+
+// Like SensorInputMapper: opens its device for the first enabled sensor, closes it after the last.
+class FakeSensorInputMapper : public FakeInputMapper {
+    std::set<InputDeviceSensorType> mEnabledSensors;
+
+public:
+    FakeSensorInputMapper(InputDeviceContext& deviceContext,
+                          const InputReaderConfiguration& readerConfig)
+          : FakeInputMapper(deviceContext, readerConfig, AINPUT_SOURCE_SENSOR) {}
+
+    bool enableSensor(InputDeviceSensorType sensorType, std::chrono::microseconds,
+                      std::chrono::microseconds) override {
+        mEnabledSensors.insert(sensorType);
+        getDeviceContext().enableDevice();
+        return true;
+    }
+
+    void disableSensor(InputDeviceSensorType sensorType) override {
+        mEnabledSensors.erase(sensorType);
+        if (mEnabledSensors.empty()) {
+            getDeviceContext().disableDevice();
+        }
+    }
+
+    bool needsEvents() const override { return !mEnabledSensors.empty(); }
 };
 
 // --- InputReaderPolicyTest ---
@@ -1100,6 +1129,130 @@ TEST_F(InputReaderTest, WhenEnabledChanges_AllSubdevicesAreUpdated) {
     ASSERT_TRUE(device->isEnabled());
     ASSERT_TRUE(mFakeEventHub->isDeviceEnabled(eventHubIds[0]));
     ASSERT_TRUE(mFakeEventHub->isDeviceEnabled(eventHubIds[1]));
+}
+
+class InputReaderSensorSubdeviceTest : public InputReaderTest {
+protected:
+    static constexpr int32_t DEVICE_ID = END_RESERVED_ID + 1000;
+    static constexpr int32_t TOUCHPAD_EVENTHUB_ID = END_RESERVED_ID;
+    static constexpr int32_t SENSOR_EVENTHUB_ID = END_RESERVED_ID + 1;
+    std::shared_ptr<InputDevice> mDevice;
+
+    // A game controller: a touchpad node and a motion sensor node merged into one device.
+    void addController() {
+        mDevice = mReader->newDevice(DEVICE_ID, "controller");
+        mDevice->addMapper<FakeInputMapper>(TOUCHPAD_EVENTHUB_ID,
+                                            mFakePolicy->getReaderConfiguration(),
+                                            AINPUT_SOURCE_MOUSE | AINPUT_SOURCE_TOUCHPAD);
+        mDevice->addMapper<FakeSensorInputMapper>(SENSOR_EVENTHUB_ID,
+                                                  mFakePolicy->getReaderConfiguration());
+        mReader->pushNextDevice(mDevice);
+        mReader->pushNextDevice(mDevice);
+        ASSERT_NO_FATAL_FAILURE(addDevice(TOUCHPAD_EVENTHUB_ID, "touchpad",
+                                          InputDeviceClass::TOUCHPAD | InputDeviceClass::CURSOR));
+        ASSERT_NO_FATAL_FAILURE(addDevice(SENSOR_EVENTHUB_ID, "sensors", InputDeviceClass::SENSOR));
+    }
+
+    bool sensorNodeOpen() { return mFakeEventHub->isDeviceEnabled(SENSOR_EVENTHUB_ID); }
+
+    void enableSensor(InputDeviceSensorType type) {
+        ASSERT_TRUE(mReader->enableSensor(DEVICE_ID, type, std::chrono::microseconds(10000),
+                                          std::chrono::microseconds(0)));
+    }
+};
+
+TEST_F(InputReaderSensorSubdeviceTest, SensorNodeClosedUntilSensorEnabled) {
+    ASSERT_NO_FATAL_FAILURE(addController());
+    ASSERT_FALSE(sensorNodeOpen());
+    ASSERT_TRUE(mFakeEventHub->isDeviceEnabled(TOUCHPAD_EVENTHUB_ID));
+    ASSERT_TRUE(mDevice->isEnabled());
+
+    enableSensor(InputDeviceSensorType::ACCELEROMETER);
+    ASSERT_TRUE(sensorNodeOpen());
+    mReader->disableSensor(DEVICE_ID, InputDeviceSensorType::ACCELEROMETER);
+    ASSERT_FALSE(sensorNodeOpen());
+}
+
+TEST_F(InputReaderSensorSubdeviceTest, SensorNodeStaysOpenWhileAnySensorIsEnabled) {
+    ASSERT_NO_FATAL_FAILURE(addController());
+    enableSensor(InputDeviceSensorType::ACCELEROMETER);
+    enableSensor(InputDeviceSensorType::GYROSCOPE);
+
+    mReader->disableSensor(DEVICE_ID, InputDeviceSensorType::ACCELEROMETER);
+    ASSERT_TRUE(sensorNodeOpen());
+    mReader->disableSensor(DEVICE_ID, InputDeviceSensorType::GYROSCOPE);
+    ASSERT_FALSE(sensorNodeOpen());
+}
+
+TEST_F(InputReaderSensorSubdeviceTest, DisplayChangeDoesNotReopenSensorNodeOrResetDevice) {
+    ASSERT_NO_FATAL_FAILURE(addController());
+
+    mReader->requestRefreshConfiguration(InputReaderConfiguration::Change::DISPLAY_INFO);
+    mReader->loopOnce();
+
+    ASSERT_FALSE(sensorNodeOpen());
+    ASSERT_TRUE(mFakeEventHub->isDeviceEnabled(TOUCHPAD_EVENTHUB_ID));
+    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasNotCalled());
+}
+
+TEST_F(InputReaderSensorSubdeviceTest, EnabledSensorSurvivesReconfiguration) {
+    ASSERT_NO_FATAL_FAILURE(addController());
+    enableSensor(InputDeviceSensorType::GYROSCOPE);
+
+    mReader->requestRefreshConfiguration(InputReaderConfiguration::Change::DISPLAY_INFO);
+    mReader->loopOnce();
+    ASSERT_TRUE(sensorNodeOpen());
+
+    // Another node of the same controller appears, e.g. its headset jack.
+    constexpr int32_t jackEventHubId = END_RESERVED_ID + 2;
+    mDevice->addMapper<FakeInputMapper>(jackEventHubId, mFakePolicy->getReaderConfiguration(),
+                                        AINPUT_SOURCE_KEYBOARD);
+    mReader->pushNextDevice(mDevice);
+    ASSERT_NO_FATAL_FAILURE(addDevice(jackEventHubId, "jack", InputDeviceClass::SWITCH));
+    ASSERT_TRUE(sensorNodeOpen());
+
+    mReader->disableSensor(DEVICE_ID, InputDeviceSensorType::GYROSCOPE);
+    ASSERT_FALSE(sensorNodeOpen());
+}
+
+TEST_F(InputReaderSensorSubdeviceTest, NodeWithOtherInputIsStillOpenedOnConfigurationChange) {
+    std::shared_ptr<InputDevice> device = mReader->newDevice(DEVICE_ID, "gamepad");
+    device->addMapper<FakeInputMapper>(SENSOR_EVENTHUB_ID, mFakePolicy->getReaderConfiguration(),
+                                       AINPUT_SOURCE_JOYSTICK);
+    device->addMapper<FakeSensorInputMapper>(SENSOR_EVENTHUB_ID,
+                                             mFakePolicy->getReaderConfiguration());
+    mReader->pushNextDevice(device);
+    ASSERT_NO_FATAL_FAILURE(addDevice(SENSOR_EVENTHUB_ID, "gamepad",
+                                      InputDeviceClass::JOYSTICK | InputDeviceClass::SENSOR));
+
+    // The joystick still needs the node, so it is opened as before.
+    disableDevice(DEVICE_ID);
+    mReader->loopOnce();
+    enableDevice(DEVICE_ID);
+    mReader->loopOnce();
+    ASSERT_TRUE(sensorNodeOpen());
+}
+
+TEST_F(InputReaderSensorSubdeviceTest, StandaloneSensorNodeStaysClosedWhenDeviceIsReenabled) {
+    std::shared_ptr<InputDevice> device = mReader->newDevice(DEVICE_ID, "accelerometer");
+    device->addMapper<FakeSensorInputMapper>(SENSOR_EVENTHUB_ID,
+                                             mFakePolicy->getReaderConfiguration());
+    mReader->pushNextDevice(device);
+    ASSERT_NO_FATAL_FAILURE(addDevice(SENSOR_EVENTHUB_ID, "accelerometer",
+                                      InputDeviceClass::SENSOR));
+    ASSERT_FALSE(sensorNodeOpen());
+
+    disableDevice(DEVICE_ID);
+    mReader->loopOnce();
+    enableDevice(DEVICE_ID);
+    mReader->loopOnce();
+    mReader->requestRefreshConfiguration(InputReaderConfiguration::Change::DISPLAY_INFO);
+    mReader->loopOnce();
+    ASSERT_FALSE(sensorNodeOpen());
+    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasNotCalled());
+
+    enableSensor(InputDeviceSensorType::ACCELEROMETER);
+    ASSERT_TRUE(sensorNodeOpen());
 }
 
 TEST_F(InputReaderTest, GetKeyCodeState_ForwardsRequestsToSubdeviceMappers) {

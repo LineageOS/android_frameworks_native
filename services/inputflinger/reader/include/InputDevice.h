@@ -238,6 +238,8 @@ private:
 
     [[nodiscard]] std::list<NotifyArgs> updateEnableState(
             nsecs_t when, const InputReaderConfiguration& readerConfig, bool forceEnable = false);
+    // Whether any mapper of the sub device needs its events. Sub devices without mappers do.
+    bool subdeviceNeedsEvents(InputDeviceContext& context);
 
     PropertyMap mConfiguration;
 

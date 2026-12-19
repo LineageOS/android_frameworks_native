@@ -72,6 +72,16 @@ bool InputDevice::isEnabled() {
     return enabled;
 }
 
+bool InputDevice::subdeviceNeedsEvents(InputDeviceContext& context) {
+    bool hasMappers = false;
+    bool needsEvents = false;
+    for_each_mapper_in_subdevice(context.getEventHubId(), [&](InputMapper& mapper) {
+        hasMappers = true;
+        needsEvents |= mapper.needsEvents();
+    });
+    return !hasMappers || needsEvents;
+}
+
 std::list<NotifyArgs> InputDevice::updateEnableState(nsecs_t when,
                                                      const InputReaderConfiguration& readerConfig,
                                                      bool forceEnable) {
@@ -122,7 +132,7 @@ std::list<NotifyArgs> InputDevice::updateEnableState(nsecs_t when,
                       inputEventSourceToString(sources).c_str());
                 context.disableDevice();
                 enableStateChanged = true;
-            } else if (!currentlyEnabled) {
+            } else if (!currentlyEnabled && subdeviceNeedsEvents(context)) {
                 context.enableDevice();
                 enableStateChanged = true;
             }
