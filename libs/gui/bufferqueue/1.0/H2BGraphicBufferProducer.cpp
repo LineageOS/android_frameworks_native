@@ -463,7 +463,8 @@ constexpr size_t minFlattenedSize(
             sizeof(int) + // scalingMode
             sizeof(uint32_t) + // transform
             sizeof(uint32_t) + // stickyTransform
-            sizeof(bool); // getFrameTimestamps
+            sizeof(bool) + // getFrameTimestamps
+            sizeof(bool); // isDroppable
 }
 
 /**
@@ -509,6 +510,9 @@ inline status_t unflatten(
     FlattenableUtils::read(buffer, size, t->transform);
     FlattenableUtils::read(buffer, size, t->stickyTransform);
     FlattenableUtils::read(buffer, size, t->getFrameTimestamps);
+    // isDroppable is not part of the HIDL type; skip it
+    bool lIsDroppable;
+    FlattenableUtils::read(buffer, size, lIsDroppable);
 
     status_t status = unflattenFence(&(t->fence), nh,
             buffer, size, fds, numFds);

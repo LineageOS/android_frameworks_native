@@ -1188,6 +1188,7 @@ constexpr size_t minFlattenedSize(
             sizeof(uint32_t) +          // transform
             sizeof(uint32_t) +          // stickyTransform
             sizeof(bool) +              // getFrameTimestamps
+            sizeof(bool) +              // isDroppable
             sizeof(int);                // slot
 }
 
@@ -1249,6 +1250,7 @@ status_t flatten(HGraphicBufferProducer::QueueBufferInput const& t,
     FlattenableUtils::write(buffer, size, t.transform);
     FlattenableUtils::write(buffer, size, t.stickyTransform);
     FlattenableUtils::write(buffer, size, t.getFrameTimestamps);
+    FlattenableUtils::write(buffer, size, false /*isDroppable*/);
 
     *nh = t.fence.getNativeHandle() == nullptr ?
             nullptr : native_handle_clone(t.fence);
@@ -1308,6 +1310,9 @@ status_t unflatten(
     FlattenableUtils::read(buffer, size, t->transform);
     FlattenableUtils::read(buffer, size, t->stickyTransform);
     FlattenableUtils::read(buffer, size, t->getFrameTimestamps);
+    // isDroppable is not part of the HIDL type; skip it
+    bool lIsDroppable;
+    FlattenableUtils::read(buffer, size, lIsDroppable);
 
     status_t status = unflattenFence(&(t->fence), nh,
             buffer, size, fds, numFds);
