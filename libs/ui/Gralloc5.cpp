@@ -330,6 +330,22 @@ static bool isStandardMetadata(AIMapper_MetadataType metadataType) {
     return strcmp(kStandardMetadataName, metadataType.name) == 0;
 }
 
+static bool isGettableStandardMetadata(AIMapper* mapper, StandardMetadataType type) {
+    const AIMapper_MetadataTypeDescription* descriptions = nullptr;
+    size_t count = 0;
+    if (mapper->v5.listSupportedMetadataTypes(&descriptions, &count) != AIMAPPER_ERROR_NONE) {
+        // Can't tell, so let the mapper decide when it's asked for the metadata
+        return true;
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (isStandardMetadata(descriptions[i].metadataType) &&
+            descriptions[i].metadataType.value == static_cast<int64_t>(type)) {
+            return descriptions[i].isGettable;
+        }
+    }
+    return false;
+}
+
 struct DumpBufferResult {
     uint64_t bufferId;
     std::string name;
@@ -1046,6 +1062,13 @@ status_t Gralloc5Mapper::getStride(buffer_handle_t bufferHandle, uint32_t *outSt
 
 status_t Gralloc5Mapper::getSmpte2094_50(
         buffer_handle_t bufferHandle, std::optional<std::vector<uint8_t>>* outSmpte2094_50) const {
+    // This is queried for every buffer, and mappers that predate SMPTE 2094-50 may log an error
+    // each time they are asked for a type they don't know about.
+    static const bool sSupported =
+            isGettableStandardMetadata(mMapper, StandardMetadataType::SMPTE2094_50);
+    if (!sSupported) {
+        return UNKNOWN_TRANSACTION;
+    }
     auto value = getStandardMetadata<StandardMetadataType::SMPTE2094_50>(mMapper, bufferHandle);
     if (value.has_value()) {
         *outSmpte2094_50 = std::move(*value);
