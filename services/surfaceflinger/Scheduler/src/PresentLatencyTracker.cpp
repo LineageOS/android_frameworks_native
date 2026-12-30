@@ -27,8 +27,13 @@ Duration PresentLatencyTracker::trackPendingFrame(TimePoint compositeTime,
     Duration presentLatency = Duration::zero();
     while (!mPendingFrames.empty()) {
         const auto& pendingFrame = mPendingFrames.front();
-        const auto presentTime =
-                TimePoint::fromNs(pendingFrame.presentFenceTime->getCachedSignalTime());
+        auto signalTime = pendingFrame.presentFenceTime->getCachedSignalTime();
+        // A stale cache must not cause eviction. Query only the oldest fence at capacity.
+        if (CC_UNLIKELY(signalTime == Fence::SIGNAL_TIME_PENDING &&
+                        mPendingFrames.size() == kMaxPendingFrames)) {
+            signalTime = pendingFrame.presentFenceTime->getSignalTime();
+        }
+        const auto presentTime = TimePoint::fromNs(signalTime);
 
         if (presentTime == TimePoint::fromNs(Fence::SIGNAL_TIME_PENDING)) {
             break;

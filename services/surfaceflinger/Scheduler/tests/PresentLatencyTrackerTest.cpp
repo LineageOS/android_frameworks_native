@@ -21,6 +21,7 @@
 
 #include <scheduler/PresentLatencyTracker.h>
 #include <ui/FenceTime.h>
+#include <ui/MockFence.h>
 
 namespace android::scheduler {
 
@@ -67,6 +68,58 @@ TEST(PresentLatencyTrackerTest, tracksPendingFrames) {
     // ...then the present latency is measured using the latest frame.
     constexpr Duration kPresentLatency = Duration::fromNs(static_cast<nsecs_t>(kPresentCount) - 1);
     EXPECT_EQ(tracker.trackPendingFrame(kCompositeTime, fence.second), kPresentLatency);
+}
+
+TEST(PresentLatencyTrackerTest, queriesOldestPendingFenceWhenQueueIsFull) {
+    using ::testing::Return;
+    PresentLatencyTracker tracker;
+    FenceToFenceTimeMap fenceMap;
+    const auto oldestFence = sp<mock::MockFence>::make();
+    auto oldestFenceTime = fenceMap.createFenceTimeForTest(oldestFence);
+    EXPECT_CALL(*oldestFence, getSignalTime()).WillOnce(Return(2000));
+
+    const TimePoint kCompositeTime = TimePoint::fromNs(1000);
+    EXPECT_EQ(tracker.trackPendingFrame(kCompositeTime, oldestFenceTime), Duration::zero());
+    for (size_t i = 1; i < PresentLatencyTracker::kMaxPendingFrames; ++i) {
+        EXPECT_EQ(tracker.trackPendingFrame(kCompositeTime,
+                                            fenceMap.makePendingFenceForTest().second),
+                  Duration::zero());
+    }
+
+    EXPECT_EQ(tracker.trackPendingFrame(kCompositeTime, FenceTime::NO_FENCE),
+              Duration::fromNs(1000));
+}
+
+TEST(PresentLatencyTrackerTest, keepsDroppingOldestFenceIfStillPendingOrInvalid) {
+    using ::testing::Return;
+    {
+        PresentLatencyTracker tracker;
+        FenceToFenceTimeMap fenceMap;
+        const auto oldestFence = sp<mock::MockFence>::make();
+        auto oldestFenceTime = fenceMap.createFenceTimeForTest(oldestFence);
+        EXPECT_CALL(*oldestFence, getSignalTime()).WillOnce(Return(Fence::SIGNAL_TIME_PENDING));
+
+        const TimePoint kCompositeTime = TimePoint::fromNs(1000);
+        EXPECT_EQ(tracker.trackPendingFrame(kCompositeTime, oldestFenceTime), Duration::zero());
+        for (size_t i = 1; i < PresentLatencyTracker::kMaxPendingFrames; ++i) {
+            EXPECT_EQ(tracker.trackPendingFrame(kCompositeTime,
+                                                fenceMap.makePendingFenceForTest().second),
+                      Duration::zero());
+        }
+
+        EXPECT_EQ(tracker.trackPendingFrame(kCompositeTime, FenceTime::NO_FENCE), Duration::zero());
+    }
+
+    PresentLatencyTracker tracker;
+    FenceToFenceTimeMap fenceMap;
+    const TimePoint kCompositeTime = TimePoint::fromNs(1000);
+    EXPECT_EQ(tracker.trackPendingFrame(kCompositeTime, FenceTime::NO_FENCE), Duration::zero());
+    for (size_t i = 1; i < PresentLatencyTracker::kMaxPendingFrames; ++i) {
+        EXPECT_EQ(tracker.trackPendingFrame(kCompositeTime,
+                                            fenceMap.makePendingFenceForTest().second),
+                  Duration::zero());
+    }
+    EXPECT_EQ(tracker.trackPendingFrame(kCompositeTime, FenceTime::NO_FENCE), Duration::zero());
 }
 
 } // namespace android::scheduler
