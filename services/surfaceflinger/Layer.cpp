@@ -2493,6 +2493,14 @@ InputWindowInfo Layer::fillInputInfo() {
     info.visible = hasInputInfo() ? canReceiveInput() : isVisible();
     handleDropInputMode(info);
 
+    // While an animation makes the window (nearly) invisible, the user does not know what is being
+    // touched, so let touches go to the window below. Activity animations run on a parent of the
+    // window; the alpha that the app chose itself is set on the layer of the window.
+    if (const auto& parent = mDrawingParent.promote();
+        hasInputInfo() && parent != nullptr && static_cast<float>(parent->getAlpha()) < 0.5f) {
+        info.layoutParamsFlags |= InputWindowInfo::FLAG_NOT_TOUCHABLE;
+    }
+
     auto cropLayer = mDrawingState.touchableRegionCrop.promote();
     if (info.replaceTouchableRegionWithCrop) {
         if (cropLayer == nullptr) {
